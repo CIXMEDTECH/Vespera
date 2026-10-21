@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, type Me, type PublicNode, type SiteInfo } from "./api";
+import { live } from "./live";
+
+export function useSite() {
+  return useQuery({ queryKey: ["site"], queryFn: () => api.get<SiteInfo>("/api/public/info"), staleTime: 60_000 });
+}
+
+export function useMe() {
+  return useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      try {
+        return await api.get<Me>("/api/auth/me");
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      }
+    },
+    staleTime: 60_000,
+  });
+}
+
+export function usePublicNodes() {
+  const qc = useQueryClient();
+  useEffect(() => live.onMeta(() => qc.invalidateQueries({ queryKey: ["public-nodes"] })), [qc]);
+  return useQuery({ queryKey: ["public-nodes"], queryFn: () => api.get<PublicNode[]>("/api/public/nodes") });
+}
+
+/** Ticks every `ms` so relative times re-render. */
+export function useNow(ms = 1000): number {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now() / 1000), ms);
+    return () => window.clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+export type Theme = "light" | "dark";
+
+export function useTheme(): [Theme, () => void] {
+  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
+  const toggle = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.classList.toggle("dark", next === "dark");
+    try {
+      localStorage.setItem("vespera-theme", next);
+    } catch {
+      /* ignore */
+    }
+    setTheme(next);
+    window.dispatchEvent(new Event("vespera-theme"));
+  };
+  return [theme, toggle];
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}

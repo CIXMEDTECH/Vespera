@@ -1,0 +1,290 @@
+use std::collections::{BTreeMap, HashMap};
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::auth::{ClientIp, session_user};
+use crate::consts;
+use crate::db::compact::{RES_1H, RES_1M, RES_15M};
+use crate::db::models::Node;
+use crate::db::now;
+use crate::error::{ApiError, ApiResult};
+use crate::hub::Live;
+use crate::state::St;
+
+pub async fn info(State(st): State<St>) -> Json<Value> {
+    let s = st.settings();
+    Json(json!({
+        "site_name": s.site_name,
+        "site_description": s.site_description,
+        "version": consts::VERSION,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct PublicNode {
+    pub uuid: String,
+    pub name: String,
+    pub group: String,
+    pub tags: Vec<String>,
+    pub weight: i64,
+    pub hidden: bool,
+    pub public_remark: String,
+    pub cpu_name: String,
+    pub cpu_cores: i64,
+    pub arch: String,
+    pub os: String,
+    pub kernel: String,
+    pub virtualization: String,
+    pub mem_total: i64,
+    pub swap_total: i64,
+    pub disk_total: i64,
+    pub agent_version: String,
+    pub boot_time: i64,
+    pub price: f64,
+    pub currency: String,
+    pub billing_cycle: i64,
+    pub expired_at: Option<i64>,
+    pub traffic_limit: i64,
+    pub traffic_limit_type: String,
+    pub traffic_reset_day: i64,
+    pub has_ipv4: bool,
+    pub has_ipv6: bool,
+    pub online: bool,
+}
+
+pub fn public_node(n: &Node, l: Option<&Live>) -> PublicNode {
+    PublicNode {
+        uuid: n.uuid.clone(),
+        name: n.name.clone(),
+        group: n.group_name.clone(),
+        tags: n.tags(),
+        weight: n.weight,
+        hidden: n.hidden != 0,
+        public_remark: n.public_remark.clone(),
+        cpu_name: n.cpu_name.clone(),
+        cpu_cores: n.cpu_cores,
+        arch: n.arch.clone(),
+        os: n.os.clone(),
+        kernel: n.kernel.clone(),
+        virtualization: n.virtualization.clone(),
+        mem_total: n.mem_total,
+        swap_total: n.swap_total,
+        disk_total: n.disk_total,
+        agent_version: n.agent_version.clone(),
+        boot_time: n.boot_time,
+        price: n.price,
+        currency: n.currency.clone(),
+        billing_cycle: n.billing_cycle,
+        expired_at: n.expired_at,
+        traffic_limit: n.traffic_limit,
+        traffic_limit_type: n.traffic_limit_type.clone(),
+        traffic_reset_day: n.traffic_reset_day,
+        has_ipv4: n.ipv4.is_some(),
+        has_ipv6: n.ipv6.is_some(),
+        online: l.is_some_and(|l| l.online),
+    }
+}
+
+async fn is_admin(st: &St, headers: &HeaderMap, ip: &str) -> bool {
+    session_user(st, headers, ip).await.is_some()
+}
+
+pub async fn nodes(State(st): State<St>, headers: HeaderMap, ClientIp(ip): ClientIp) -> Json<Vec<PublicNode>> {
+    let admin = is_admin(&st, &headers, &ip).await;
+    let mut out: Vec<PublicNode> = st
+        .hub
+        .with(|m| m.values().filter(|l| admin || l.node.hidden == 0).map(|l| public_node(&l.node, Some(l))).collect());
+    out.sort_by(|a, b| a.weight.cmp(&b.weight).then_with(|| a.name.cmp(&b.name)));
+    Json(out)
+}
+
+/// Resolve a node uuid, hiding hidden nodes from guests.
+async fn visible_node(st: &St, headers: &HeaderMap, ip: &str, uuid: &str) -> ApiResult<Node> {
+    let node = st.hub.with(|m| m.values().find(|l| l.node.uuid == uuid).map(|l| l.node.clone()));
+    let node = node.ok_or_else(ApiError::not_found)?;
+    if node.hidden != 0 && !is_admin(st, headers, ip).await {
+        return Err(ApiError::not_found());
+    }
+    Ok(node)
+}
+
+#[derive(Deserialize)]
+pub struct RangeQuery {
+    #[serde(default)]
+    range: String,
+}
+
+/// (seconds back, source resolution, bucket size)
+fn metric_range(r: &str) -> (i64, i64, i64) {
+    match r {
+        "6h" => (6 * 3600, RES_1M, 60),
+        "24h" => (86400, RES_1M, 120),
+        "7d" => (7 * 86400, RES_15M, 900),
+        "30d" => (30 * 86400, RES_15M, 3600),
+        "1y" => (365 * 86400, RES_1H, 43200),
+        _ => (3600, RES_1M, 60),
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct Series {
+    res: i64,
+    ts: Vec<i64>,
+    cpu: Vec<f64>,
+    cpu_max: Vec<f64>,
+    mem: Vec<i64>,
+    swap: Vec<i64>,
+    disk: Vec<i64>,
+    net_rx: Vec<i64>,
+    net_tx: Vec<i64>,
+    load1: Vec<f64>,
+    tcp: Vec<i64>,
+    udp: Vec<i64>,
+    procs: Vec<i64>,
+}
+
+type MetricTuple = (i64, f64, f64, i64, i64, i64, i64, i64, f64, i64, i64, i64);
+
+pub async fn metrics(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+    Path(uuid): Path<String>,
+    Query(q): Query<RangeQuery>,
+) -> ApiResult<Json<Series>> {
+    let node = visible_node(&st, &headers, &ip, &uuid).await?;
+    let mut s = Series::default();
+    if q.range == "live" {
+        s.res = 0;
+        for x in st.hub.ring(node.id) {
+            s.ts.push(x.ts);
+            s.cpu.push(x.cpu as f64);
+            s.cpu_max.push(x.cpu as f64);
+            s.mem.push(x.mem as i64);
+            s.swap.push(x.swap as i64);
+            s.disk.push(x.disk as i64);
+            s.net_rx.push(x.net_rx as i64);
+            s.net_tx.push(x.net_tx as i64);
+            s.load1.push(x.load1 as f64);
+            s.tcp.push(x.tcp as i64);
+            s.udp.push(x.udp as i64);
+            s.procs.push(x.procs as i64);
+        }
+        return Ok(Json(s));
+    }
+    let (back, res, bucket) = metric_range(&q.range);
+    s.res = bucket;
+    let rows: Vec<MetricTuple> = sqlx::query_as(
+        "SELECT (ts / $1) * $1 AS b, CAST(AVG(cpu) AS DOUBLE PRECISION), MAX(cpu_max), CAST(AVG(mem) AS BIGINT), \
+         CAST(AVG(swap) AS BIGINT), CAST(AVG(disk) AS BIGINT), CAST(AVG(net_rx) AS BIGINT), CAST(AVG(net_tx) AS BIGINT), \
+         CAST(AVG(load1) AS DOUBLE PRECISION), CAST(AVG(tcp) AS BIGINT), CAST(AVG(udp) AS BIGINT), CAST(AVG(procs) AS BIGINT) \
+         FROM metrics WHERE node_id = $2 AND res = $3 AND ts >= $4 GROUP BY b ORDER BY b",
+    )
+    .bind(bucket)
+    .bind(node.id)
+    .bind(res)
+    .bind(now() - back)
+    .fetch_all(&st.db.pool)
+    .await?;
+    for r in rows {
+        s.ts.push(r.0);
+        s.cpu.push((r.1 * 100.0).round() / 100.0);
+        s.cpu_max.push(r.2);
+        s.mem.push(r.3);
+        s.swap.push(r.4);
+        s.disk.push(r.5);
+        s.net_rx.push(r.6);
+        s.net_tx.push(r.7);
+        s.load1.push((r.8 * 100.0).round() / 100.0);
+        s.tcp.push(r.9);
+        s.udp.push(r.10);
+        s.procs.push(r.11);
+    }
+    Ok(Json(s))
+}
+
+#[derive(Serialize)]
+pub struct PingTaskInfo {
+    id: i64,
+    name: String,
+    kind: String,
+    interval_s: i64,
+}
+
+#[derive(Serialize, Default)]
+pub struct PingSeries {
+    avg: Vec<Option<f64>>,
+    loss: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+pub struct PingResponse {
+    bucket: i64,
+    tasks: Vec<PingTaskInfo>,
+    ts: Vec<i64>,
+    series: BTreeMap<i64, PingSeries>,
+}
+
+pub async fn ping(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+    Path(uuid): Path<String>,
+    Query(q): Query<RangeQuery>,
+) -> ApiResult<Json<PingResponse>> {
+    let node = visible_node(&st, &headers, &ip, &uuid).await?;
+    let tasks: Vec<PingTaskInfo> = st
+        .ping_tasks
+        .read()
+        .iter()
+        .filter(|t| t.applies_to(node.id))
+        .map(|t| PingTaskInfo { id: t.id, name: t.name.clone(), kind: t.kind.clone(), interval_s: t.interval_s })
+        .collect();
+    let (back, bucket, hourly) = match q.range.as_str() {
+        "6h" => (6 * 3600, 300, false),
+        "24h" => (86400, 600, false),
+        "7d" => (7 * 86400, 3600, false),
+        "30d" => (30 * 86400, 3600, true),
+        "1y" => (365 * 86400, 43200, true),
+        _ => (3600, 60, false),
+    };
+    let since = now() - back;
+    // (task, bucket, avg_us, ok, total)
+    let rows: Vec<(i64, i64, Option<f64>, i64, i64)> = if hourly {
+        sqlx::query_as(
+            "SELECT task_id, (ts / $1) * $1 AS b, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), \
+             CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM ping_hourly WHERE node_id = $2 AND ts >= $3 \
+             GROUP BY task_id, b ORDER BY b",
+        )
+    } else {
+        sqlx::query_as(
+            "SELECT task_id, (ts / $1) * $1 AS b, CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
+             FROM ping_records WHERE node_id = $2 AND ts >= $3 GROUP BY task_id, b ORDER BY b",
+        )
+    }
+    .bind(bucket)
+    .bind(node.id)
+    .bind(since)
+    .fetch_all(&st.db.pool)
+    .await?;
+
+    let mut ts: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    ts.sort_unstable();
+    ts.dedup();
+    let index: HashMap<i64, usize> = ts.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+    let mut series: BTreeMap<i64, PingSeries> = BTreeMap::new();
+    for t in &tasks {
+        series.insert(t.id, PingSeries { avg: vec![None; ts.len()], loss: vec![None; ts.len()] });
+    }
+    for (task, b, avg, ok, total) in rows {
+        let Some(s) = series.get_mut(&task) else { continue };
+        let i = index[&b];
+        s.avg[i] = avg.map(|v| (v / 10.0).round() / 100.0);
+        s.loss[i] = (total > 0).then(|| 1.0 - ok as f64 / total as f64);
+    }
+    Ok(Json(PingResponse { bucket, tasks, ts, series }))
+}

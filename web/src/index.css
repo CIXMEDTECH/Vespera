@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-info: var(--info);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #f8f9fb;
+  --line: #e4e6eb;
+  --fg: #15171c;
+  --muted: #5f6573;
+  --faint: #9aa0ac;
+  --accent: #c7841a;
+  --accent-fg: #ffffff;
+  --ok: #16a36a;
+  --warn: #d48a0b;
+  --bad: #dc3d43;
+  --info: #3b6fe0;
+  --chart-grid: rgba(20, 23, 28, 0.06);
+  --chart-axis: #8a909c;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0c0e13;
+  --panel: #14171e;
+  --panel-2: #191d25;
+  --line: #262b35;
+  --fg: #e8eaef;
+  --muted: #9aa1ae;
+  --faint: #636a77;
+  --accent: #f0b04a;
+  --accent-fg: #17130a;
+  --ok: #34c486;
+  --warn: #f0a92e;
+  --bad: #f0575d;
+  --info: #6b95f5;
+  --chart-grid: rgba(255, 255, 255, 0.05);
+  --chart-axis: #6f7684;
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* uPlot theming */
+.uplot,
+.uplot * {
+  font-family: var(--font-sans);
+}
+.u-legend {
+  font-size: 12px;
+  color: var(--muted);
+}
+.u-legend .u-marker {
+  border-radius: 2px;
+}
+.u-select {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}

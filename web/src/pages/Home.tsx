@@ -1,0 +1,325 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
+import { ArrowDown, ArrowUp, LayoutGrid, List, Search, Server } from "lucide-react";
+import type { PublicNode } from "../lib/api";
+import { bytes, duration, levelColor, osIcon, pct, speed, trafficUsed } from "../lib/format";
+import { useNow, usePublicNodes } from "../lib/hooks";
+import { useI18n } from "../lib/i18n";
+import { useLive, type History, type LiveNode } from "../lib/live";
+import { Sparkline } from "../components/Chart";
+import { TopBar } from "../components/TopBar";
+import { Badge, Bar, Card, Empty, Input, Spinner, StatusDot, Tabs, cx } from "../components/ui";
+
+type View = "cards" | "table";
+
+function readView(): View {
+  try {
+    return localStorage.getItem("vespera-view") === "table" ? "table" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+export default function Home() {
+  const { t } = useI18n();
+  const nodes = usePublicNodes();
+  const live = useLive();
+  const [group, setGroup] = useState("__all");
+  const [q, setQ] = useState("");
+  const [view, setView] = useState<View>(readView);
+
+  const list = nodes.data ?? [];
+  const groups = useMemo(() => [...new Set(list.map((n) => n.group).filter(Boolean))].sort(), [list]);
+  const filtered = list.filter(
+    (n) =>
+      (group === "__all" || n.group === group) &&
+      (!q || `${n.name} ${n.tags.join(" ")} ${n.os} ${n.group}`.toLowerCase().includes(q.toLowerCase())),
+  );
+
+  const summary = useMemo(() => {
+    let online = 0,
+      rx = 0,
+      tx = 0,
+      crx = 0,
+      ctx = 0;
+    for (const n of list) {
+      const l = live.nodes[n.uuid];
+      if (l?.online) online++;
+      if (l?.r) {
+        rx += l.r.rx;
+        tx += l.r.tx;
+      }
+      crx += l?.cycle_rx ?? 0;
+      ctx += l?.cycle_tx ?? 0;
+    }
+    return { online, total: list.length, rx, tx, crx, ctx };
+  }, [list, live.nodes]);
+
+  const setViewSaved = (v: View) => {
+    setView(v);
+    try {
+      localStorage.setItem("vespera-view", v);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div className="min-h-screen">
+      <TopBar />
+      <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6">
+        <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line lg:grid-cols-4">
+          <Stat label={t("Nodes online")} value={`${summary.online}`} sub={`/ ${summary.total}`} />
+          <Stat
+            label={t("Total bandwidth")}
+            value={
+              <span className="flex flex-col gap-0.5 text-base sm:flex-row sm:gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <ArrowUp className="size-3.5 text-info" />
+                  {speed(summary.tx)}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <ArrowDown className="size-3.5 text-ok" />
+                  {speed(summary.rx)}
+                </span>
+              </span>
+            }
+          />
+          <Stat label={`${t("Traffic this cycle")} ↑`} value={bytes(summary.ctx)} />
+          <Stat label={`${t("Traffic this cycle")} ↓`} value={bytes(summary.crx)} />
+        </section>
+
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          <Tabs
+            value={group}
+            onChange={setGroup}
+            items={[{ value: "__all", label: `${t("All")} ${list.length}` }, ...groups.map((g) => ({ value: g, label: g }))]}
+            className="max-w-full overflow-x-auto"
+          />
+          <div className="relative ml-auto w-full sm:w-56">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search nodes")} className="h-8 pl-8 text-xs" />
+          </div>
+          <Tabs
+            value={view}
+            onChange={setViewSaved}
+            items={[
+              { value: "cards", label: <LayoutGrid className="size-3.5" aria-label={t("Cards")} /> },
+              { value: "table", label: <List className="size-3.5" aria-label={t("Table")} /> },
+            ]}
+          />
+        </div>
+
+        <div className="mt-4">
+          {nodes.isLoading ? (
+            <div className="flex justify-center py-20">
+              <Spinner />
+            </div>
+          ) : list.length === 0 ? (
+            <Card>
+              <Empty title={t("No nodes yet")} icon={<Server className="size-8" />}>
+                {t("Add a node in the admin panel to get started.")}
+              </Empty>
+            </Card>
+          ) : view === "cards" ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filtered.map((n) => (
+                <NodeCard key={n.uuid} node={n} live={live.nodes[n.uuid]} history={live.history[n.uuid]} />
+              ))}
+            </div>
+          ) : (
+            <NodeTable nodes={filtered} live={live.nodes} />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) {
+  return (
+    <div className="bg-panel px-4 py-3.5 sm:px-5">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="num mt-1 flex items-baseline gap-1 text-xl font-semibold tracking-tight">
+        {value}
+        {sub && <span className="text-sm font-normal text-faint">{sub}</span>}
+      </div>
+    </div>
+  );
+}
+
+function Meter({ label, used, total, value }: { label: string; used?: number; total?: number; value?: number }) {
+  const p = value ?? pct(used ?? 0, total ?? 0);
+  return (
+    <div>
+      <div className="mb-1 flex items-baseline justify-between text-[11px]">
+        <span className="text-muted">{label}</span>
+        <span className="num text-fg">
+          {value != null ? `${p.toFixed(1)}%` : `${bytes(used)} / ${bytes(total)}`}
+        </span>
+      </div>
+      <Bar value={p} color={levelColor(p)} />
+    </div>
+  );
+}
+
+function OfflineNote({ live }: { live?: LiveNode }) {
+  const { t } = useI18n();
+  const now = useNow(10_000);
+  if (!live || !live.since) return <span className="text-xs text-faint">{t("Never connected")}</span>;
+  return (
+    <span className="text-xs text-faint">
+      {t("Offline")} · {duration(now - live.since, true)}
+    </span>
+  );
+}
+
+function ExpiryBadge({ node }: { node: PublicNode }) {
+  const { t } = useI18n();
+  if (!node.expired_at) return null;
+  const days = Math.ceil((node.expired_at - Date.now() / 1000) / 86400);
+  if (days < 0) return <Badge tone="bad">{t("Expired")}</Badge>;
+  return <Badge tone={days <= 7 ? "warn" : "neutral"}>{`${days}d`}</Badge>;
+}
+
+function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; history?: History }) {
+  const { t } = useI18n();
+  const r = live?.online ? live.r : undefined;
+  const used = trafficUsed(node.traffic_limit_type, live?.cycle_rx ?? 0, live?.cycle_tx ?? 0);
+  return (
+    <Link
+      to={`/node/${node.uuid}`}
+      className={cx(
+        "group block rounded-xl border border-line bg-panel p-4 transition-all hover:border-faint/60 hover:shadow-sm",
+        !live?.online && "opacity-70",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <StatusDot online={!!live?.online} />
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">{node.name}</h3>
+        {node.hidden && <Badge>{t("Hidden")}</Badge>}
+        <ExpiryBadge node={node} />
+        <Badge>{osIcon(node.os)}</Badge>
+      </div>
+      {node.tags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {node.tags.map((tag) => (
+            <Badge key={tag} tone="accent">
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      {r ? (
+        <>
+          <div className="mt-3.5 space-y-2.5">
+            <Meter label="CPU" value={r.cpu} />
+            <Meter label={t("Memory")} used={r.mem} total={r.mem_total} />
+            <Meter label={t("Disk")} used={r.disk} total={r.disk_total} />
+          </div>
+          <div className="mt-3 -mx-1">
+            <Sparkline values={history?.cpu ?? []} color="var(--accent)" height={24} max={100} />
+          </div>
+          <div className="num mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+            <span className="inline-flex items-center gap-1 text-muted">
+              <ArrowUp className="size-3 text-info" />
+              <span className="text-fg">{speed(r.tx)}</span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-muted">
+              <ArrowDown className="size-3 text-ok" />
+              <span className="text-fg">{speed(r.rx)}</span>
+            </span>
+            <span className="text-muted">
+              {t("Traffic")} <span className="text-fg">{bytes(used)}</span>
+              {node.traffic_limit > 0 && <span className="text-faint"> / {bytes(node.traffic_limit, 0)}</span>}
+            </span>
+            <span className="text-muted">
+              {t("Load")} <span className="text-fg">{r.load[0].toFixed(2)}</span>
+            </span>
+            <span className="col-span-2 text-muted">
+              {t("Uptime")} <span className="text-fg">{duration(r.uptime)}</span>
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="mt-4 flex h-[150px] items-center justify-center rounded-lg border border-dashed border-line">
+          <OfflineNote live={live} />
+        </div>
+      )}
+    </Link>
+  );
+}
+
+function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, LiveNode> }) {
+  const { t } = useI18n();
+  return (
+    <Card className="overflow-x-auto">
+      <table className="w-full min-w-[860px] text-sm">
+        <thead>
+          <tr className="border-b border-line text-left text-xs text-muted">
+            <th className="px-4 py-2.5 font-medium">{t("Name")}</th>
+            <th className="px-3 py-2.5 font-medium">CPU</th>
+            <th className="px-3 py-2.5 font-medium">{t("Memory")}</th>
+            <th className="px-3 py-2.5 font-medium">{t("Disk")}</th>
+            <th className="px-3 py-2.5 font-medium">{t("Network")} ↑ / ↓</th>
+            <th className="px-3 py-2.5 font-medium">{t("Traffic")}</th>
+            <th className="px-3 py-2.5 font-medium">{t("Load")}</th>
+            <th className="px-4 py-2.5 font-medium">{t("Uptime")}</th>
+          </tr>
+        </thead>
+        <tbody className="num">
+          {nodes.map((n) => {
+            const l = live[n.uuid];
+            const r = l?.online ? l.r : undefined;
+            const mem = r ? pct(r.mem, r.mem_total) : 0;
+            const disk = r ? pct(r.disk, r.disk_total) : 0;
+            return (
+              <tr key={n.uuid} className={cx("border-b border-line last:border-0 hover:bg-panel-2", !r && "opacity-60")}>
+                <td className="px-4 py-2.5">
+                  <Link to={`/node/${n.uuid}`} className="flex items-center gap-2 font-medium hover:text-accent">
+                    <StatusDot online={!!l?.online} />
+                    {n.name}
+                    <span className="text-xs font-normal text-faint">{osIcon(n.os)}</span>
+                  </Link>
+                </td>
+                {r ? (
+                  <>
+                    <td className="w-28 px-3">
+                      <MiniMeter p={r.cpu} />
+                    </td>
+                    <td className="w-28 px-3">
+                      <MiniMeter p={mem} />
+                    </td>
+                    <td className="w-28 px-3">
+                      <MiniMeter p={disk} />
+                    </td>
+                    <td className="px-3 text-xs">
+                      {speed(r.tx)} / {speed(r.rx)}
+                    </td>
+                    <td className="px-3 text-xs">{bytes(trafficUsed(n.traffic_limit_type, l!.cycle_rx, l!.cycle_tx))}</td>
+                    <td className="px-3 text-xs">{r.load[0].toFixed(2)}</td>
+                    <td className="px-4 text-xs">{duration(r.uptime)}</td>
+                  </>
+                ) : (
+                  <td colSpan={7} className="px-3">
+                    <OfflineNote live={l} />
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+function MiniMeter({ p }: { p: number }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Bar value={p} color={levelColor(p)} className="w-14" />
+      <span className="w-10 text-right text-xs">{p.toFixed(0)}%</span>
+    </div>
+  );
+}

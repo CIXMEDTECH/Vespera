@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/vespera-proto", "crates/vespera-server", "crates/vespera-bench"]
+default-members = ["crates/vespera-server"]
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2024"
+repository = "https://github.com/cidmex/Vespera"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

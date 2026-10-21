@@ -1,0 +1,12 @@
+services:
+  vespera:
+    image: ghcr.io/cidmex/vespera:beta
+    container_name: vespera
+    restart: unless-stopped
+    ports:
+      - "25880:25880"
+    volumes:
+      - ./data:/data
+    # environment:
+    #   TZ: Asia/Shanghai                  # 流量按天统计、告警时间使用的时区
+    #   VESPERA_ADMIN_PASSWORD: change-me  # 仅首次启动生效；不设置则随机生成并打印在日志里

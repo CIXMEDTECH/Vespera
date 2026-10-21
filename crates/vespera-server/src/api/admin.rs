@@ -1,0 +1,722 @@
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, header};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use vespera_proto::{ErrorCode, PingKind, ServerMsg};
+
+use crate::auth::{self, AdminUser, ClientIp};
+use crate::consts;
+use crate::db::models::{self, ChannelEdit, Node, NodeEdit, PingTaskEdit, RuleEdit};
+use crate::db::now;
+use crate::error::{ApiError, ApiResult};
+use crate::hub::traffic;
+use crate::notify::{self, Notification};
+use crate::state::{Settings, St};
+
+type JsonResult = ApiResult<Json<Value>>;
+
+fn ok() -> JsonResult {
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------------------------------------------------------------------------
+// nodes
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct AdminNode {
+    id: i64,
+    uuid: String,
+    token: String,
+    name: String,
+    group_name: String,
+    tags: Vec<String>,
+    weight: i64,
+    hidden: bool,
+    remark: String,
+    public_remark: String,
+    cpu_name: String,
+    cpu_cores: i64,
+    arch: String,
+    os: String,
+    kernel: String,
+    virtualization: String,
+    mem_total: i64,
+    swap_total: i64,
+    disk_total: i64,
+    ipv4: Option<String>,
+    ipv6: Option<String>,
+    agent_version: String,
+    price: f64,
+    currency: String,
+    billing_cycle: i64,
+    expired_at: Option<i64>,
+    auto_renew: bool,
+    traffic_limit: i64,
+    traffic_limit_type: String,
+    traffic_reset_day: i64,
+    cycle_rx: i64,
+    cycle_tx: i64,
+    online: bool,
+    last_seen: Option<i64>,
+    created_at: i64,
+}
+
+fn admin_node(n: &Node, online: bool, cycle: (i64, i64)) -> AdminNode {
+    AdminNode {
+        id: n.id,
+        uuid: n.uuid.clone(),
+        token: n.token.clone(),
+        name: n.name.clone(),
+        group_name: n.group_name.clone(),
+        tags: n.tags(),
+        weight: n.weight,
+        hidden: n.hidden != 0,
+        remark: n.remark.clone(),
+        public_remark: n.public_remark.clone(),
+        cpu_name: n.cpu_name.clone(),
+        cpu_cores: n.cpu_cores,
+        arch: n.arch.clone(),
+        os: n.os.clone(),
+        kernel: n.kernel.clone(),
+        virtualization: n.virtualization.clone(),
+        mem_total: n.mem_total,
+        swap_total: n.swap_total,
+        disk_total: n.disk_total,
+        ipv4: n.ipv4.clone(),
+        ipv6: n.ipv6.clone(),
+        agent_version: n.agent_version.clone(),
+        price: n.price,
+        currency: n.currency.clone(),
+        billing_cycle: n.billing_cycle,
+        expired_at: n.expired_at,
+        auto_renew: n.auto_renew != 0,
+        traffic_limit: n.traffic_limit,
+        traffic_limit_type: n.traffic_limit_type.clone(),
+        traffic_reset_day: n.traffic_reset_day,
+        cycle_rx: cycle.0,
+        cycle_tx: cycle.1,
+        online,
+        last_seen: n.last_seen,
+        created_at: n.created_at,
+    }
+}
+
+pub async fn nodes_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<AdminNode>> {
+    let mut v: Vec<AdminNode> =
+        st.hub.with(|m| m.values().map(|l| admin_node(&l.node, l.online, l.cycle_traffic())).collect());
+    v.sort_by(|a, b| a.weight.cmp(&b.weight).then(a.id.cmp(&b.id)));
+    Json(v)
+}
+
+pub async fn node_create(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(mut e): Json<NodeEdit>,
+) -> ApiResult<Json<AdminNode>> {
+    e.normalize();
+    if e.name.is_empty() {
+        return Err(ApiError::bad_request("name is required"));
+    }
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let token = auth::random_token(24);
+    let node = models::node_insert(&st.db.pool, &e, &uuid, &token).await?;
+    st.hub.upsert_node(node.clone());
+    models::audit(&st.db.pool, "node_created", &node.name, &ip).await;
+    Ok(Json(admin_node(&node, false, (0, 0))))
+}
+
+pub async fn node_update(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Json(mut e): Json<NodeEdit>,
+) -> ApiResult<Json<AdminNode>> {
+    e.normalize();
+    if e.name.is_empty() {
+        return Err(ApiError::bad_request("name is required"));
+    }
+    if !models::node_update(&st.db.pool, id, &e).await? {
+        return Err(ApiError::not_found());
+    }
+    let node = models::node_get(&st.db.pool, id).await?.ok_or_else(ApiError::not_found)?;
+    st.hub.upsert_node(node.clone());
+    let (online, cycle) = st.hub.with(|m| m.get(&id).map(|l| (l.online, l.cycle_traffic())).unwrap_or_default());
+    Ok(Json(admin_node(&node, online, cycle)))
+}
+
+pub async fn node_delete(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<i64>,
+) -> JsonResult {
+    let name = st.hub.node(id).map(|n| n.name).unwrap_or_default();
+    if !models::node_delete(&st.db.pool, id).await? {
+        return Err(ApiError::not_found());
+    }
+    if let Some(tx) = st.hub.remove_node(id) {
+        let _ = tx.try_send(ServerMsg::Error { code: ErrorCode::BadToken, msg: "node deleted".into() });
+    }
+    models::audit(&st.db.pool, "node_deleted", &name, &ip).await;
+    ok()
+}
+
+pub async fn node_reset_token(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
+    let mut node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
+    let token = auth::random_token(24);
+    models::node_set_token(&st.db.pool, id, &token).await?;
+    node.token = token.clone();
+    st.hub.upsert_node(node);
+    if let Some(tx) = st.hub.kick(id) {
+        let _ = tx.try_send(ServerMsg::Error { code: ErrorCode::BadToken, msg: "token reset".into() });
+    }
+    Ok(Json(json!({"token": token})))
+}
+
+#[derive(Deserialize)]
+pub struct OrderItem {
+    id: i64,
+    weight: i64,
+}
+
+pub async fn nodes_order(State(st): State<St>, _u: AdminUser, Json(items): Json<Vec<OrderItem>>) -> JsonResult {
+    let pairs: Vec<(i64, i64)> = items.iter().map(|i| (i.id, i.weight)).collect();
+    models::node_set_weights(&st.db.pool, &pairs).await?;
+    for (id, w) in pairs {
+        if let Some(mut n) = st.hub.node(id) {
+            n.weight = w;
+            st.hub.upsert_node(n);
+        }
+    }
+    ok()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InstallQuery {
+    mirror: bool,
+    disable_ssh: bool,
+    interval: Option<f64>,
+    insecure: bool,
+    nic_include: String,
+    nic_exclude: String,
+}
+
+/// Panel URL as seen by agents: the configured one, else derived from the request.
+fn panel_url(settings: &Settings, headers: &HeaderMap) -> String {
+    if !settings.panel_url.trim().is_empty() {
+        return settings.panel_url.trim().trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:25880");
+    let scheme = if auth::is_https(headers) { "https" } else { "http" };
+    format!("{scheme}://{host}")
+}
+
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,+".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+pub async fn node_install(
+    State(st): State<St>,
+    _u: AdminUser,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<InstallQuery>,
+) -> JsonResult {
+    let node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
+    let settings = st.settings();
+    let endpoint = panel_url(&settings, &headers);
+    let mirror = settings.install_mirror.trim().to_string();
+    let use_mirror = q.mirror && !mirror.is_empty();
+    let script = consts::install_script_url();
+    let script_url = if use_mirror { format!("{mirror}{script}") } else { script.clone() };
+
+    let mut args = vec!["-e".to_string(), shell_quote(&endpoint), "-t".into(), shell_quote(&node.token)];
+    if use_mirror {
+        args.push("--mirror".into());
+        args.push(shell_quote(&mirror));
+    }
+    if q.disable_ssh {
+        args.push("--disable-ssh".into());
+    }
+    if q.insecure {
+        args.push("--insecure".into());
+    }
+    if let Some(i) = q.interval.filter(|i| *i > 0.0 && (*i - 1.0).abs() > f64::EPSILON) {
+        args.push("--interval".into());
+        args.push(i.to_string());
+    }
+    if !q.nic_include.trim().is_empty() {
+        args.push("--nic-include".into());
+        args.push(shell_quote(q.nic_include.trim()));
+    }
+    if !q.nic_exclude.trim().is_empty() {
+        args.push("--nic-exclude".into());
+        args.push(shell_quote(q.nic_exclude.trim()));
+    }
+    let command = format!("curl -fsSL {} | sudo bash -s -- {}", shell_quote(&script_url), args.join(" "));
+    Ok(Json(json!({
+        "command": command,
+        "endpoint": endpoint,
+        "token": node.token,
+        "script_url": script_url,
+        "mirror_available": !mirror.is_empty(),
+    })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct DaysQuery {
+    days: i64,
+}
+
+pub async fn node_traffic(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Query(q): Query<DaysQuery>,
+) -> JsonResult {
+    let node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
+    let days = if q.days <= 0 { 31 } else { q.days.min(800) };
+    let since = traffic::day_of(now() - days * 86400);
+    let rows = models::traffic_daily(&st.db.pool, id, since).await?;
+    let cycle_start = traffic::cycle_start_now(node.traffic_reset_day);
+    let (rx, tx) = st.hub.with(|m| m.get(&id).map(|l| l.cycle_traffic()).unwrap_or_default());
+    Ok(Json(json!({
+        "days": rows.iter().map(|(d, rx, tx)| json!({"day": d, "rx": rx, "tx": tx})).collect::<Vec<_>>(),
+        "cycle_start": cycle_start,
+        "cycle_rx": rx,
+        "cycle_tx": tx,
+        "used": traffic::used(&node.traffic_limit_type, rx, tx),
+        "limit": node.traffic_limit,
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// ping tasks
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct PingTaskView {
+    id: i64,
+    name: String,
+    kind: String,
+    target: String,
+    interval_s: i64,
+    all_nodes: bool,
+    node_ids: Vec<i64>,
+    weight: i64,
+}
+
+pub async fn ping_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<PingTaskView>> {
+    Json(
+        st.ping_tasks
+            .read()
+            .iter()
+            .map(|t| PingTaskView {
+                id: t.id,
+                name: t.name.clone(),
+                kind: t.kind.clone(),
+                target: t.target.clone(),
+                interval_s: t.interval_s,
+                all_nodes: t.all_nodes != 0,
+                node_ids: t.node_ids(),
+                weight: t.weight,
+            })
+            .collect(),
+    )
+}
+
+fn validate_ping(e: &mut PingTaskEdit) -> ApiResult<()> {
+    e.name = e.name.trim().to_string();
+    e.target = e.target.trim().to_string();
+    if e.name.is_empty() || e.target.is_empty() {
+        return Err(ApiError::bad_request("name and target are required"));
+    }
+    if PingKind::parse(&e.kind).is_none() {
+        return Err(ApiError::bad_request("kind must be icmp, tcp or http"));
+    }
+    if e.kind == "tcp" && !e.target.contains(':') {
+        return Err(ApiError::bad_request("tcp target must be host:port"));
+    }
+    e.interval_s = if e.interval_s <= 0 { 60 } else { e.interval_s.clamp(5, 86400) };
+    Ok(())
+}
+
+pub async fn ping_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<PingTaskEdit>) -> JsonResult {
+    validate_ping(&mut e)?;
+    let id = models::ping_task_insert(&st.db.pool, &e).await?;
+    st.reload_ping_tasks().await?;
+    Ok(Json(json!({"id": id})))
+}
+
+pub async fn ping_update(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Json(mut e): Json<PingTaskEdit>,
+) -> JsonResult {
+    validate_ping(&mut e)?;
+    if !models::ping_task_update(&st.db.pool, id, &e).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_ping_tasks().await?;
+    ok()
+}
+
+pub async fn ping_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
+    if !models::ping_task_delete(&st.db.pool, id).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_ping_tasks().await?;
+    ok()
+}
+
+// ---------------------------------------------------------------------------
+// notification channels
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct ChannelView {
+    id: i64,
+    name: String,
+    kind: String,
+    config: Value,
+    enabled: bool,
+}
+
+pub async fn channels_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<ChannelView>> {
+    Json(
+        st.channels
+            .read()
+            .iter()
+            .map(|c| ChannelView {
+                id: c.id,
+                name: c.name.clone(),
+                kind: c.kind.clone(),
+                config: serde_json::from_str(&c.config).unwrap_or(Value::Null),
+                enabled: c.enabled != 0,
+            })
+            .collect(),
+    )
+}
+
+fn validate_channel(e: &mut ChannelEdit) -> ApiResult<()> {
+    e.name = e.name.trim().to_string();
+    if e.name.is_empty() {
+        return Err(ApiError::bad_request("name is required"));
+    }
+    if !notify::KINDS.contains(&e.kind.as_str()) {
+        return Err(ApiError::bad_request("unknown channel kind"));
+    }
+    if !e.config.is_object() {
+        return Err(ApiError::bad_request("config must be an object"));
+    }
+    Ok(())
+}
+
+pub async fn channel_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<ChannelEdit>) -> JsonResult {
+    validate_channel(&mut e)?;
+    let id = models::channel_insert(&st.db.pool, &e).await?;
+    st.reload_channels().await?;
+    Ok(Json(json!({"id": id})))
+}
+
+pub async fn channel_update(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Json(mut e): Json<ChannelEdit>,
+) -> JsonResult {
+    validate_channel(&mut e)?;
+    if !models::channel_update(&st.db.pool, id, &e).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_channels().await?;
+    ok()
+}
+
+pub async fn channel_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
+    if !models::channel_delete(&st.db.pool, id).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_channels().await?;
+    ok()
+}
+
+pub async fn channel_test(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
+    let ch = st.channels.read().iter().find(|c| c.id == id).cloned().ok_or_else(ApiError::not_found)?;
+    let site = st.settings().site_name.clone();
+    let title = format!("[{site}] 测试通知 / Test notification");
+    let body = format!("这是一条来自 Vespera 的测试消息。\nThis is a test message from Vespera.\n{}", crate::db::now());
+    let data = json!({"test": true});
+    let n = Notification { event: "test", title: &title, body: &body, data: &data };
+    notify::send(&st.http, &ch, &n).await.map_err(|e| ApiError::bad_request(format!("send failed: {e:#}")))?;
+    ok()
+}
+
+// ---------------------------------------------------------------------------
+// alert rules
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct RuleView {
+    id: i64,
+    name: String,
+    kind: String,
+    params: Value,
+    all_nodes: bool,
+    node_ids: Vec<i64>,
+    channel_ids: Vec<i64>,
+    cooldown_s: i64,
+    enabled: bool,
+}
+
+pub async fn rules_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<RuleView>> {
+    Json(
+        st.rules
+            .read()
+            .iter()
+            .map(|r| RuleView {
+                id: r.id,
+                name: r.name.clone(),
+                kind: r.kind.clone(),
+                params: serde_json::from_str(&r.params).unwrap_or(json!({})),
+                all_nodes: r.all_nodes != 0,
+                node_ids: serde_json::from_str(&r.node_ids).unwrap_or_default(),
+                channel_ids: serde_json::from_str(&r.channel_ids).unwrap_or_default(),
+                cooldown_s: r.cooldown_s,
+                enabled: r.enabled != 0,
+            })
+            .collect(),
+    )
+}
+
+fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
+    e.name = e.name.trim().to_string();
+    if e.name.is_empty() {
+        return Err(ApiError::bad_request("name is required"));
+    }
+    if !crate::alert::KINDS.contains(&e.kind.as_str()) {
+        return Err(ApiError::bad_request("unknown rule kind"));
+    }
+    if e.params.is_null() {
+        e.params = json!({});
+    }
+    if !e.params.is_object() {
+        return Err(ApiError::bad_request("params must be an object"));
+    }
+    e.cooldown_s = e.cooldown_s.clamp(0, 30 * 86400);
+    Ok(())
+}
+
+pub async fn rule_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<RuleEdit>) -> JsonResult {
+    validate_rule(&mut e)?;
+    let id = models::rule_insert(&st.db.pool, &e).await?;
+    st.reload_rules().await?;
+    Ok(Json(json!({"id": id})))
+}
+
+pub async fn rule_update(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Json(mut e): Json<RuleEdit>,
+) -> JsonResult {
+    validate_rule(&mut e)?;
+    if !models::rule_update(&st.db.pool, id, &e).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_rules().await?;
+    ok()
+}
+
+pub async fn rule_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
+    if !models::rule_delete(&st.db.pool, id).await? {
+        return Err(ApiError::not_found());
+    }
+    st.reload_rules().await?;
+    ok()
+}
+
+// ---------------------------------------------------------------------------
+// ssh
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct SshQuery {
+    node_id: Option<i64>,
+    before: Option<i64>,
+    limit: Option<i64>,
+    hours: Option<i64>,
+}
+
+pub async fn ssh_events(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQuery>) -> JsonResult {
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let rows = models::ssh_events_list(&st.db.pool, q.node_id, q.before, limit).await?;
+    let names: HashMap<i64, String> = st.hub.with(|m| m.iter().map(|(id, l)| (*id, l.node.name.clone())).collect());
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
+            v["node_name"] = json!(names.get(&r.node_id).cloned().unwrap_or_default());
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "has_more": rows.len() as i64 == limit })))
+}
+
+pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQuery>) -> JsonResult {
+    let hours = q.hours.unwrap_or(24).clamp(1, 24 * 90);
+    let since = now() - hours * 3600;
+    let bucket: i64 = if hours <= 48 { 3600 } else { 86400 };
+    let rows = models::ssh_fail_since(&st.db.pool, q.node_id, since).await?;
+    let mut buckets: std::collections::BTreeMap<i64, i64> = std::collections::BTreeMap::new();
+    let start = since / bucket * bucket;
+    let mut t = start;
+    while t <= now() {
+        buckets.insert(t, 0);
+        t += bucket;
+    }
+    let mut ips: HashMap<String, i64> = HashMap::new();
+    let mut per_node: HashMap<i64, i64> = HashMap::new();
+    let mut total = 0;
+    for r in rows {
+        *buckets.entry(r.window_start / bucket * bucket).or_default() += r.count;
+        *per_node.entry(r.node_id).or_default() += r.count;
+        total += r.count;
+        let top: Vec<(String, u32)> = serde_json::from_str(&r.top_ips).unwrap_or_default();
+        for (ip, n) in top {
+            *ips.entry(ip).or_default() += n as i64;
+        }
+    }
+    let mut top: Vec<(String, i64)> = ips.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    top.truncate(20);
+    let names: HashMap<i64, String> = st.hub.with(|m| m.iter().map(|(id, l)| (*id, l.node.name.clone())).collect());
+    Ok(Json(json!({
+        "bucket": bucket,
+        "total": total,
+        "series": buckets.into_iter().map(|(ts, count)| json!({"ts": ts, "count": count})).collect::<Vec<_>>(),
+        "top_ips": top.into_iter().map(|(ip, count)| json!({"ip": ip, "count": count})).collect::<Vec<_>>(),
+        "by_node": per_node.into_iter().map(|(id, count)| json!({"node_id": id, "node_name": names.get(&id), "count": count})).collect::<Vec<_>>(),
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// settings, sessions, system
+// ---------------------------------------------------------------------------
+
+pub async fn settings_get(State(st): State<St>, _u: AdminUser) -> Json<Settings> {
+    Json((*st.settings()).clone())
+}
+
+pub async fn settings_put(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(mut s): Json<Settings>,
+) -> JsonResult {
+    s.site_name = s.site_name.trim().to_string();
+    if s.site_name.is_empty() {
+        s.site_name = "Vespera".into();
+    }
+    s.panel_url = s.panel_url.trim().trim_end_matches('/').to_string();
+    if !s.panel_url.is_empty() && !s.panel_url.starts_with("http://") && !s.panel_url.starts_with("https://") {
+        return Err(ApiError::bad_request("panel URL must start with http:// or https://"));
+    }
+    s.install_mirror = s.install_mirror.trim().to_string();
+    if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
+        s.install_mirror.push('/');
+    }
+    st.save_settings(s).await?;
+    crate::static_files::invalidate_index();
+    models::audit(&st.db.pool, "settings_changed", "", &ip).await;
+    ok()
+}
+
+#[derive(Serialize)]
+pub struct SessionView {
+    id: String,
+    ip: String,
+    user_agent: String,
+    created_at: i64,
+    last_seen: i64,
+    current: bool,
+}
+
+pub async fn sessions_list(State(st): State<St>, u: AdminUser) -> ApiResult<Json<Vec<SessionView>>> {
+    let rows = models::sessions_list(&st.db.pool, u.id).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|s| SessionView {
+                current: s.token_hash == u.token_hash,
+                id: s.token_hash,
+                ip: s.ip,
+                user_agent: s.user_agent,
+                created_at: s.created_at,
+                last_seen: s.last_seen,
+            })
+            .collect(),
+    ))
+}
+
+pub async fn session_delete(State(st): State<St>, u: AdminUser, Path(id): Path<String>) -> JsonResult {
+    let rows = models::sessions_list(&st.db.pool, u.id).await?;
+    if !rows.iter().any(|s| s.token_hash == id) {
+        return Err(ApiError::not_found());
+    }
+    models::session_delete(&st.db.pool, &id).await?;
+    ok()
+}
+
+pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    let (nodes, online) = st.hub.with(|m| (m.len(), m.values().filter(|l| l.online).count()));
+    Ok(Json(json!({
+        "version": consts::VERSION,
+        "git_sha": consts::GIT_SHA,
+        "build_time": consts::BUILD_TIME,
+        "db_kind": format!("{:?}", st.db.kind).to_lowercase(),
+        "db_size": st.db.size().await,
+        "nodes": nodes,
+        "online": online,
+        "uptime_s": now() - st.started_at,
+        "agent_repo": consts::AGENT_REPO,
+        "server_repo": consts::SERVER_REPO,
+    })))
+}
+
+pub async fn vacuum(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    st.db.vacuum().await?;
+    ok()
+}
+
+pub async fn audit(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Vec<models::AuditRow>>> {
+    Ok(Json(models::audit_list(&st.db.pool, 200).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn quoting() {
+        assert_eq!(shell_quote("https://a.b:1/x"), "https://a.b:1/x");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+    }
+}

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+  rust:
+    runs-on: ubuntu-latest
+    needs: web
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: vespera
+          POSTGRES_PASSWORD: vespera
+          POSTGRES_DB: vespera
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U vespera" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Database tests on PostgreSQL
+        run: cargo test -p vespera-server -- 'db::'
+        env:
+          VESPERA_TEST_DATABASE_URL: postgres://vespera:vespera@127.0.0.1:5432/vespera
+      - run: cargo build --workspace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debug-bins
+          path: |
+            target/debug/vespera
+            target/debug/vespera-bench
+
+  # End-to-end smoke test against both database backends.
+  smoke:
+    runs-on: ubuntu-latest
+    needs: rust
+    strategy:
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: vespera
+          POSTGRES_PASSWORD: vespera
+          POSTGRES_DB: vespera
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U vespera" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-bins
+          path: target/debug
+      - run: chmod +x target/debug/vespera target/debug/vespera-bench
+      - name: Smoke test
+        run: |
+          if [ "${{ matrix.db }}" = postgres ]; then
+            export VESPERA_DATABASE_URL=postgres://vespera:vespera@127.0.0.1:5432/vespera
+          fi
+          bash scripts/smoke.sh target/debug

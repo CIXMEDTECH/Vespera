@@ -1,0 +1,40 @@
+[package]
+name = "vespera-server"
+description = "Vespera monitoring panel"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "vespera"
+path = "src/main.rs"
+
+[dependencies]
+vespera-proto = { path = "../vespera-proto" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs"] }
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-br", "trace", "timeout"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "any", "sqlite", "postgres", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "env"] }
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+mimalloc = { version = "0.1", default-features = false }
+parking_lot = "0.12"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rust-embed = { version = "8", features = ["include-exclude"] }
+mime_guess = "2"
+argon2 = { version = "0.5", features = ["std"] }
+totp-rs = { version = "5", features = ["gen_secret", "otpauth"] }
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ipnet = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }
+bytes = "1"

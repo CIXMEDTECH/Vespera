@@ -1,0 +1,223 @@
+mod alert;
+mod api;
+mod auth;
+mod config;
+mod consts;
+mod db;
+mod error;
+mod hub;
+mod ingest;
+mod notify;
+mod state;
+mod static_files;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use parking_lot::{Mutex, RwLock};
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::config::{Cli, Cmd, Config};
+use crate::db::Db;
+use crate::db::models::{self, RuleEdit};
+use crate::db::writer::{WriteOp, Writer};
+use crate::hub::Hub;
+use crate::state::{AppState, St};
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let filter = tracing_subscriber::EnvFilter::try_new(&cli.cfg.log).unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
+
+    match cli.cmd.unwrap_or(Cmd::Serve) {
+        Cmd::Serve => serve(cli.cfg).await,
+        Cmd::Healthcheck => healthcheck(&cli.cfg).await,
+        Cmd::ResetPassword { username, password } => reset_password(&cli.cfg, username, password).await,
+        Cmd::Disable2fa { username } => disable_2fa(&cli.cfg, username).await,
+    }
+}
+
+async fn healthcheck(cfg: &Config) -> Result<()> {
+    let addr = format!("127.0.0.1:{}", cfg.listen_port());
+    let fut = async {
+        let mut s = tokio::net::TcpStream::connect(&addr).await?;
+        s.write_all(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await?;
+        let mut buf = vec![0u8; 64];
+        let n = s.read(&mut buf).await?;
+        anyhow::ensure!(buf[..n].starts_with(b"HTTP/1.1 200"), "unhealthy");
+        Ok::<_, anyhow::Error>(())
+    };
+    match tokio::time::timeout(Duration::from_secs(5), fut).await {
+        Ok(Ok(())) => Ok(()),
+        _ => std::process::exit(1),
+    }
+}
+
+async fn pick_user(db: &Db, username: Option<String>) -> Result<models::User> {
+    match username {
+        Some(u) => models::user_by_name(&db.pool, &u).await?.with_context(|| format!("no user named {u}")),
+        None => models::user_first(&db.pool).await?.context("no admin user exists yet"),
+    }
+}
+
+async fn reset_password(cfg: &Config, username: Option<String>, password: Option<String>) -> Result<()> {
+    let db = Db::connect(&cfg.database_url()).await?;
+    let user = pick_user(&db, username).await?;
+    let password = password.unwrap_or_else(auth::random_password);
+    models::user_set_password(&db.pool, user.id, &auth::hash_password(&password)?).await?;
+    models::sessions_delete_user(&db.pool, user.id, None).await?;
+    println!("Password for '{}' reset to: {password}", user.username);
+    Ok(())
+}
+
+async fn disable_2fa(cfg: &Config, username: Option<String>) -> Result<()> {
+    let db = Db::connect(&cfg.database_url()).await?;
+    let user = pick_user(&db, username).await?;
+    models::user_set_totp(&db.pool, user.id, None).await?;
+    println!("Two-factor authentication disabled for '{}'", user.username);
+    Ok(())
+}
+
+/// First start: create the admin account and a couple of sensible default alert rules.
+async fn bootstrap(db: &Db, cfg: &Config) -> Result<()> {
+    if models::user_count(&db.pool).await? > 0 {
+        return Ok(());
+    }
+    let (password, generated) = match cfg.admin_password.as_deref().filter(|p| !p.is_empty()) {
+        Some(p) => (p.to_string(), false),
+        None => (auth::random_password(), true),
+    };
+    let username = cfg.admin_username.trim();
+    models::user_insert(&db.pool, username, &auth::hash_password(&password)?).await?;
+    if generated {
+        let line = "=".repeat(60);
+        tracing::warn!(
+            "\n{line}\n  Vespera admin account created\n  username: {username}\n  password: {password}\n  Change it after logging in.\n{line}"
+        );
+    } else {
+        tracing::info!(username, "admin account created from VESPERA_ADMIN_PASSWORD");
+    }
+    let defaults = [
+        RuleEdit {
+            name: "节点离线 / Node offline".into(),
+            kind: "offline".into(),
+            params: json!({"grace_s": 180, "notify_recover": true}),
+            all_nodes: true,
+            enabled: true,
+            ..Default::default()
+        },
+        RuleEdit {
+            name: "SSH 登录 / SSH login".into(),
+            kind: "ssh_login".into(),
+            params: json!({"trusted_cidrs": []}),
+            all_nodes: true,
+            enabled: true,
+            ..Default::default()
+        },
+        RuleEdit {
+            name: "SSH 暴力破解 / SSH brute force".into(),
+            kind: "ssh_bruteforce".into(),
+            params: json!({"threshold": 50, "window_s": 300}),
+            all_nodes: true,
+            cooldown_s: 3600,
+            enabled: true,
+            ..Default::default()
+        },
+    ];
+    for r in &defaults {
+        models::rule_insert(&db.pool, r).await?;
+    }
+    Ok(())
+}
+
+async fn serve(cfg: Config) -> Result<()> {
+    tracing::info!("Vespera {} ({})", consts::VERSION, consts::GIT_SHA);
+    let db = Db::connect(&cfg.database_url()).await?;
+    tracing::info!(kind = ?db.kind, "database ready");
+    bootstrap(&db, &cfg).await?;
+
+    let hub = Arc::new(Hub::new(models::nodes_all(&db.pool).await?));
+    let writer = Writer::spawn(db.pool.clone());
+    let (alerts_tx, alerts_rx) = alert::channel();
+    let settings = AppState::load_settings(&db).await?;
+    let http = reqwest::Client::builder()
+        .user_agent(format!("vespera/{}", consts::VERSION))
+        .timeout(Duration::from_secs(20))
+        .build()?;
+
+    let st: St = Arc::new(AppState {
+        hub: hub.clone(),
+        writer: writer.clone(),
+        settings: RwLock::new(Arc::new(settings)),
+        ping_tasks: RwLock::new(Arc::new(models::ping_tasks_all(&db.pool).await?)),
+        rules: RwLock::new(Arc::new(models::rules_all(&db.pool).await?)),
+        channels: RwLock::new(Arc::new(models::channels_all(&db.pool).await?)),
+        alerts: alerts_tx,
+        http,
+        limiter: Default::default(),
+        pending_totp: Mutex::new(Default::default()),
+        started_at: db::now(),
+        db: db.clone(),
+    });
+
+    alert::spawn(st.clone(), alerts_rx);
+    ingest::spawn_flusher(st.clone());
+    db::compact::spawn(db.clone());
+    {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                hub.tick();
+            }
+        });
+    }
+
+    let app = api::router(st.clone());
+    let listener = tokio::net::TcpListener::bind(&cfg.listen).await.with_context(|| format!("bind {}", cfg.listen))?;
+    tracing::info!("listening on http://{}", cfg.listen);
+    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+    let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(
+        async move {
+            let _ = stop_rx.changed().await;
+        },
+    );
+    let server = tokio::spawn(server.into_future());
+    shutdown_signal().await;
+    let _ = stop_tx.send(true);
+    // Long-lived WebSockets never finish on their own; give requests a moment, then move on.
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+
+    // Persist what is still in memory before exiting.
+    let (rows, deltas, bases) = hub.take_flush();
+    writer.send(WriteOp::Metrics(rows));
+    writer.send(WriteOp::Traffic(deltas));
+    writer.send(WriteOp::Baselines(bases));
+    writer.barrier().await;
+    tracing::info!("bye");
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutting down");
+}
