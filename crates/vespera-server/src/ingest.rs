@@ -9,13 +9,13 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
-use vespera_proto::{AgentMsg, ErrorCode, PROTO_VERSION, ServerMsg, Welcome};
+use vespera_proto::{AgentMsg, ErrorCode, FEATURE_UPGRADE, PROTO_VERSION, ServerMsg, Welcome};
 
 use crate::alert::AlertEvent;
 use crate::auth::client_ip;
 use crate::db::models;
 use crate::db::writer::WriteOp;
-use crate::hub::traffic;
+use crate::hub::{UpgradeStatus, traffic};
 use crate::state::St;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
@@ -80,6 +80,8 @@ async fn session(st: St, node_id: i64, ip: String, socket: WebSocket) -> anyhow:
     )
     .await?;
     send(&mut sink, &ServerMsg::PingTasks(st.ping_tasks_for(node_id))).await?;
+    // Older agents ignore this; newer ones answer with their own feature list.
+    send(&mut sink, &ServerMsg::Features(vec![FEATURE_UPGRADE.into()])).await?;
 
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(64);
     let (conn_id, old) = st.hub.attach(node_id, tx);
@@ -99,10 +101,11 @@ async fn session(st: St, node_id: i64, ip: String, socket: WebSocket) -> anyhow:
                         Ok(Some(m)) => m?,
                     };
                     match msg {
-                        Message::Binary(b) => {
-                            let msg = vespera_proto::decode::<AgentMsg>(&b)?;
-                            handle(&st, node_id, &ip, &agent_version, msg, &mut sink).await?;
-                        }
+                        Message::Binary(b) => match vespera_proto::decode::<AgentMsg>(&b) {
+                            Ok(msg) => handle(&st, node_id, &ip, &agent_version, msg, &mut sink).await?,
+                            // A newer agent may send frames this panel does not know; skip them.
+                            Err(e) => tracing::debug!(node_id, "undecodable agent frame: {e}"),
+                        },
                         Message::Close(_) => return Ok(()),
                         _ => {}
                     }
@@ -148,7 +151,8 @@ async fn handle(
                     Err(_) => {}
                 }
             }
-            if st.hub.update_info(node_id, &info, agent_version).is_some() {
+            if let Some(node) = st.hub.update_info(node_id, &info, agent_version) {
+                st.hub.set_region(node_id, st.geoip.node_region(&node));
                 models::node_update_info(&st.db.pool, node_id, &info, agent_version).await?;
             }
         }
@@ -170,6 +174,28 @@ async fn handle(
         AgentMsg::SshFailSummary(s) => {
             models::ssh_fail_insert(&st.db.pool, node_id, &s).await?;
             let _ = st.alerts.try_send(AlertEvent::SshFail(node_id, s));
+        }
+        AgentMsg::Features(features) => {
+            let upgradable = features.iter().any(|f| f == FEATURE_UPGRADE);
+            st.hub.set_features(node_id, features);
+            if upgradable && st.settings().agent_auto_update {
+                let _ = crate::agent_release::order(st, node_id, true);
+            }
+        }
+        AgentMsg::UpgradeResult(r) => {
+            let name = st.hub.node(node_id).map(|n| n.name).unwrap_or_default();
+            tracing::info!(node = %name, version = %r.version, ok = r.ok, "agent upgrade result: {}", r.message);
+            models::audit(
+                &st.db.pool,
+                if r.ok { "agent_upgraded" } else { "agent_upgrade_failed" },
+                &format!("{name} -> {}: {}", r.version, r.message),
+                ip,
+            )
+            .await;
+            st.hub.set_upgrade(
+                node_id,
+                UpgradeStatus { version: r.version, ok: Some(r.ok), message: r.message, at: crate::db::now() },
+            );
         }
         AgentMsg::Hello(_) => {}
     }

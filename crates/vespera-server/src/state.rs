@@ -25,6 +25,28 @@ pub struct Settings {
     pub install_mirror: String,
     /// Extra HTML injected into `<head>` of the web UI.
     pub custom_head: String,
+    /// Extra HTML injected before `</body>` of the web UI.
+    pub custom_body: String,
+    /// Accent color override, `#rrggbb`; empty keeps the built-in palette.
+    pub accent_color: String,
+    /// Require login for every page and public API.
+    pub private_site: bool,
+    /// Show node IP addresses to guests.
+    pub public_show_ip: bool,
+    /// Show price / expiry to guests.
+    pub show_billing: bool,
+    /// Show cycle traffic and limits to guests.
+    pub show_traffic: bool,
+    /// Home page layout when the visitor has no saved preference: `cards` or `table`.
+    pub default_view: String,
+    /// Look up countries for node and SSH source IPs (offline database).
+    pub geoip_enabled: bool,
+    /// Push agent releases to nodes automatically.
+    pub agent_auto_update: bool,
+    /// `beta` (includes pre-releases) or `stable`.
+    pub agent_channel: String,
+    /// Short name of the public theme; `default` is the built-in UI.
+    pub active_theme: String,
 }
 
 impl Default for Settings {
@@ -35,6 +57,17 @@ impl Default for Settings {
             panel_url: String::new(),
             install_mirror: String::new(),
             custom_head: String::new(),
+            custom_body: String::new(),
+            accent_color: String::new(),
+            private_site: false,
+            public_show_ip: false,
+            show_billing: true,
+            show_traffic: true,
+            default_view: "cards".into(),
+            geoip_enabled: true,
+            agent_auto_update: true,
+            agent_channel: "beta".into(),
+            active_theme: "default".into(),
         }
     }
 }
@@ -42,6 +75,7 @@ impl Default for Settings {
 const SETTINGS_KEY: &str = "settings";
 
 pub struct AppState {
+    pub data_dir: std::path::PathBuf,
     pub db: Db,
     pub hub: Arc<Hub>,
     pub writer: Writer,
@@ -55,6 +89,9 @@ pub struct AppState {
     /// TOTP secrets generated but not yet confirmed, by user id.
     pub pending_totp: Mutex<HashMap<i64, String>>,
     pub started_at: i64,
+    pub release: crate::agent_release::Releases,
+    pub geoip: crate::geoip::GeoIp,
+    pub themes: crate::themes::Themes,
 }
 
 pub type St = Arc<AppState>;
@@ -67,6 +104,9 @@ impl AppState {
 
     pub async fn save_settings(&self, s: Settings) -> Result<()> {
         models::setting_set(&self.db.pool, SETTINGS_KEY, &serde_json::to_string(&s)?).await?;
+        self.hub.set_public_traffic(s.show_traffic);
+        // Visibility changes alter what /api/public/nodes returns.
+        self.hub.bump_meta();
         *self.settings.write() = Arc::new(s);
         Ok(())
     }

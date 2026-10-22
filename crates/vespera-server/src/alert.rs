@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use vespera_proto::{SshEvent, SshFailSummary};
@@ -20,9 +20,11 @@ pub enum AlertEvent {
     Offline(i64),
     SshLogin(i64, SshEvent),
     SshFail(i64, SshFailSummary),
+    AdminLogin { username: String, ip: String, ok: bool, user_agent: String },
 }
 
-pub const KINDS: &[&str] = &["offline", "load", "expiry", "traffic", "ssh_login", "ssh_bruteforce"];
+pub const KINDS: &[&str] =
+    &["offline", "load", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login", "traffic_report"];
 
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
@@ -75,6 +77,10 @@ struct Engine {
     offline_since: HashMap<i64, i64>,
     offline_notified: HashSet<(i64, i64)>,
     fails: HashMap<i64, VecDeque<FailWindow>>,
+    /// Failed admin logins per source IP (timestamps).
+    login_fails: HashMap<String, VecDeque<i64>>,
+    /// `report_marker:{rule}:{kind}` -> first day of the last reported period.
+    report_markers: Option<HashMap<String, String>>,
     started: i64,
     primed: bool,
 }
@@ -87,11 +93,14 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
             offline_since: HashMap::new(),
             offline_notified: HashSet::new(),
             fails: HashMap::new(),
+            login_fails: HashMap::new(),
+            report_markers: None,
             started: now(),
             primed: false,
         };
         let mut fast = tokio::time::interval(Duration::from_secs(10));
         let mut slow = tokio::time::interval(Duration::from_secs(300));
+        let mut minute = tokio::time::interval(Duration::from_secs(60));
         loop {
             tokio::select! {
                 ev = rx.recv() => {
@@ -100,6 +109,7 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
                 }
                 _ = fast.tick() => e.tick_fast(),
                 _ = slow.tick() => e.tick_slow().await,
+                _ = minute.tick() => e.tick_reports().await,
             }
         }
     });
@@ -134,6 +144,14 @@ pub fn fmt_bytes(b: i64) -> String {
     if i == 0 { format!("{b} B") } else { format!("{v:.2} {}", UNITS[i]) }
 }
 
+/// Regional-indicator flag for an ISO country code, e.g. `CN` -> 🇨🇳.
+pub fn flag(code: &str) -> String {
+    code.chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .filter_map(|c| char::from_u32(0x1F1E6 + (c.to_ascii_uppercase() as u32 - 'A' as u32)))
+        .collect()
+}
+
 pub fn render(tpl: &str, vars: &[(&str, String)]) -> String {
     let mut out = tpl.to_string();
     for (k, v) in vars {
@@ -153,10 +171,58 @@ fn default_template(kind: &str) -> (&'static str, &'static str) {
         "expiry" => ("⏰ {node} 即将到期", "节点 {node} 将于 {expire_date} 到期（剩余 {days} 天）。"),
         "expired" => ("⛔ {node} 已到期", "节点 {node} 已于 {expire_date} 到期。"),
         "traffic" => ("📶 {node} 流量告警", "本周期已用 {used} / {limit}（{percent}），周期起始 {cycle_start}。"),
-        "ssh_login" => ("🔐 {node} SSH 登录", "用户：{user}\n来源：{ip}:{port}\n方式：{method}{key_fp}\n时间：{time}"),
+        "ssh_login" => {
+            ("🔐 {node} SSH 登录", "用户：{user}\n来源：{ip}:{port}{location}\n方式：{method}{key_fp}\n时间：{time}")
+        }
         "ssh_bruteforce" => ("🚨 {node} SSH 暴力破解", "过去 {duration} 内认证失败 {count} 次\n主要来源：\n{top_ips}"),
+        "admin_login" => {
+            ("👤 后台登录：{user}", "用户 {user} 登录了面板\n来源：{ip}{location}\n设备：{user_agent}\n时间：{time}")
+        }
+        "admin_login_failed" => (
+            "🚫 后台登录失败",
+            "来源 {ip}{location} 在 10 分钟内登录失败 {count} 次\n最近尝试的用户名：{user}\n时间：{time}",
+        ),
+        "traffic_report" => {
+            ("📊 流量{period_name} {period}", "{lines}\n\n合计：↑ {total_tx}  ↓ {total_rx}  共 {total}")
+        }
         _ => ("{node}", "{time}"),
     }
+}
+
+/// Period covered by a traffic report sent on `today`: (first day, last day, label).
+/// Weekly reports go out on Mondays and monthly ones on the 1st.
+pub fn report_period(kind: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String)> {
+    let yesterday = today.pred_opt()?;
+    match kind {
+        "daily" => Some((yesterday, yesterday, yesterday.format("%Y-%m-%d").to_string())),
+        "weekly" if today.weekday() == chrono::Weekday::Mon => {
+            let from = today - chrono::Duration::days(7);
+            Some((from, yesterday, format!("{} ~ {}", from.format("%Y-%m-%d"), yesterday.format("%Y-%m-%d"))))
+        }
+        "monthly" if today.day() == 1 => {
+            let from = yesterday.with_day(1)?;
+            Some((from, yesterday, from.format("%Y-%m").to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Report lines (largest first, at most 30) and totals (rx, tx).
+pub fn report_lines(mut rows: Vec<(String, i64, i64)>) -> (String, i64, i64) {
+    rows.sort_by_key(|(name, rx, tx)| (std::cmp::Reverse(rx + tx), name.clone()));
+    let (rx, tx) = rows.iter().fold((0, 0), |(a, b), (_, r, t)| (a + r, b + t));
+    let mut lines: Vec<String> = rows
+        .iter()
+        .take(30)
+        .map(|(name, r, t)| format!("{name}：↑ {}  ↓ {}  共 {}", fmt_bytes(*t), fmt_bytes(*r), fmt_bytes(r + t)))
+        .collect();
+    if rows.len() > 30 {
+        lines.push(format!("……其余 {} 台", rows.len() - 30));
+    }
+    if lines.is_empty() {
+        lines.push("（无数据）".into());
+    }
+    (lines.join("\n"), rx, tx)
 }
 
 impl Engine {
@@ -169,9 +235,16 @@ impl Engine {
     }
 
     /// Send a notification for `rule` with the given template kind and variables.
-    fn fire(&self, rule: &Rule<'_>, tpl_kind: &str, node_id: i64, mut vars: Vec<(&'static str, String)>, data: Value) {
+    fn fire(
+        &self,
+        rule: &Rule<'_>,
+        tpl_kind: &str,
+        node_id: Option<i64>,
+        mut vars: Vec<(&'static str, String)>,
+        data: Value,
+    ) {
         let site = self.st.settings().site_name.clone();
-        let node = self.node_name(node_id).unwrap_or_else(|| format!("#{node_id}"));
+        let node = node_id.map(|id| self.node_name(id).unwrap_or_else(|| format!("#{id}"))).unwrap_or_default();
         vars.push(("node", node.clone()));
         vars.push(("site", site.clone()));
         if !vars.iter().any(|(k, _)| *k == "time") {
@@ -194,8 +267,10 @@ impl Engine {
         let st = self.st.clone();
         let event = tpl_kind.to_string();
         let mut data = data;
-        data["node"] = json!(node);
-        data["node_id"] = json!(node_id);
+        if let Some(id) = node_id {
+            data["node"] = json!(node);
+            data["node_id"] = json!(id);
+        }
         tokio::spawn(async move {
             models::audit(&st.db.pool, "alert", &format!("{title} | {}", body.replace('\n', " / ")), "").await;
             for ch in channels {
@@ -232,7 +307,7 @@ impl Engine {
                         self.fire(
                             &rule,
                             "online",
-                            id,
+                            Some(id),
                             vec![("duration", fmt_duration(dur))],
                             json!({"offline_secs": dur}),
                         );
@@ -246,19 +321,22 @@ impl Engine {
                         continue;
                     }
                     let fp = e.key_fp.as_ref().map(|f| format!("\n密钥：{f}")).unwrap_or_default();
+                    let country = self.st.geoip.country(&e.ip);
                     self.fire(
                         &rule,
                         "ssh_login",
-                        id,
+                        Some(id),
                         vec![
                             ("user", e.user.clone()),
                             ("ip", e.ip.clone()),
                             ("port", e.port.to_string()),
                             ("method", e.method.clone()),
                             ("key_fp", fp),
+                            ("location", location(&country)),
+                            ("country", country.clone().unwrap_or_default()),
                             ("time", fmt_time(e.ts)),
                         ],
-                        json!({"user": e.user, "ip": e.ip, "port": e.port, "method": e.method, "key_fp": e.key_fp, "ts": e.ts}),
+                        json!({"user": e.user, "ip": e.ip, "port": e.port, "method": e.method, "key_fp": e.key_fp, "ts": e.ts, "country": country}),
                     );
                 }
             }
@@ -302,7 +380,7 @@ impl Engine {
                     self.fire(
                         &rule,
                         "ssh_bruteforce",
-                        id,
+                        Some(id),
                         vec![
                             ("duration", fmt_duration(window)),
                             ("count", count.to_string()),
@@ -311,6 +389,105 @@ impl Engine {
                         json!({"count": count, "window_s": window, "top_ips": top_json}),
                     );
                 }
+            }
+            AlertEvent::AdminLogin { username, ip, ok, user_agent } => {
+                let country = self.st.geoip.country(&ip);
+                let window = self.login_fails.entry(ip.clone()).or_default();
+                if !ok {
+                    window.push_back(t);
+                }
+                while window.front().is_some_and(|f| *f < t - 600) {
+                    window.pop_front();
+                }
+                let fails = window.len() as i64;
+                if ok {
+                    self.login_fails.remove(&ip);
+                }
+                for row in rules.iter().filter(|r| r.kind == "admin_login" && r.enabled != 0) {
+                    let rule = Rule::parse(row);
+                    let vars = vec![
+                        ("user", username.clone()),
+                        ("ip", ip.clone()),
+                        ("location", location(&country)),
+                        ("country", country.clone().unwrap_or_default()),
+                        ("user_agent", user_agent.chars().take(120).collect()),
+                        ("count", fails.to_string()),
+                    ];
+                    let data = json!({"user": username, "ip": ip, "ok": ok, "country": country, "failures": fails});
+                    if ok && rule.bool("on_success", true) {
+                        self.fire(&rule, "admin_login", None, vars, data);
+                    } else if !ok && rule.bool("on_failure", true) && fails == rule.i64("failure_threshold", 3).max(1) {
+                        self.fire(&rule, "admin_login_failed", None, vars, data);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Daily / weekly / monthly traffic reports at the configured local hour.
+    async fn tick_reports(&mut self) {
+        let rules = self.rules();
+        if !rules.iter().any(|r| r.kind == "traffic_report" && r.enabled != 0) {
+            return;
+        }
+        if self.report_markers.is_none() {
+            let all = models::settings_all(&self.st.db.pool).await.unwrap_or_default();
+            self.report_markers = Some(all.into_iter().filter(|(k, _)| k.starts_with("report_marker:")).collect());
+        }
+        let local = Local::now();
+        let today = local.date_naive();
+        for row in rules.iter().filter(|r| r.kind == "traffic_report" && r.enabled != 0) {
+            let rule = Rule::parse(row);
+            if (local.hour() as i64) < rule.i64("hour", 9).clamp(0, 23) {
+                continue;
+            }
+            for (kind, default, name) in [("daily", true, "日报"), ("weekly", false, "周报"), ("monthly", true, "月报")]
+            {
+                if !rule.bool(kind, default) {
+                    continue;
+                }
+                let Some((from, to, label)) = report_period(kind, today) else { continue };
+                let key = format!("report_marker:{}:{kind}", row.id);
+                let marker = from.format("%Y%m%d").to_string();
+                if self.report_markers.as_ref().and_then(|m| m.get(&key)) == Some(&marker) {
+                    continue;
+                }
+                let day = |d: NaiveDate| traffic::date_key(d);
+                let sums = match models::traffic_between(&self.st.db.pool, day(from), day(to)).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!("traffic report query failed: {e:#}");
+                        continue;
+                    }
+                };
+                let rows: Vec<(String, i64, i64)> = self.st.hub.with(|m| {
+                    m.iter()
+                        .filter(|(id, _)| rule.applies(**id))
+                        .map(|(id, l)| {
+                            let (rx, tx) = sums.get(id).copied().unwrap_or((0, 0));
+                            (l.node.name.clone(), rx, tx)
+                        })
+                        .collect()
+                });
+                let (lines, rx, tx) = report_lines(rows);
+                self.fire(
+                    &rule,
+                    "traffic_report",
+                    None,
+                    vec![
+                        ("period_name", name.to_string()),
+                        ("period", label.clone()),
+                        ("lines", lines),
+                        ("total_rx", fmt_bytes(rx)),
+                        ("total_tx", fmt_bytes(tx)),
+                        ("total", fmt_bytes(rx + tx)),
+                    ],
+                    json!({"kind": kind, "period": label, "rx": rx, "tx": tx}),
+                );
+                if let Err(e) = models::setting_set(&self.st.db.pool, &key, &marker).await {
+                    tracing::warn!("cannot persist report marker: {e:#}");
+                }
+                self.report_markers.get_or_insert_default().insert(key, marker);
             }
         }
     }
@@ -349,7 +526,7 @@ impl Engine {
                 self.fire(
                     &rule,
                     "offline",
-                    id,
+                    Some(id),
                     vec![("duration", fmt_duration(t - since)), ("time", fmt_time(since))],
                     json!({"since": since}),
                 );
@@ -391,7 +568,7 @@ impl Engine {
                 self.fire(
                     &rule,
                     "load",
-                    id,
+                    Some(id),
                     vec![
                         ("metric", metric_label(&metric).to_string()),
                         ("value", format!("{avg:.2}{unit}")),
@@ -464,7 +641,7 @@ impl Engine {
                         self.fire(
                             &rule,
                             kind,
-                            n.id,
+                            Some(n.id),
                             vec![("expire_date", date), ("days", ((left.max(0) + 86399) / 86400).to_string())],
                             json!({"expired_at": exp}),
                         );
@@ -492,7 +669,7 @@ impl Engine {
                         self.fire(
                             &rule,
                             "traffic",
-                            n.id,
+                            Some(n.id),
                             vec![
                                 ("used", fmt_bytes(used)),
                                 ("limit", fmt_bytes(n.traffic_limit)),
@@ -507,6 +684,10 @@ impl Engine {
             }
         }
     }
+}
+
+fn location(country: &Option<String>) -> String {
+    country.as_deref().map(|c| format!(" ({} {c})", flag(c))).unwrap_or_default()
 }
 
 fn metric_label(m: &str) -> &'static str {
@@ -573,6 +754,32 @@ mod tests {
             &[("node", "a".into()), ("ip", "1.1.1.1".into()), ("port", "22".into())],
         );
         assert_eq!(s, "a from 1.1.1.1:22 {missing}");
+    }
+
+    #[test]
+    fn periods() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        // 2026-10-19 is a Monday.
+        assert_eq!(report_period("daily", d(2026, 10, 19)).unwrap().2, "2026-10-18");
+        let (from, to, _) = report_period("weekly", d(2026, 10, 19)).unwrap();
+        assert_eq!((from, to), (d(2026, 10, 12), d(2026, 10, 18)));
+        assert!(report_period("weekly", d(2026, 10, 20)).is_none());
+        let (from, to, label) = report_period("monthly", d(2026, 3, 1)).unwrap();
+        assert_eq!((from, to, label.as_str()), (d(2026, 2, 1), d(2026, 2, 28), "2026-02"));
+        assert!(report_period("monthly", d(2026, 3, 2)).is_none());
+        let (from, _, _) = report_period("monthly", d(2026, 1, 1)).unwrap();
+        assert_eq!(from, d(2025, 12, 1));
+    }
+
+    #[test]
+    fn report_body() {
+        let gib = 1 << 30;
+        let (lines, rx, tx) = report_lines(vec![("a".into(), gib, 0), ("b".into(), 2 * gib, gib)]);
+        assert!(lines.starts_with("b："), "{lines}");
+        assert_eq!((rx, tx), (3 * gib, gib));
+        let many: Vec<_> = (0..35).map(|i| (format!("n{i}"), i, 0)).collect();
+        assert!(report_lines(many).0.ends_with("其余 5 台"));
+        assert_eq!(flag("cn"), "🇨🇳");
     }
 
     #[test]

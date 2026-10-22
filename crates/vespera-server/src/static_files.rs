@@ -1,22 +1,25 @@
-//! Embedded web UI. Assets are built by Vite (with `.br` / `.gz` siblings) and
-//! compiled into the binary; `index.html` gets the site title and custom head injected.
+//! Web UI delivery: the embedded built-in UI (Vite output with `.br` / `.gz`
+//! siblings), the active theme (if any) for public pages, and the site logo.
+//! Every `index.html` gets the site title, custom head/body and accent color injected.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use parking_lot::RwLock;
 use rust_embed::RustEmbed;
 
-use crate::state::St;
+use crate::state::{Settings, St};
 
 #[derive(RustEmbed)]
 #[folder = "../../web/dist"]
 struct Assets;
 
-static INDEX: RwLock<Option<Arc<String>>> = RwLock::new(None);
+/// Rendered index pages keyed by theme short name.
+static INDEX: RwLock<Option<HashMap<String, Arc<String>>>> = RwLock::new(None);
 
 pub fn invalidate_index() {
     *INDEX.write() = None;
@@ -26,34 +29,118 @@ fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn index_html(st: &St) -> Option<Arc<String>> {
-    if let Some(i) = INDEX.read().clone() {
+const LOGO_TYPES: &[&str] =
+    &["image/png", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon", "image/webp", "image/jpeg"];
+
+fn logo_paths(st: &St) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = st.data_dir.join("branding");
+    (dir.join("logo"), dir.join("logo.type"))
+}
+
+/// Modification time of the custom logo (0 = none); used for cache busting.
+pub fn logo_version(st: &St) -> i64 {
+    std::fs::metadata(logo_paths(st).0)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn save_logo(st: &St, content_type: &str, data: &[u8]) -> anyhow::Result<()> {
+    let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    anyhow::ensure!(LOGO_TYPES.contains(&ct.as_str()), "unsupported image type {ct:?} (png, svg, ico, webp or jpeg)");
+    anyhow::ensure!(!data.is_empty() && data.len() <= 1 << 20, "logo must be at most 1 MB");
+    let (file, type_file) = logo_paths(st);
+    std::fs::create_dir_all(file.parent().expect("has parent"))?;
+    std::fs::write(&file, data)?;
+    std::fs::write(&type_file, ct)?;
+    invalidate_index();
+    Ok(())
+}
+
+pub fn delete_logo(st: &St) {
+    let (file, type_file) = logo_paths(st);
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(type_file);
+    invalidate_index();
+}
+
+fn custom_logo(st: &St) -> Option<(Vec<u8>, String)> {
+    let (file, type_file) = logo_paths(st);
+    let data = std::fs::read(file).ok()?;
+    let ct = std::fs::read_to_string(type_file).unwrap_or_else(|_| "image/png".into());
+    Some((data, ct))
+}
+
+/// Insert title, description, accent color, custom head/body and logo version into an index page.
+fn inject(html: &str, s: &Settings, logo_version: i64) -> String {
+    let mut html = html.to_string();
+    if let (Some(a), Some(b)) = (html.find("<title>"), html.find("</title>")) {
+        html.replace_range(a + 7..b, &escape_html(&s.site_name));
+    }
+    if logo_version > 0 {
+        html = html.replace("href=\"/favicon.svg\"", &format!("href=\"/favicon.svg?v={logo_version}\""));
+    }
+    let mut head = String::new();
+    if !s.site_description.is_empty() {
+        head.push_str(&format!("<meta name=\"description\" content=\"{}\">", escape_html(&s.site_description)));
+    }
+    if crate::api::valid_hex_color(&s.accent_color) {
+        head.push_str(&format!("<style>:root,.dark{{--accent:{}}}</style>", s.accent_color));
+    }
+    head.push_str(&s.custom_head);
+    if !head.is_empty() {
+        html = html.replacen("</head>", &format!("{head}</head>"), 1);
+    }
+    if !s.custom_body.is_empty() {
+        match html.rfind("</body>") {
+            Some(i) => html.insert_str(i, &s.custom_body),
+            None => html.push_str(&s.custom_body),
+        }
+    }
+    html
+}
+
+fn index_for(st: &St, theme: Option<&crate::themes::LoadedTheme>) -> Option<Arc<String>> {
+    let key = theme.map(|t| t.manifest.short.clone()).unwrap_or_default();
+    if let Some(i) = INDEX.read().as_ref().and_then(|m| m.get(&key)).cloned() {
         return Some(i);
     }
-    let file = Assets::get("index.html")?;
-    let mut html = String::from_utf8_lossy(&file.data).into_owned();
-    let s = st.settings();
-    let title = escape_html(&s.site_name);
-    if let (Some(a), Some(b)) = (html.find("<title>"), html.find("</title>")) {
-        html.replace_range(a + 7..b, &title);
-    }
-    if !s.site_description.is_empty() {
-        let meta = format!("<meta name=\"description\" content=\"{}\">", escape_html(&s.site_description));
-        html = html.replacen("</head>", &format!("{meta}</head>"), 1);
-    }
-    if !s.custom_head.is_empty() {
-        html = html.replacen("</head>", &format!("{}</head>", s.custom_head), 1);
-    }
-    let html = Arc::new(html);
-    // Debug builds read assets from disk, so the index may change under us.
-    if !cfg!(debug_assertions) {
-        *INDEX.write() = Some(html.clone());
+    let raw = match theme {
+        Some(t) => String::from_utf8_lossy(&t.files.get("index.html")?.0).into_owned(),
+        None => String::from_utf8_lossy(&Assets::get("index.html")?.data).into_owned(),
+    };
+    let html = Arc::new(inject(&raw, &st.settings(), logo_version(st)));
+    // Debug builds read built-in assets from disk, so their index may change under us.
+    if theme.is_some() || !cfg!(debug_assertions) {
+        INDEX.write().get_or_insert_default().insert(key, html.clone());
     }
     Some(html)
 }
 
 fn accepts(headers: &HeaderMap, enc: &str) -> bool {
     headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains(enc))
+}
+
+fn html_response(html: &str) -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html.to_owned())
+        .into_response()
+}
+
+fn file_response(data: Bytes, mime: &str, cache: &'static str, encoding: Option<&'static str>) -> Response {
+    let mut resp = Response::new(Body::from(data));
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Some(enc) = encoding {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    }
+    resp
 }
 
 pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: HeaderMap) -> Response {
@@ -65,20 +152,50 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
 
-    let is_asset = !path.is_empty() && path != "index.html" && Assets::get(path).is_some();
-    if !is_asset {
-        // SPA route: always the (customized) index.
-        let Some(html) = index_html(&st) else {
-            return (StatusCode::NOT_FOUND, "web UI not built (run `npm run build` in web/)").into_response();
-        };
-        return (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
-            html.as_str().to_owned(),
-        )
-            .into_response();
+    // Site logo, also used as favicon.
+    if (path == "favicon.svg" || path == "logo")
+        && let Some((data, ct)) = custom_logo(&st)
+    {
+        return file_response(Bytes::from(data), &ct, "public, max-age=300", None);
     }
 
+    // Themes only replace public pages; admin and login always use the built-in UI.
+    let builtin_route = path == "login" || path == "admin" || path.starts_with("admin/");
+    let theme = if builtin_route {
+        None
+    } else {
+        match st.themes.active() {
+            Some(t) if st.settings().private_site => {
+                let admin = crate::auth::session_user(&st, &headers, "").await.is_some();
+                // Guests on a private site get the built-in UI, which redirects to login.
+                admin.then_some(t)
+            }
+            other => other,
+        }
+    };
+
     let mime = mime_guess::from_path(path).first_or_octet_stream();
+    if let Some(t) = &theme
+        && path != "index.html"
+        && let Some((data, gz)) = t.files.get(path)
+    {
+        return match gz {
+            Some(gz) if accepts(&headers, "gzip") => {
+                file_response(gz.clone(), mime.as_ref(), "public, max-age=3600", Some("gzip"))
+            }
+            _ => file_response(data.clone(), mime.as_ref(), "public, max-age=3600", None),
+        };
+    }
+
+    let is_asset = !path.is_empty() && path != "index.html" && Assets::get(path).is_some();
+    if !is_asset {
+        // SPA route: the (customized) index of the theme or the built-in UI.
+        return match index_for(&st, theme.as_deref()) {
+            Some(html) => html_response(&html),
+            None => (StatusCode::NOT_FOUND, "web UI not built (run `npm run build` in web/)").into_response(),
+        };
+    }
+
     let cache =
         if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "public, max-age=3600" };
     let (data, encoding) = if accepts(&headers, "br")
@@ -92,16 +209,31 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
     } else {
         (Assets::get(path).map(|f| f.data).unwrap_or_default(), None)
     };
-    let mut resp = Response::new(Body::from(data.into_owned()));
-    let h = resp.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(mime.as_ref()).unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-    if let Some(enc) = encoding {
-        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    file_response(Bytes::from(data.into_owned()), mime.as_ref(), cache, encoding)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn injection() {
+        let s = Settings {
+            site_name: "A <b>".into(),
+            accent_color: "#112233".into(),
+            custom_body: "<script>x()</script>".into(),
+            ..Default::default()
+        };
+        let html = inject(
+            "<html><head><title>Vespera</title><link rel=\"icon\" href=\"/favicon.svg\" /></head><body></body></html>",
+            &s,
+            42,
+        );
+        assert!(html.contains("<title>A &lt;b&gt;</title>"));
+        assert!(html.contains("--accent:#112233"));
+        assert!(html.contains("favicon.svg?v=42"));
+        assert!(html.contains("<script>x()</script></body>"));
+        let bad = Settings { accent_color: "red;}</style><script>".into(), ..Default::default() };
+        assert!(!inject("<head></head>", &bad, 0).contains("<script>"));
     }
-    resp
 }

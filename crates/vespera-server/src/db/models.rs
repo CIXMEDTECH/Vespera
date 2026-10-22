@@ -711,6 +711,19 @@ pub async fn traffic_since(pool: &AnyPool, since_day: i64) -> Result<HashMap<i64
     Ok(rows.into_iter().map(|(n, rx, tx)| (n, (rx, tx))).collect())
 }
 
+/// Traffic per node between two `yyyymmdd` days, inclusive.
+pub async fn traffic_between(pool: &AnyPool, from_day: i64, to_day: i64) -> Result<HashMap<i64, (i64, i64)>> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT node_id, CAST(SUM(rx) AS BIGINT), CAST(SUM(tx) AS BIGINT) FROM traffic_daily \
+         WHERE day >= $1 AND day <= $2 GROUP BY node_id",
+    )
+    .bind(from_day)
+    .bind(to_day)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(n, rx, tx)| (n, (rx, tx))).collect())
+}
+
 pub async fn traffic_daily(pool: &AnyPool, node_id: i64, since_day: i64) -> Result<Vec<(i64, i64, i64)>> {
     Ok(sqlx::query_as("SELECT day, rx, tx FROM traffic_daily WHERE node_id=$1 AND day >= $2 ORDER BY day")
         .bind(node_id)

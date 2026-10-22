@@ -4,10 +4,15 @@ mod public;
 mod ws;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post, put};
 use tower_http::compression::CompressionLayer;
 
 use crate::state::St;
+
+pub fn valid_hex_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+}
 
 pub fn router(st: St) -> Router {
     let api = Router::new()
@@ -16,6 +21,7 @@ pub fn router(st: St) -> Router {
         .route("/api/public/nodes", get(public::nodes))
         .route("/api/public/nodes/{uuid}/metrics", get(public::metrics))
         .route("/api/public/nodes/{uuid}/ping", get(public::ping))
+        .route("/api/public/theme", get(public::theme))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
@@ -25,6 +31,10 @@ pub fn router(st: St) -> Router {
         .route("/api/auth/2fa/disable", post(auth::totp_disable))
         .route("/api/admin/nodes", get(admin::nodes_list).post(admin::node_create))
         .route("/api/admin/nodes/order", post(admin::nodes_order))
+        .route("/api/admin/nodes/upgrade-all", post(admin::nodes_upgrade_all))
+        .route("/api/admin/nodes/{id}/upgrade", post(admin::node_upgrade))
+        .route("/api/admin/agent-release", get(admin::agent_release))
+        .route("/api/admin/agent-release/check", post(admin::agent_release_check))
         .route("/api/admin/nodes/{id}", put(admin::node_update).delete(admin::node_delete))
         .route("/api/admin/nodes/{id}/token", post(admin::node_reset_token))
         .route("/api/admin/nodes/{id}/install", get(admin::node_install))
@@ -44,6 +54,17 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/system", get(admin::system))
         .route("/api/admin/system/vacuum", post(admin::vacuum))
         .route("/api/admin/audit", get(admin::audit))
+        .route(
+            "/api/admin/themes",
+            get(admin::themes_list).post(admin::theme_upload).layer(DefaultBodyLimit::max(64 << 20)),
+        )
+        .route("/api/admin/themes/{short}", delete(admin::theme_delete))
+        .route("/api/admin/themes/{short}/activate", post(admin::theme_activate))
+        .route("/api/admin/themes/{short}/config", get(admin::theme_config_get).put(admin::theme_config_put))
+        .route("/api/admin/themes/{short}/preview", get(admin::theme_preview))
+        .route("/api/admin/branding/logo", post(admin::logo_upload).delete(admin::logo_delete))
+        .route("/api/admin/geoip", get(admin::geoip_status))
+        .route("/api/admin/geoip/update", post(admin::geoip_update))
         .layer(CompressionLayer::new());
 
     Router::new()

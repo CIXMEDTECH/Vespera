@@ -21,7 +21,28 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "site_name": s.site_name,
         "site_description": s.site_description,
         "version": consts::VERSION,
+        "private_site": s.private_site,
+        "show_billing": s.show_billing,
+        "show_traffic": s.show_traffic,
+        "default_view": s.default_view,
+        "logo_version": crate::static_files::logo_version(&st),
+        "geoip_attribution": st.geoip.is_dbip(),
+        "theme": s.active_theme,
     }))
+}
+
+/// What a request may see of the public API.
+pub struct Viewer {
+    pub admin: bool,
+}
+
+/// Rejects guests on a private site; tells callers whether the viewer is an admin.
+pub async fn viewer(st: &St, headers: &HeaderMap, ip: &str) -> ApiResult<Viewer> {
+    let admin = session_user(st, headers, ip).await.is_some();
+    if st.settings().private_site && !admin {
+        return Err(ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "private"));
+    }
+    Ok(Viewer { admin })
 }
 
 #[derive(Serialize)]
@@ -44,19 +65,51 @@ pub struct PublicNode {
     pub disk_total: i64,
     pub agent_version: String,
     pub boot_time: i64,
-    pub price: f64,
-    pub currency: String,
-    pub billing_cycle: i64,
+    // Billing (omitted for guests when `show_billing` is off).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub billing_cycle: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<i64>,
-    pub traffic_limit: i64,
-    pub traffic_limit_type: String,
-    pub traffic_reset_day: i64,
+    // Traffic quota (omitted for guests when `show_traffic` is off).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_limit_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_reset_day: Option<i64>,
     pub has_ipv4: bool,
     pub has_ipv6: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv4: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<String>,
+    /// ISO country code from GeoIP.
+    pub region: Option<String>,
     pub online: bool,
 }
 
-pub fn public_node(n: &Node, l: Option<&Live>) -> PublicNode {
+/// Which optional groups of fields a viewer gets.
+#[derive(Clone, Copy)]
+pub struct Visibility {
+    pub billing: bool,
+    pub traffic: bool,
+    pub ip: bool,
+}
+
+impl Visibility {
+    pub fn for_viewer(st: &St, v: &Viewer) -> Self {
+        let s = st.settings();
+        Self { billing: v.admin || s.show_billing, traffic: v.admin || s.show_traffic, ip: v.admin || s.public_show_ip }
+    }
+}
+
+pub fn public_node(n: &Node, l: Option<&Live>, vis: Visibility) -> PublicNode {
+    let bill = vis.billing;
+    let traf = vis.traffic;
     PublicNode {
         uuid: n.uuid.clone(),
         name: n.name.clone(),
@@ -76,40 +129,51 @@ pub fn public_node(n: &Node, l: Option<&Live>) -> PublicNode {
         disk_total: n.disk_total,
         agent_version: n.agent_version.clone(),
         boot_time: n.boot_time,
-        price: n.price,
-        currency: n.currency.clone(),
-        billing_cycle: n.billing_cycle,
-        expired_at: n.expired_at,
-        traffic_limit: n.traffic_limit,
-        traffic_limit_type: n.traffic_limit_type.clone(),
-        traffic_reset_day: n.traffic_reset_day,
+        price: bill.then_some(n.price),
+        currency: bill.then(|| n.currency.clone()),
+        billing_cycle: bill.then_some(n.billing_cycle),
+        expired_at: n.expired_at.filter(|_| bill),
+        traffic_limit: traf.then_some(n.traffic_limit),
+        traffic_limit_type: traf.then(|| n.traffic_limit_type.clone()),
+        traffic_reset_day: traf.then_some(n.traffic_reset_day),
         has_ipv4: n.ipv4.is_some(),
         has_ipv6: n.ipv6.is_some(),
+        ipv4: n.ipv4.clone().filter(|_| vis.ip),
+        ipv6: n.ipv6.clone().filter(|_| vis.ip),
+        region: l.and_then(|l| l.region.clone()),
         online: l.is_some_and(|l| l.online),
     }
 }
 
-async fn is_admin(st: &St, headers: &HeaderMap, ip: &str) -> bool {
-    session_user(st, headers, ip).await.is_some()
-}
-
-pub async fn nodes(State(st): State<St>, headers: HeaderMap, ClientIp(ip): ClientIp) -> Json<Vec<PublicNode>> {
-    let admin = is_admin(&st, &headers, &ip).await;
-    let mut out: Vec<PublicNode> = st
-        .hub
-        .with(|m| m.values().filter(|l| admin || l.node.hidden == 0).map(|l| public_node(&l.node, Some(l))).collect());
+pub async fn nodes(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+) -> ApiResult<Json<Vec<PublicNode>>> {
+    let v = viewer(&st, &headers, &ip).await?;
+    let vis = Visibility::for_viewer(&st, &v);
+    let mut out: Vec<PublicNode> = st.hub.with(|m| {
+        m.values().filter(|l| v.admin || l.node.hidden == 0).map(|l| public_node(&l.node, Some(l), vis)).collect()
+    });
     out.sort_by(|a, b| a.weight.cmp(&b.weight).then_with(|| a.name.cmp(&b.name)));
-    Json(out)
+    Ok(Json(out))
 }
 
 /// Resolve a node uuid, hiding hidden nodes from guests.
 async fn visible_node(st: &St, headers: &HeaderMap, ip: &str, uuid: &str) -> ApiResult<Node> {
+    let v = viewer(st, headers, ip).await?;
     let node = st.hub.with(|m| m.values().find(|l| l.node.uuid == uuid).map(|l| l.node.clone()));
     let node = node.ok_or_else(ApiError::not_found)?;
-    if node.hidden != 0 && !is_admin(st, headers, ip).await {
+    if node.hidden != 0 && !v.admin {
         return Err(ApiError::not_found());
     }
     Ok(node)
+}
+
+/// Active theme and its configuration values (defaults merged in).
+pub async fn theme(State(st): State<St>, headers: HeaderMap, ClientIp(ip): ClientIp) -> ApiResult<Json<Value>> {
+    viewer(&st, &headers, &ip).await?;
+    Ok(Json(crate::themes::public_info(&st).await))
 }
 
 #[derive(Deserialize)]

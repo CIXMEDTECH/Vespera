@@ -115,6 +115,12 @@ pub struct Live {
     pub cycle: (i64, i64),
     /// Traffic received since the last flush (rx, tx).
     pub cycle_pending: (i64, i64),
+    /// Optional protocol features announced by the connected agent.
+    pub features: Vec<String>,
+    /// Last self-update order / result for this node.
+    pub upgrade: Option<UpgradeStatus>,
+    /// ISO country code derived from the node's public IP.
+    pub region: Option<String>,
     acc: MinuteAcc,
     rows: Vec<MetricRow>,
     traffic: TrafficState,
@@ -140,6 +146,9 @@ impl Live {
             ring: VecDeque::new(),
             cycle: (0, 0),
             cycle_pending: (0, 0),
+            features: Vec::new(),
+            upgrade: None,
+            region: None,
             acc: MinuteAcc::default(),
             rows: Vec::new(),
             traffic,
@@ -150,6 +159,15 @@ impl Live {
     pub fn cycle_traffic(&self) -> (i64, i64) {
         (self.cycle.0 + self.cycle_pending.0, self.cycle.1 + self.cycle_pending.1)
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpgradeStatus {
+    pub version: String,
+    /// `None` while the order is in flight.
+    pub ok: Option<bool>,
+    pub message: String,
+    pub at: i64,
 }
 
 /// Pre-serialized live frames, shared by every browser connection.
@@ -165,6 +183,8 @@ pub struct Hub {
     conn_seq: AtomicU64,
     /// Bumped whenever node metadata changes, so browsers know to refetch it.
     meta_seq: AtomicU64,
+    /// Whether guests see cycle traffic in live frames (`show_traffic`).
+    public_traffic: std::sync::atomic::AtomicBool,
     pub frames: broadcast::Sender<Arc<Frame>>,
 }
 
@@ -194,8 +214,10 @@ struct LiveNode {
     since: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     r: Option<LiveReport>,
-    cycle_rx: i64,
-    cycle_tx: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cycle_rx: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cycle_tx: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -208,7 +230,7 @@ struct LiveFrame<'a> {
     nodes: HashMap<&'a str, LiveNode>,
 }
 
-fn live_node(l: &Live) -> LiveNode {
+fn live_node(l: &Live, traffic: bool) -> LiveNode {
     let (cycle_rx, cycle_tx) = l.cycle_traffic();
     LiveNode {
         online: l.online,
@@ -231,8 +253,8 @@ fn live_node(l: &Live) -> LiveNode {
             procs: r.procs,
             uptime: r.uptime,
         }),
-        cycle_rx,
-        cycle_tx,
+        cycle_rx: traffic.then_some(cycle_rx),
+        cycle_tx: traffic.then_some(cycle_tx),
     }
 }
 
@@ -248,12 +270,17 @@ impl Hub {
             tokens: RwLock::new(HashMap::new()),
             conn_seq: AtomicU64::new(1),
             meta_seq: AtomicU64::new(1),
+            public_traffic: std::sync::atomic::AtomicBool::new(true),
             frames,
         };
         for n in nodes {
             hub.upsert_node(n);
         }
         hub
+    }
+
+    pub fn set_public_traffic(&self, show: bool) {
+        self.public_traffic.store(show, Ordering::Relaxed);
     }
 
     pub fn bump_meta(&self) {
@@ -308,6 +335,7 @@ impl Hub {
         let mut nodes = self.nodes.write();
         let Some(l) = nodes.get_mut(&id) else { return (conn_id, None) };
         let old = l.conn.replace((conn_id, tx)).map(|(_, t)| t);
+        l.features.clear();
         if !l.online {
             l.online = true;
             l.status_since = now_secs();
@@ -332,6 +360,32 @@ impl Hub {
             l.rows.push(row);
         }
         true
+    }
+
+    /// Queue a message for a node's agent; false when it is not connected.
+    pub fn send_to(&self, id: i64, msg: ServerMsg) -> bool {
+        self.nodes.read().get(&id).and_then(|l| l.conn.as_ref()).is_some_and(|(_, tx)| tx.try_send(msg).is_ok())
+    }
+
+    pub fn set_region(&self, id: i64, region: Option<String>) {
+        if let Some(l) = self.nodes.write().get_mut(&id)
+            && l.region != region
+        {
+            l.region = region;
+            self.meta_seq.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_features(&self, id: i64, features: Vec<String>) {
+        if let Some(l) = self.nodes.write().get_mut(&id) {
+            l.features = features;
+        }
+    }
+
+    pub fn set_upgrade(&self, id: i64, status: UpgradeStatus) {
+        if let Some(l) = self.nodes.write().get_mut(&id) {
+            l.upgrade = Some(status);
+        }
     }
 
     pub fn senders(&self) -> Vec<(i64, mpsc::Sender<ServerMsg>)> {
@@ -495,6 +549,7 @@ impl Hub {
         let mut nodes = self.nodes.write();
         let mut public = HashMap::new();
         let mut admin = HashMap::new();
+        let public_traffic = self.public_traffic.load(Ordering::Relaxed);
         for l in nodes.values_mut() {
             if !full && !l.dirty {
                 continue;
@@ -504,9 +559,9 @@ impl Hub {
             }
             let uuid = l.node.uuid.as_str();
             if l.node.hidden == 0 {
-                public.insert(uuid, live_node(l));
+                public.insert(uuid, live_node(l, public_traffic));
             }
-            admin.insert(uuid, live_node(l));
+            admin.insert(uuid, live_node(l, true));
         }
         let enc = |nodes| {
             let s = serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, nodes }).unwrap_or_default();

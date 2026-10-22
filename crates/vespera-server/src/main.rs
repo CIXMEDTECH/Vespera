@@ -1,3 +1,4 @@
+mod agent_release;
 mod alert;
 mod api;
 mod auth;
@@ -5,11 +6,13 @@ mod config;
 mod consts;
 mod db;
 mod error;
+mod geoip;
 mod hub;
 mod ingest;
 mod notify;
 mod state;
 mod static_files;
+mod themes;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -148,6 +151,7 @@ async fn serve(cfg: Config) -> Result<()> {
     let writer = Writer::spawn(db.pool.clone());
     let (alerts_tx, alerts_rx) = alert::channel();
     let settings = AppState::load_settings(&db).await?;
+    hub.set_public_traffic(settings.show_traffic);
     let http = reqwest::Client::builder()
         .user_agent(format!("vespera/{}", consts::VERSION))
         .timeout(Duration::from_secs(20))
@@ -165,10 +169,20 @@ async fn serve(cfg: Config) -> Result<()> {
         limiter: Default::default(),
         pending_totp: Mutex::new(Default::default()),
         started_at: db::now(),
+        release: Default::default(),
+        geoip: geoip::GeoIp::new(&cfg.data_dir),
+        themes: themes::Themes::new(&cfg.data_dir),
+        data_dir: cfg.data_dir.clone(),
         db: db.clone(),
     });
 
+    let theme = st.settings().active_theme.clone();
+    if let Err(e) = st.themes.activate(&theme) {
+        tracing::warn!(theme, "cannot load theme, using the built-in UI: {e:#}");
+    }
     alert::spawn(st.clone(), alerts_rx);
+    agent_release::spawn(st.clone());
+    geoip::spawn(st.clone());
     ingest::spawn_flusher(st.clone());
     db::compact::spawn(db.clone());
     {

@@ -170,6 +170,12 @@ CREATE TABLE audit_logs (
 );
 CREATE INDEX idx_audit_ts ON audit_logs (ts);
 "#,
+    // v2: default admin login notification for existing installs
+    r#"
+INSERT INTO alert_rules (name, kind, params, all_nodes, node_ids, channel_ids, cooldown_s, enabled, created_at)
+SELECT '后台登录 / Admin login', 'admin_login', '{"on_success":true,"on_failure":true,"failure_threshold":3}', 1, '[]', '[]', 0, 1, 0
+WHERE NOT EXISTS (SELECT 1 FROM alert_rules WHERE kind = 'admin_login')
+"#,
 ];
 
 pub async fn run(db: &Db) -> Result<()> {

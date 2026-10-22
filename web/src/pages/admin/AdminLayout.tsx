@@ -1,6 +1,6 @@
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, ExternalLink, KeyRound, LogOut, Server, Settings as Cog, UserRound } from "lucide-react";
+import { Activity, Bell, ExternalLink, KeyRound, LogOut, Palette, Server, Settings as Cog, UserRound } from "lucide-react";
 import { api } from "../../lib/api";
 import { useMe, useSite } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -13,6 +13,7 @@ import Alerts from "./Alerts";
 import Ssh from "./Ssh";
 import SettingsPage from "./Settings";
 import AccountPage from "./Account";
+import ThemesPage from "./Themes";
 
 export default function AdminLayout() {
   const { t } = useI18n();
@@ -41,6 +42,7 @@ export default function AdminLayout() {
     { to: "/admin/ping", label: t("Ping tasks"), icon: Activity },
     { to: "/admin/ssh", label: t("SSH logins"), icon: KeyRound },
     { to: "/admin/alerts", label: t("Alerts"), icon: Bell },
+    { to: "/admin/themes", label: t("Themes"), icon: Palette },
     { to: "/admin/settings", label: t("Settings"), icon: Cog },
     { to: "/admin/account", label: t("Account"), icon: UserRound },
   ];
@@ -99,6 +101,7 @@ export default function AdminLayout() {
             <Route path="ping" element={<PingTasks />} />
             <Route path="ssh" element={<Ssh />} />
             <Route path="alerts" element={<Alerts />} />
+            <Route path="themes" element={<ThemesPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="account" element={<AccountPage />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />

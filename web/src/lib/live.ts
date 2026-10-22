@@ -23,8 +23,9 @@ export interface LiveNode {
   online: boolean;
   since: number;
   r?: LiveReport;
-  cycle_rx: number;
-  cycle_tx: number;
+  /** Absent when cycle traffic is hidden from guests. */
+  cycle_rx?: number;
+  cycle_tx?: number;
 }
 
 interface Frame {

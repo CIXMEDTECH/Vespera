@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/cidmex/Vespera-Agent)。
 
-> 当前为 **beta** 版本（`0.1.0-beta.1`），接口和数据结构可能还会调整。
+> 当前为 **beta** 版本（`0.1.0-beta.2`），接口和数据结构可能还会调整。
 
 ## 特性
 
@@ -10,9 +10,12 @@
 - **历史图表**：保留 1 分钟、15 分钟、1 小时三档降采样数据，可查看实时、1h、6h、24h、7d、30d 的数据。
 - **SSH 登录监控**：Agent 读取 journald 或 auth.log，**登录成功立即上报并推送通知**；失败尝试按分钟汇总，用来发现暴力破解。
 - **延迟监测**：支持 ICMP、TCP、HTTP 三种探测。探测由各 Agent 在本地调度，面板只在任务变更时下发任务列表。
-- **告警通知**：节点离线/恢复、负载阈值、到期提醒、流量超额、SSH 登录、SSH 暴力破解。可推送到 Telegram、Webhook 或 SMTP 邮件，消息模板可以自定义。
+- **告警通知**：节点离线/恢复、负载阈值、到期提醒、流量超额、SSH 登录、SSH 暴力破解、后台登录，以及流量日报/周报/月报。可推送到 Telegram、Webhook 或 SMTP 邮件，消息模板可以自定义。
+- **Agent 自动更新**：面板每小时检查一次 GitHub Releases，发现新版本后推送给各 Agent（默认开启，也可以在后台手动升级）。Agent 校验 SHA256 后替换自身并重启。
+- **GeoIP**：使用离线的 DB-IP 国家库（自动下载，每月更新），节点显示国旗，SSH 和后台登录的来源 IP 显示归属地，IP 不会发给任何第三方。
+- **主题与前台自定义**：可以上传 zip 主题包替换前台页面（见 [主题开发](docs/THEME.md)），也可以自定义主题色、站点图标、`<head>`/`<body>` 代码和默认布局；访客能看到哪些字段（价格、流量、IP）可以单独控制。还可以开启“私有站点”，整站需要登录才能访问。
 - **流量与计费**：按月统计流量，支持自定义重置日和 5 种计算方式；可记录价格、计费周期、到期时间和自动续期。
-- **公开状态页**：首页无需登录即可访问，单个节点可设为隐藏；IP 和 SSH 记录只有管理员能看到。
+- **公开状态页**：首页无需登录即可访问，单个节点可设为隐藏；SSH 记录只有管理员能看到，IP 默认也只对管理员可见。
 - **安全**：密码用 argon2id 存储；支持 TOTP 两步验证；登录失败会限流；有审计日志；跨站请求会被拦截。
 - **部署简单**：单个静态二进制，前端已内嵌，Docker 镜像约 10 MB。默认使用 SQLite，也可以切换到 PostgreSQL。
 
@@ -50,7 +53,7 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 | 标签 | 含义 |
 |---|---|
 | `beta` | 最新的 beta 版本 |
-| `0.1.0-beta.1` | 固定到某个具体版本 |
+| `0.1.0-beta.2` | 固定到某个具体版本 |
 | `latest` | 最新正式版（第一个正式版发布后才有） |
 | `edge` | main 分支的最新构建 |
 
@@ -113,6 +116,20 @@ status.example.com {
 - 失败尝试不逐条上报，而是每分钟汇总一次，包含失败次数和来源 IP 的 Top 10。
 - 告警规则“SSH 登录”可以配置可信 IP 或 CIDR，来自这些地址的登录不发通知。
 
+## Agent 自动更新
+
+- **版本检查**：面板每小时请求一次 `api.github.com/repos/cidmex/Vespera-Agent/releases`，按渠道挑选最新版本。`beta` 渠道包含预发布版本，`stable` 渠道只看正式版。
+- **推送升级**：开启自动更新时，面板会把升级指令推送给版本较旧的 Agent；也可以在节点列表里点“升级”或“全部升级”。
+- **加速下载**：二进制下载会走“设置 → 下载加速前缀”。校验和优先直接从 GitHub 获取，因此加速镜像无法同时篡改二进制和校验和。
+- **Agent 端**：Agent 校验 SHA256 后原子替换自身，并用原来的参数重新启动。启动时加上 `--disable-auto-update`，Agent 就会拒绝面板的升级指令。
+- **beta.1 的旧安装**：beta.1 的 systemd 服务把安装目录设成了只读，没法自我升级。重新运行一次安装命令即可，节点 Token 和配置会保留。
+
+## GeoIP
+
+- **数据来源**：首次启动时，面板会自动下载 [DB-IP](https://db-ip.com) 的免费国家库（约 4 MB，CC BY 4.0 许可），保存到 `data/geoip/`，此后每 30 天更新一次。前台页脚会按许可要求显示署名。
+- **改用 MaxMind**：把 GeoLite2-Country 文件放到 `data/geoip/custom.mmdb`，面板会优先使用它。
+- **关闭**：在“设置 → GeoIP”里可以关闭这项功能。
+
 ## 数据保留
 
 | 数据 | 保留时长 |
@@ -148,14 +165,21 @@ crates/vespera-proto    Agent 与面板之间的协议（Agent 仓库里有一�
 crates/vespera-server   面板：axum + sqlx(Any) + 内嵌前端
 crates/vespera-bench    Agent 模拟器
 web/                    React + Vite + Tailwind + uPlot
+docs/THEME.md           主题开发文档
+examples/theme-minimal  最小示例主题
 ```
 
 ## 版本与发布
 
-版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.1`。
+版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.2`。
 
 1. 修改 `Cargo.toml` 里的版本号并提交。
 2. 打标签并推送：`git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1`。
 3. GitHub Actions 会校验标签与 `Cargo.toml` 的版本号是否一致，构建双架构镜像推送到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 等后缀的会标记为预发布。
 
-修改 `crates/vespera-proto` 后，需要在 Agent 仓库运行 `scripts/sync-proto.sh` 同步。不兼容的协议改动必须提升 `PROTO_VERSION`。
+修改 `crates/vespera-proto` 后，需要在 Agent 仓库运行 `scripts/sync-proto.sh` 同步。协议的兼容规则写在 `vespera-proto/src/lib.rs` 开头，要点如下：
+
+- **已有结构体不再改动**，连追加字段也不行，因为旧版程序会解析失败。
+- **新数据一律通过新增的消息类型传输。**
+- **先协商再发送**：双方通过 `Features` 声明各自支持的能力，确认对方支持后才发送新消息。
+- **升级顺序**：先升级面板，再升级 Agent。

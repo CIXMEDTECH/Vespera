@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Terminal, Trash2 } from "lucide-react";
-import { api, type AdminNode } from "../../lib/api";
+import { ArrowUpCircle, Loader2, Pencil, Plus, Terminal, Trash2 } from "lucide-react";
+import { api, type AdminNode, type AgentReleaseInfo } from "../../lib/api";
 import { bytes, date, duration, osIcon, trafficUsed } from "../../lib/format";
 import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -26,6 +26,7 @@ import {
   errorText,
   useToast,
 } from "../../components/ui";
+import { RegionFlag } from "../../components/RegionFlag";
 import { PageHeader } from "./AdminLayout";
 
 const GB = 1024 ** 3;
@@ -39,7 +40,32 @@ export default function Nodes() {
   const now = useNow(10_000);
   const [editing, setEditing] = useState<AdminNode | "new" | null>(null);
   const [installing, setInstalling] = useState<AdminNode | null>(null);
+  const release = useQuery({ queryKey: ["agent-release"], queryFn: () => api.get<AgentReleaseInfo>("/api/admin/agent-release") });
   useEffect(() => live.onMeta(() => qc.invalidateQueries({ queryKey: ["admin-nodes"] })), [qc]);
+
+  const refreshSoon = () => {
+    qc.invalidateQueries({ queryKey: ["admin-nodes"] });
+    setTimeout(() => qc.invalidateQueries({ queryKey: ["admin-nodes"] }), 4000);
+  };
+  const upgrade = async (n: AdminNode) => {
+    try {
+      await api.post(`/api/admin/nodes/${n.id}/upgrade`);
+      toast(t("Upgrade sent to {name}", { name: n.name }));
+      refreshSoon();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  const upgradeAll = async () => {
+    try {
+      const r = await api.post<{ sent: number }>("/api/admin/nodes/upgrade-all");
+      toast(t("Upgrade sent to {n} nodes", { n: r.sent }));
+      refreshSoon();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  const outdated = nodes.data?.filter((n) => n.upgrade_available && n.can_upgrade && n.online).length ?? 0;
 
   const remove = async (n: AdminNode) => {
     if (!confirm(`${t("Delete this node and all its history?")}\n\n${n.name}`)) return;
@@ -55,11 +81,24 @@ export default function Nodes() {
     <>
       <PageHeader
         title={t("Nodes")}
+        sub={
+          release.data?.latest
+            ? t("Latest agent: {v}", { v: release.data.latest.version })
+            : undefined
+        }
         right={
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            <Plus className="size-4" />
-            {t("Add node")}
-          </Button>
+          <>
+            {outdated > 0 && (
+              <Button onClick={upgradeAll}>
+                <ArrowUpCircle className="size-4" />
+                {t("Upgrade all")} ({outdated})
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              <Plus className="size-4" />
+              {t("Add node")}
+            </Button>
+          </>
         }
       />
       <Card className="overflow-x-auto">
@@ -91,6 +130,7 @@ export default function Nodes() {
                   <tr key={n.id} className="border-b border-line last:border-0">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
+                        <RegionFlag code={n.region} />
                         <span className="font-medium">{n.name}</span>
                         {n.hidden && <Badge>{t("Hidden")}</Badge>}
                       </div>
@@ -119,7 +159,18 @@ export default function Nodes() {
                       {n.os ? (
                         <>
                           <div>{osIcon(n.os)}</div>
-                          <div className="text-faint">{n.agent_version}</div>
+                          <div className="flex items-center gap-1.5 text-faint">
+                            {n.agent_version}
+                            {n.upgrade_available &&
+                              (n.can_upgrade && online ? (
+                                <button onClick={() => upgrade(n)} className="font-medium text-accent hover:underline">
+                                  {t("Upgrade")}
+                                </button>
+                              ) : (
+                                <Badge tone="warn">{t("Update available")}</Badge>
+                              ))}
+                          </div>
+                          {n.upgrade && <UpgradeLine u={n.upgrade} />}
                         </>
                       ) : (
                         <span className="text-faint">–</span>
@@ -163,6 +214,24 @@ export default function Nodes() {
       )}
       {installing && <InstallDialog node={installing} onClose={() => setInstalling(null)} />}
     </>
+  );
+}
+
+function UpgradeLine({ u }: { u: NonNullable<AdminNode["upgrade"]> }) {
+  const { t } = useI18n();
+  if (u.ok === null)
+    return (
+      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-info">
+        <Loader2 className="size-3 animate-spin" />
+        {t("Upgrading to {v}", { v: u.version })}
+      </div>
+    );
+  return u.ok ? (
+    <div className="mt-0.5 text-[11px] text-ok">✓ {u.version}</div>
+  ) : (
+    <div className="mt-0.5 max-w-[220px] truncate text-[11px] text-bad" title={u.message}>
+      {t("Upgrade failed")}: {u.message}
+    </div>
   );
 }
 

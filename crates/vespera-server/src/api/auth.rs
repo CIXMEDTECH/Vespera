@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::alert::AlertEvent;
 use crate::auth::{self, AdminUser, ClientIp};
 use crate::consts::SESSION_TTL_SECS;
 use crate::db::models::{self, Session};
@@ -29,6 +30,16 @@ pub async fn login(
     if st.limiter.blocked(&ip) {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts, try again later"));
     }
+    let ua: String =
+        headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(256).collect();
+    let notify = |username: &str, ok: bool| {
+        let _ = st.alerts.try_send(AlertEvent::AdminLogin {
+            username: username.to_string(),
+            ip: ip.clone(),
+            ok,
+            user_agent: ua.clone(),
+        });
+    };
     let user = models::user_by_name(&st.db.pool, req.username.trim()).await?;
     // Always run a verification to keep timing similar for unknown users.
     let ok = match &user {
@@ -40,6 +51,7 @@ pub async fn login(
     };
     let Some(user) = user.filter(|_| ok) else {
         st.limiter.fail(&ip);
+        notify(req.username.trim(), false);
         models::audit(&st.db.pool, "login_failed", &format!("user={}", req.username.trim()), &ip).await;
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid username or password"));
     };
@@ -51,6 +63,7 @@ pub async fn login(
         }
         if !auth::check_totp(secret, &user.username, &req.totp) {
             st.limiter.fail(&ip);
+            notify(&user.username, false);
             models::audit(&st.db.pool, "login_failed", &format!("user={} (bad totp)", user.username), &ip).await;
             return Ok(
                 (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid code", "need_totp": true}))).into_response()
@@ -60,14 +73,14 @@ pub async fn login(
     st.limiter.reset(&ip);
     let token = auth::random_token(32);
     let t = now();
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(256).collect();
+    notify(&user.username, true);
     models::session_insert(
         &st.db.pool,
         &Session {
             token_hash: auth::sha256_hex(&token),
             user_id: user.id,
             ip: ip.clone(),
-            user_agent: ua,
+            user_agent: ua.clone(),
             created_at: t,
             last_seen: t,
             expires_at: t + SESSION_TTL_SECS,

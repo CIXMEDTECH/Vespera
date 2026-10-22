@@ -4,7 +4,7 @@
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -18,6 +18,9 @@ pub async fn browser_ws(
     ws: WebSocketUpgrade,
 ) -> Response {
     let admin = session_user(&st, &headers, &ip).await.is_some();
+    if st.settings().private_site && !admin {
+        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+    }
     ws.max_message_size(64 << 10).on_upgrade(move |socket| run(st, socket, admin))
 }
 

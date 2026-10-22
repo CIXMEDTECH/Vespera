@@ -40,6 +40,13 @@ export interface SiteInfo {
   site_name: string;
   site_description: string;
   version: string;
+  private_site: boolean;
+  show_billing: boolean;
+  show_traffic: boolean;
+  default_view: "cards" | "table";
+  logo_version: number;
+  geoip_attribution: boolean;
+  theme: string;
 }
 
 export interface PublicNode {
@@ -61,15 +68,20 @@ export interface PublicNode {
   disk_total: number;
   agent_version: string;
   boot_time: number;
-  price: number;
-  currency: string;
-  billing_cycle: number;
-  expired_at: number | null;
-  traffic_limit: number;
-  traffic_limit_type: string;
-  traffic_reset_day: number;
+  /** Billing fields are absent when hidden from guests. */
+  price?: number;
+  currency?: string;
+  billing_cycle?: number;
+  expired_at?: number | null;
+  /** Traffic quota fields are absent when hidden from guests. */
+  traffic_limit?: number;
+  traffic_limit_type?: string;
+  traffic_reset_day?: number;
   has_ipv4: boolean;
   has_ipv6: boolean;
+  ipv4?: string;
+  ipv6?: string;
+  region: string | null;
   online: boolean;
 }
 
@@ -106,9 +118,52 @@ export interface AdminNode {
   traffic_reset_day: number;
   cycle_rx: number;
   cycle_tx: number;
+  region: string | null;
+  can_upgrade: boolean;
+  upgrade_available: boolean;
+  upgrade: { version: string; ok: boolean | null; message: string; at: number } | null;
   online: boolean;
   last_seen: number | null;
   created_at: number;
+}
+
+export interface AgentReleaseInfo {
+  latest: { version: string; tag: string; prerelease: boolean; published_at: string } | null;
+  channel: "beta" | "stable";
+  auto_update: boolean;
+  checked_at: number;
+  error: string | null;
+  outdated: number;
+  repo: string;
+}
+
+export interface GeoStatus {
+  enabled: boolean;
+  loaded: boolean;
+  source: string;
+  database_type: string;
+  build_epoch: number;
+  error: string | null;
+}
+
+export interface ThemeConfigItem {
+  key: string;
+  type: "string" | "number" | "switch" | "select" | "textarea" | "color";
+  name: string;
+  help?: string | null;
+  default: unknown;
+  options: (string | { value: string; label?: string })[];
+}
+
+export interface ThemeManifest {
+  name: string;
+  short: string;
+  version: string;
+  author: string;
+  description: string;
+  preview: string | null;
+  configuration: ThemeConfigItem[];
+  active: boolean;
 }
 
 export interface MetricSeries {
@@ -156,7 +211,7 @@ export interface Channel {
 export interface Rule {
   id: number;
   name: string;
-  kind: "offline" | "load" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce";
+  kind: "offline" | "load" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login" | "traffic_report";
   params: Record<string, unknown>;
   all_nodes: boolean;
   node_ids: number[];
@@ -176,13 +231,14 @@ export interface SshEventRow {
   port: number;
   method: string;
   key_fp: string | null;
+  country: string | null;
 }
 
 export interface SshFails {
   bucket: number;
   total: number;
   series: { ts: number; count: number }[];
-  top_ips: { ip: string; count: number }[];
+  top_ips: { ip: string; count: number; country: string | null }[];
   by_node: { node_id: number; node_name: string | null; count: number }[];
 }
 
@@ -192,6 +248,17 @@ export interface Settings {
   panel_url: string;
   install_mirror: string;
   custom_head: string;
+  custom_body: string;
+  accent_color: string;
+  private_site: boolean;
+  public_show_ip: boolean;
+  show_billing: boolean;
+  show_traffic: boolean;
+  default_view: "cards" | "table";
+  geoip_enabled: boolean;
+  agent_auto_update: boolean;
+  agent_channel: "beta" | "stable";
+  active_theme: string;
 }
 
 export interface Me {

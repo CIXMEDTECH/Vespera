@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, type Me, type PublicNode, type SiteInfo } from "./api";
 import { live } from "./live";
@@ -24,8 +25,19 @@ export function useMe() {
 
 export function usePublicNodes() {
   const qc = useQueryClient();
+  const nav = useNavigate();
   useEffect(() => live.onMeta(() => qc.invalidateQueries({ queryKey: ["public-nodes"] })), [qc]);
-  return useQuery({ queryKey: ["public-nodes"], queryFn: () => api.get<PublicNode[]>("/api/public/nodes") });
+  const q = useQuery({
+    queryKey: ["public-nodes"],
+    queryFn: () => api.get<PublicNode[]>("/api/public/nodes"),
+    retry: (n, e) => !(e instanceof ApiError && e.status === 401) && n < 1,
+  });
+  // Private site: guests are sent to the login page.
+  const unauthorized = q.error instanceof ApiError && q.error.status === 401;
+  useEffect(() => {
+    if (unauthorized) nav("/login", { replace: true });
+  }, [unauthorized, nav]);
+  return q;
 }
 
 /** Ticks every `ms` so relative times re-render. */

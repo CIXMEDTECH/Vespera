@@ -1,0 +1,106 @@
+# 主题开发
+
+Vespera 的公开页面可以换成自定义主题。主题就是一个静态网页应用（HTML/JS/CSS，用不用框架都可以），打包成 zip 后，在 **管理 → 主题** 里上传、启用。
+
+`/admin` 和 `/login` 始终使用内置界面，主题只替换其他公开页面。
+
+> ⚠️ 主题和管理后台同源。管理员访问前台时，主题脚本可以带着管理员身份调用后台接口，所以只安装你信任的主题。
+
+完整示例见 [`examples/theme-minimal`](../examples/theme-minimal)，打包方式：
+
+```bash
+cd examples/theme-minimal && zip -r ../minimal.zip . && cd -
+```
+
+## 包结构
+
+```
+vespera-theme.json   必需，主题清单
+index.html           必需，入口；所有未命中文件的路径都会回退到它（SPA）
+...                  其余静态文件，按原路径提供，例如 /app.js、/assets/x.css
+```
+
+- zip 外面可以套一层目录，面板会自动去掉。
+- 限制：解压后总大小不超过 50 MB，最多 2000 个文件，路径不能跳出主题目录。
+- 主题里没有的文件会回退到内置界面的同名文件，例如 `/favicon.svg`。
+
+面板会往主题的 `index.html` 里注入以下内容，与内置界面一致：
+
+- 站点标题，写入 `<title>`
+- 站点描述 `<meta>`
+- 主题色变量 `--accent`
+- 自定义 `<head>` 和 `<body>` 代码
+
+## vespera-theme.json
+
+```json
+{
+  "name": "Minimal",
+  "short": "minimal",
+  "version": "1.0.0",
+  "author": "you",
+  "description": "一句话介绍",
+  "preview": "preview.svg",
+  "configuration": [
+    { "key": "title", "type": "string", "name": "页面标题", "default": "", "help": "留空则使用站点名称" },
+    { "key": "accent", "type": "color", "name": "强调色", "default": "#e0a030" },
+    { "key": "compact", "type": "switch", "name": "紧凑模式", "default": false },
+    { "key": "columns", "type": "number", "name": "列数", "default": 3 },
+    { "key": "notice", "type": "textarea", "name": "公告", "default": "" },
+    { "key": "sort", "type": "select", "name": "排序", "default": "weight",
+      "options": [{ "value": "weight", "label": "后台顺序" }, "name"] }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `short` | 唯一 ID，1–32 个字符，只能用 `a-z0-9-_`，不能是 `default` |
+| `preview` | 可选，主题内预览图的路径，显示在后台的主题卡片上 |
+| `configuration` | 可选，后台会按这里的定义渲染配置表单。`type` 可以是 `string`、`number`、`switch`、`select`、`textarea`、`color` |
+
+再次上传 `short` 相同的主题包，就是升级：旧文件会被替换，已保存的配置会保留。
+
+## 可用接口
+
+以下接口都不需要登录；开启“私有站点”后，未登录访问会返回 `401`。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`theme` |
+| `GET /api/public/theme` | 当前主题的 `short`、`version`，以及合并了默认值之后的 `config` |
+| `GET /api/public/nodes` | 节点列表：名称、分组、标签、系统信息、`region`（国家代码）、计费和流量字段（受设置控制，可能不返回）、`ipv4`/`ipv6`（仅在开启“访客可见 IP”时返回） |
+| `GET /api/public/nodes/{uuid}/metrics?range=live\|1h\|6h\|24h\|7d\|30d\|1y` | 历史数据，列式格式：`ts[]`、`cpu[]`、`mem[]`、`net_rx[]` 等 |
+| `GET /api/public/nodes/{uuid}/ping?range=1h\|6h\|24h\|7d\|30d\|1y` | 延迟数据：`tasks[]`、`ts[]`，以及 `series[task_id].avg/loss` |
+| `GET /logo` | 站点图标；没有上传时返回默认图标 |
+| `WS /api/ws` | 实时数据推送，见下文 |
+
+## 实时数据 `/api/ws`
+
+连接建立后，服务端先推一帧全量数据（`full: true`），之后每秒推一次增量，只包含有变化的节点：
+
+```json
+{
+  "type": "live",
+  "full": false,
+  "ts": 1792585600000,
+  "meta": 12,
+  "nodes": {
+    "<uuid>": {
+      "online": true,
+      "since": 1792580000,
+      "r": {
+        "cpu": 12.5, "mem": 123, "mem_total": 456, "swap": 0, "swap_total": 0,
+        "disk": 1, "disk_total": 2, "rx": 1000, "tx": 2000, "rx_total": 1, "tx_total": 2,
+        "load": [0.1, 0.2, 0.3], "tcp": 10, "udp": 2, "procs": 100, "uptime": 3600
+      },
+      "cycle_rx": 1, "cycle_tx": 2
+    }
+  }
+}
+```
+
+- 网络速率 `rx`、`tx` 的单位是字节/秒。
+- `cycle_rx`、`cycle_tx` 是本计费周期的流量；关闭“访客可见流量”后不会出现。
+- `meta` 一变化，说明节点资料（名称、排序、系统信息等）有更新，应重新请求 `/api/public/nodes`。
+- 节点离线时没有 `r` 字段。

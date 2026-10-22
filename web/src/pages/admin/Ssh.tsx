@@ -5,6 +5,7 @@ import { api, type AdminNode, type SshEventRow, type SshFails } from "../../lib/
 import { dateTime } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { Badge, Button, Card, CardHeader, Empty, Select, Spinner, Tabs } from "../../components/ui";
+import { RegionFlag } from "../../components/RegionFlag";
 import { PageHeader } from "./AdminLayout";
 
 export default function Ssh() {
@@ -92,7 +93,10 @@ export default function Ssh() {
             ) : (
               fails.data!.top_ips.map((ip) => (
                 <div key={ip.ip} className="flex items-center justify-between px-5 py-2 text-xs">
-                  <span className="font-mono">{ip.ip}</span>
+                  <span className="flex items-center gap-1.5 font-mono">
+                    <RegionFlag code={ip.country} />
+                    {ip.ip}
+                  </span>
                   <span className="num text-muted">{ip.count}</span>
                 </div>
               ))
@@ -138,6 +142,9 @@ export default function Ssh() {
                       <Badge tone={e.username === "root" ? "warn" : "neutral"}>{e.username}</Badge>
                     </td>
                     <td className="px-3 font-mono text-xs">
+                      <span className="mr-1.5">
+                        <RegionFlag code={e.country} />
+                      </span>
                       {e.ip}
                       <span className="text-faint">:{e.port}</span>
                     </td>

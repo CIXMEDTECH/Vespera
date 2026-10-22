@@ -90,6 +90,11 @@ jobs:
         with:
           name: debug-bins
           path: target/debug
+      # Debug builds read the web UI from web/dist at runtime.
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
       - run: chmod +x target/debug/vespera target/debug/vespera-bench
       - name: Smoke test
         run: |

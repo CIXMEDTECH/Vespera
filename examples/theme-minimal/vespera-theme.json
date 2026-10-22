@@ -1,0 +1,24 @@
+{
+  "name": "Minimal",
+  "short": "minimal",
+  "version": "1.0.0",
+  "author": "Vespera",
+  "description": "A dependency-free example theme: one table, live updates over /api/ws.",
+  "preview": "preview.svg",
+  "configuration": [
+    { "key": "title", "type": "string", "name": "页面标题 / Page title", "default": "" , "help": "留空则使用站点名称" },
+    { "key": "accent", "type": "color", "name": "强调色 / Accent", "default": "#e0a030" },
+    { "key": "show_offline", "type": "switch", "name": "显示离线节点 / Show offline nodes", "default": true },
+    {
+      "key": "sort",
+      "type": "select",
+      "name": "排序 / Sort",
+      "default": "weight",
+      "options": [
+        { "value": "weight", "label": "后台顺序 / Panel order" },
+        { "value": "cpu", "label": "CPU" },
+        { "value": "name", "label": "名称 / Name" }
+      ]
+    }
+  ]
+}

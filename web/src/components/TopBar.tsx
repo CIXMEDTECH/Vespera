@@ -6,11 +6,35 @@ import { useLive } from "../lib/live";
 import { IconButton, cx } from "./ui";
 
 export function Logo({ className }: { className?: string }) {
+  const site = useSite();
+  const v = site.data?.logo_version ?? 0;
+  if (v > 0) return <img src={`/logo?v=${v}`} alt="" className={cx("size-7 rounded-lg object-contain", className)} />;
   return (
     <svg viewBox="0 0 32 32" className={cx("size-7", className)} aria-hidden>
       <rect width="32" height="32" rx="8" className="fill-fg" />
       <path d="M16 5l2.6 8.4L27 16l-8.4 2.6L16 27l-2.6-8.4L5 16l8.4-2.6z" fill="var(--accent)" />
     </svg>
+  );
+}
+
+/** Small attribution / version footer for public pages. */
+export function SiteFooter() {
+  const site = useSite();
+  return (
+    <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-8 text-[11px] text-faint">
+      <span>
+        Powered by{" "}
+        <a href="https://github.com/cidmex/Vespera" target="_blank" rel="noopener" className="hover:text-muted">
+          Vespera
+        </a>{" "}
+        {site.data?.version}
+      </span>
+      {site.data?.geoip_attribution && (
+        <a href="https://db-ip.com" target="_blank" rel="noopener" className="hover:text-muted">
+          IP Geolocation by DB-IP
+        </a>
+      )}
+    </footer>
   );
 }
 

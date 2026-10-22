@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use crate::consts;
 use crate::db::models::{self, ChannelEdit, Node, NodeEdit, PingTaskEdit, RuleEdit};
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
-use crate::hub::traffic;
+use crate::hub::{Live, UpgradeStatus, traffic};
 use crate::notify::{self, Notification};
 use crate::state::{Settings, St};
 
@@ -60,12 +61,20 @@ pub struct AdminNode {
     traffic_reset_day: i64,
     cycle_rx: i64,
     cycle_tx: i64,
+    region: Option<String>,
+    /// The connected agent accepts upgrade orders.
+    can_upgrade: bool,
+    /// A newer agent release than this node runs is known.
+    upgrade_available: bool,
+    upgrade: Option<UpgradeStatus>,
     online: bool,
     last_seen: Option<i64>,
     created_at: i64,
 }
 
-fn admin_node(n: &Node, online: bool, cycle: (i64, i64)) -> AdminNode {
+fn admin_node(n: &Node, l: Option<&Live>, latest: Option<&str>) -> AdminNode {
+    let online = l.is_some_and(|l| l.online);
+    let cycle = l.map(|l| l.cycle_traffic()).unwrap_or_default();
     AdminNode {
         id: n.id,
         uuid: n.uuid.clone(),
@@ -99,6 +108,10 @@ fn admin_node(n: &Node, online: bool, cycle: (i64, i64)) -> AdminNode {
         traffic_reset_day: n.traffic_reset_day,
         cycle_rx: cycle.0,
         cycle_tx: cycle.1,
+        region: l.and_then(|l| l.region.clone()),
+        can_upgrade: l.is_some_and(|l| l.features.iter().any(|f| f == vespera_proto::FEATURE_UPGRADE)),
+        upgrade_available: latest.is_some_and(|v| crate::agent_release::is_newer(v, &n.agent_version)),
+        upgrade: l.and_then(|l| l.upgrade.clone()),
         online,
         last_seen: n.last_seen,
         created_at: n.created_at,
@@ -106,8 +119,9 @@ fn admin_node(n: &Node, online: bool, cycle: (i64, i64)) -> AdminNode {
 }
 
 pub async fn nodes_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<AdminNode>> {
+    let latest = st.release.latest().map(|r| r.version);
     let mut v: Vec<AdminNode> =
-        st.hub.with(|m| m.values().map(|l| admin_node(&l.node, l.online, l.cycle_traffic())).collect());
+        st.hub.with(|m| m.values().map(|l| admin_node(&l.node, Some(l), latest.as_deref())).collect());
     v.sort_by(|a, b| a.weight.cmp(&b.weight).then(a.id.cmp(&b.id)));
     Json(v)
 }
@@ -127,7 +141,7 @@ pub async fn node_create(
     let node = models::node_insert(&st.db.pool, &e, &uuid, &token).await?;
     st.hub.upsert_node(node.clone());
     models::audit(&st.db.pool, "node_created", &node.name, &ip).await;
-    Ok(Json(admin_node(&node, false, (0, 0))))
+    Ok(Json(admin_node(&node, None, None)))
 }
 
 pub async fn node_update(
@@ -145,8 +159,8 @@ pub async fn node_update(
     }
     let node = models::node_get(&st.db.pool, id).await?.ok_or_else(ApiError::not_found)?;
     st.hub.upsert_node(node.clone());
-    let (online, cycle) = st.hub.with(|m| m.get(&id).map(|l| (l.online, l.cycle_traffic())).unwrap_or_default());
-    Ok(Json(admin_node(&node, online, cycle)))
+    let latest = st.release.latest().map(|r| r.version);
+    Ok(Json(st.hub.with(|m| admin_node(&node, m.get(&id), latest.as_deref()))))
 }
 
 pub async fn node_delete(
@@ -574,6 +588,7 @@ pub async fn ssh_events(State(st): State<St>, _u: AdminUser, Query(q): Query<Ssh
         .map(|r| {
             let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
             v["node_name"] = json!(names.get(&r.node_id).cloned().unwrap_or_default());
+            v["country"] = json!(st.geoip.country(&r.ip));
             v
         })
         .collect();
@@ -612,7 +627,10 @@ pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQ
         "bucket": bucket,
         "total": total,
         "series": buckets.into_iter().map(|(ts, count)| json!({"ts": ts, "count": count})).collect::<Vec<_>>(),
-        "top_ips": top.into_iter().map(|(ip, count)| json!({"ip": ip, "count": count})).collect::<Vec<_>>(),
+        "top_ips": top
+            .into_iter()
+            .map(|(ip, count)| json!({"ip": ip, "count": count, "country": st.geoip.country(&ip)}))
+            .collect::<Vec<_>>(),
         "by_node": per_node.into_iter().map(|(id, count)| json!({"node_id": id, "node_name": names.get(&id), "count": count})).collect::<Vec<_>>(),
     })))
 }
@@ -643,7 +661,36 @@ pub async fn settings_put(
     if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
         s.install_mirror.push('/');
     }
+    s.accent_color = s.accent_color.trim().to_lowercase();
+    if !s.accent_color.is_empty() && !super::valid_hex_color(&s.accent_color) {
+        return Err(ApiError::bad_request("accent color must look like #rrggbb"));
+    }
+    if s.default_view != "table" {
+        s.default_view = "cards".into();
+    }
+    if s.agent_channel != "stable" {
+        s.agent_channel = "beta".into();
+    }
+    let old = st.settings();
+    // The active theme is managed through the theme endpoints.
+    s.active_theme = old.active_theme.clone();
+    let geoip_changed = old.geoip_enabled != s.geoip_enabled;
+    let channel_changed = old.agent_channel != s.agent_channel;
     st.save_settings(s).await?;
+    if geoip_changed {
+        let st = st.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::geoip::sync(&st, false).await {
+                tracing::warn!("GeoIP: {e:#}");
+            }
+        });
+    }
+    if channel_changed {
+        let st = st.clone();
+        tokio::spawn(async move {
+            let _ = crate::agent_release::check(&st).await;
+        });
+    }
     crate::static_files::invalidate_index();
     models::audit(&st.db.pool, "settings_changed", "", &ip).await;
     ok()
@@ -707,6 +754,182 @@ pub async fn vacuum(State(st): State<St>, _u: AdminUser) -> JsonResult {
 
 pub async fn audit(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Vec<models::AuditRow>>> {
     Ok(Json(models::audit_list(&st.db.pool, 200).await?))
+}
+
+// ---------------------------------------------------------------------------
+// agent releases & upgrades
+// ---------------------------------------------------------------------------
+
+pub async fn agent_release(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    let s = st.release.state();
+    let settings = st.settings();
+    let outdated = s
+        .latest
+        .as_ref()
+        .map(|r| {
+            st.hub.with(|m| {
+                m.values().filter(|l| crate::agent_release::is_newer(&r.version, &l.node.agent_version)).count()
+            })
+        })
+        .unwrap_or(0);
+    Ok(Json(json!({
+        "latest": s.latest,
+        "channel": settings.agent_channel,
+        "auto_update": settings.agent_auto_update,
+        "checked_at": s.checked_at,
+        "error": s.error,
+        "outdated": outdated,
+        "repo": consts::AGENT_REPO,
+    })))
+}
+
+pub async fn agent_release_check(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    crate::agent_release::check(&st).await.map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    agent_release(State(st), _u).await
+}
+
+pub async fn node_upgrade(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<i64>,
+) -> JsonResult {
+    crate::agent_release::order(&st, id, false).map_err(ApiError::bad_request)?;
+    let name = st.hub.node(id).map(|n| n.name).unwrap_or_default();
+    models::audit(&st.db.pool, "agent_upgrade", &name, &ip).await;
+    ok()
+}
+
+pub async fn nodes_upgrade_all(State(st): State<St>, _u: AdminUser, ClientIp(ip): ClientIp) -> JsonResult {
+    let ids: Vec<i64> = st.hub.with(|m| m.keys().copied().collect());
+    let sent = ids.into_iter().filter(|id| crate::agent_release::order(&st, *id, false).is_ok()).count();
+    models::audit(&st.db.pool, "agent_upgrade", &format!("all ({sent} nodes)"), &ip).await;
+    Ok(Json(json!({"sent": sent})))
+}
+
+// ---------------------------------------------------------------------------
+// GeoIP
+// ---------------------------------------------------------------------------
+
+pub async fn geoip_status(State(st): State<St>, _u: AdminUser) -> Json<crate::geoip::GeoStatus> {
+    Json(st.geoip.status())
+}
+
+pub async fn geoip_update(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<crate::geoip::GeoStatus>> {
+    if !st.settings().geoip_enabled {
+        return Err(ApiError::bad_request("GeoIP is disabled in settings"));
+    }
+    crate::geoip::sync(&st, true).await.map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(st.geoip.status()))
+}
+
+// ---------------------------------------------------------------------------
+// themes & branding
+// ---------------------------------------------------------------------------
+
+pub async fn themes_list(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    let active = st.settings().active_theme.clone();
+    let themes: Vec<Value> = st
+        .themes
+        .list()
+        .into_iter()
+        .map(|m| {
+            let mut v = serde_json::to_value(&m).unwrap_or(Value::Null);
+            v["active"] = json!(m.short == active);
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "active": active, "themes": themes })))
+}
+
+async fn set_active_theme(st: &St, short: &str) -> ApiResult<()> {
+    st.themes.activate(short).map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    let mut s = (*st.settings()).clone();
+    s.active_theme = short.to_string();
+    st.save_settings(s).await?;
+    crate::static_files::invalidate_index();
+    Ok(())
+}
+
+pub async fn theme_upload(State(st): State<St>, _u: AdminUser, ClientIp(ip): ClientIp, body: Bytes) -> JsonResult {
+    let manifest = st.themes.install(&body).map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    if st.settings().active_theme == manifest.short {
+        // Reload the updated files.
+        set_active_theme(&st, &manifest.short).await?;
+    }
+    models::audit(&st.db.pool, "theme_installed", &format!("{} {}", manifest.short, manifest.version), &ip).await;
+    Ok(Json(serde_json::to_value(&manifest).unwrap_or(Value::Null)))
+}
+
+pub async fn theme_activate(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(short): Path<String>,
+) -> JsonResult {
+    set_active_theme(&st, &short).await?;
+    models::audit(&st.db.pool, "theme_activated", &short, &ip).await;
+    ok()
+}
+
+pub async fn theme_delete(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(short): Path<String>,
+) -> JsonResult {
+    if st.settings().active_theme == short {
+        set_active_theme(&st, crate::themes::DEFAULT).await?;
+    }
+    st.themes.delete(&short).map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    models::audit(&st.db.pool, "theme_deleted", &short, &ip).await;
+    ok()
+}
+
+pub async fn theme_config_get(State(st): State<St>, _u: AdminUser, Path(short): Path<String>) -> JsonResult {
+    let manifest = st.themes.installed(&short).ok_or_else(ApiError::not_found)?;
+    let stored = crate::themes::load_config(&st, &short).await;
+    Ok(Json(json!({
+        "configuration": manifest.configuration,
+        "values": crate::themes::merged_config(&manifest, &stored),
+    })))
+}
+
+pub async fn theme_config_put(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(short): Path<String>,
+    Json(values): Json<Value>,
+) -> JsonResult {
+    st.themes.installed(&short).ok_or_else(ApiError::not_found)?;
+    crate::themes::save_config(&st, &short, &values).await.map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    ok()
+}
+
+pub async fn theme_preview(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(short): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let manifest = st.themes.installed(&short).ok_or_else(ApiError::not_found)?;
+    let rel = manifest.preview.filter(|p| !p.contains("..")).ok_or_else(ApiError::not_found)?;
+    let path = st.data_dir.join("themes").join(&short).join(rel.trim_start_matches('/'));
+    let data = std::fs::read(&path).map_err(|_| ApiError::not_found())?;
+    let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
+    Ok(([(header::CONTENT_TYPE, mime)], data).into_response())
+}
+
+pub async fn logo_upload(State(st): State<St>, _u: AdminUser, headers: HeaderMap, body: Bytes) -> JsonResult {
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    crate::static_files::save_logo(&st, ct, &body).map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    st.hub.bump_meta();
+    Ok(Json(json!({ "logo_version": crate::static_files::logo_version(&st) })))
+}
+
+pub async fn logo_delete(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    crate::static_files::delete_logo(&st);
+    ok()
 }
 
 #[cfg(test)]

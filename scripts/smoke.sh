@@ -44,4 +44,28 @@ curl -sf "$BASE/api/public/nodes/$UUID/metrics?range=24h" >/dev/null || fail "hi
 curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "fails api"
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 
+# Private site: guests are locked out, admins are not.
+put_settings() {
+  curl -sf -b "$COOKIES" "$BASE/api/admin/settings" | python3 -c "import json,sys; d=json.load(sys.stdin); d.update($1); print(json.dumps(d))" \
+    | curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d @- "$BASE/api/admin/settings" >/dev/null
+}
+put_settings "private_site=True"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "private site not enforced"
+curl -sf -b "$COOKIES" "$BASE/api/public/nodes" >/dev/null || fail "admin blocked on private site"
+put_settings "private_site=False"
+
+# Theme: package the example, install, activate, serve, switch back.
+python3 - "$WORK/theme.zip" <<'PY'
+import os, sys, zipfile
+root = os.path.join(os.path.dirname(os.path.abspath("scripts/smoke.sh")), "..", "examples", "theme-minimal")
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for f in os.listdir(root):
+        z.write(os.path.join(root, f), f)
+PY
+curl -sf -b "$COOKIES" -H 'content-type: application/zip' --data-binary @"$WORK/theme.zip" "$BASE/api/admin/themes" >/dev/null || fail "theme upload"
+post /api/admin/themes/minimal/activate '{}' >/dev/null || fail "theme activate"
+curl -sf "$BASE/" | grep -q 'app.js' || fail "theme not served"
+curl -sf "$BASE/admin" | grep -q '/assets/' || fail "admin must keep the built-in UI"
+post /api/admin/themes/default/activate '{}' >/dev/null
+
 echo "SMOKE OK ($N live samples, $E ssh events)"

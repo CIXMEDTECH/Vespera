@@ -3,20 +3,22 @@ import { Link } from "react-router";
 import { ArrowDown, ArrowUp, LayoutGrid, List, Search, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
 import { bytes, duration, levelColor, osIcon, pct, speed, trafficUsed } from "../lib/format";
-import { useNow, usePublicNodes } from "../lib/hooks";
+import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { useLive, type History, type LiveNode } from "../lib/live";
 import { Sparkline } from "../components/Chart";
-import { TopBar } from "../components/TopBar";
+import { RegionFlag } from "../components/RegionFlag";
+import { SiteFooter, TopBar } from "../components/TopBar";
 import { Badge, Bar, Card, Empty, Input, Spinner, StatusDot, Tabs, cx } from "../components/ui";
 
 type View = "cards" | "table";
 
-function readView(): View {
+function readView(): View | null {
   try {
-    return localStorage.getItem("vespera-view") === "table" ? "table" : "cards";
+    const v = localStorage.getItem("vespera-view");
+    return v === "table" || v === "cards" ? v : null;
   } catch {
-    return "cards";
+    return null;
   }
 }
 
@@ -26,7 +28,9 @@ export default function Home() {
   const live = useLive();
   const [group, setGroup] = useState("__all");
   const [q, setQ] = useState("");
-  const [view, setView] = useState<View>(readView);
+  const site = useSite();
+  const [saved, setView] = useState<View | null>(readView);
+  const view: View = saved ?? site.data?.default_view ?? "cards";
 
   const list = nodes.data ?? [];
   const groups = useMemo(() => [...new Set(list.map((n) => n.group).filter(Boolean))].sort(), [list]);
@@ -52,7 +56,8 @@ export default function Home() {
       crx += l?.cycle_rx ?? 0;
       ctx += l?.cycle_tx ?? 0;
     }
-    return { online, total: list.length, rx, tx, crx, ctx };
+    const hasCycle = list.some((n) => live.nodes[n.uuid]?.cycle_rx !== undefined);
+    return { online, total: list.length, rx, tx, crx, ctx, hasCycle };
   }, [list, live.nodes]);
 
   const setViewSaved = (v: View) => {
@@ -85,8 +90,17 @@ export default function Home() {
               </span>
             }
           />
-          <Stat label={`${t("Traffic this cycle")} ↑`} value={bytes(summary.ctx)} />
-          <Stat label={`${t("Traffic this cycle")} ↓`} value={bytes(summary.crx)} />
+          {summary.hasCycle ? (
+            <>
+              <Stat label={`${t("Traffic this cycle")} ↑`} value={bytes(summary.ctx)} />
+              <Stat label={`${t("Traffic this cycle")} ↓`} value={bytes(summary.crx)} />
+            </>
+          ) : (
+            <>
+              <Stat label={`${t("Total traffic")} ↑`} value={bytes(sumTotals(list, live.nodes, "tx_total"))} />
+              <Stat label={`${t("Total traffic")} ↓`} value={bytes(sumTotals(list, live.nodes, "rx_total"))} />
+            </>
+          )}
         </section>
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -132,8 +146,13 @@ export default function Home() {
           )}
         </div>
       </main>
+      <SiteFooter />
     </div>
   );
+}
+
+function sumTotals(list: PublicNode[], nodes: Record<string, LiveNode>, key: "rx_total" | "tx_total"): number {
+  return list.reduce((a, n) => a + (nodes[n.uuid]?.online ? (nodes[n.uuid]?.r?.[key] ?? 0) : 0), 0);
 }
 
 function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) {
@@ -185,7 +204,8 @@ function ExpiryBadge({ node }: { node: PublicNode }) {
 function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; history?: History }) {
   const { t } = useI18n();
   const r = live?.online ? live.r : undefined;
-  const used = trafficUsed(node.traffic_limit_type, live?.cycle_rx ?? 0, live?.cycle_tx ?? 0);
+  const hasCycle = live?.cycle_rx !== undefined;
+  const used = trafficUsed(node.traffic_limit_type ?? "sum", live?.cycle_rx ?? 0, live?.cycle_tx ?? 0);
   return (
     <Link
       to={`/node/${node.uuid}`}
@@ -196,6 +216,7 @@ function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; 
     >
       <div className="flex items-center gap-2">
         <StatusDot online={!!live?.online} />
+        <RegionFlag code={node.region} />
         <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">{node.name}</h3>
         {node.hidden && <Badge>{t("Hidden")}</Badge>}
         <ExpiryBadge node={node} />
@@ -230,10 +251,16 @@ function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; 
               <ArrowDown className="size-3 text-ok" />
               <span className="text-fg">{speed(r.rx)}</span>
             </span>
-            <span className="text-muted">
-              {t("Traffic")} <span className="text-fg">{bytes(used)}</span>
-              {node.traffic_limit > 0 && <span className="text-faint"> / {bytes(node.traffic_limit, 0)}</span>}
-            </span>
+            {hasCycle ? (
+              <span className="text-muted">
+                {t("Traffic")} <span className="text-fg">{bytes(used)}</span>
+                {(node.traffic_limit ?? 0) > 0 && <span className="text-faint"> / {bytes(node.traffic_limit, 0)}</span>}
+              </span>
+            ) : (
+              <span className="text-muted">
+                ∑ <span className="text-fg">{bytes(r.rx_total + r.tx_total)}</span>
+              </span>
+            )}
             <span className="text-muted">
               {t("Load")} <span className="text-fg">{r.load[0].toFixed(2)}</span>
             </span>
@@ -279,6 +306,7 @@ function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, 
                 <td className="px-4 py-2.5">
                   <Link to={`/node/${n.uuid}`} className="flex items-center gap-2 font-medium hover:text-accent">
                     <StatusDot online={!!l?.online} />
+                    <RegionFlag code={n.region} />
                     {n.name}
                     <span className="text-xs font-normal text-faint">{osIcon(n.os)}</span>
                   </Link>
@@ -297,7 +325,11 @@ function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, 
                     <td className="px-3 text-xs">
                       {speed(r.tx)} / {speed(r.rx)}
                     </td>
-                    <td className="px-3 text-xs">{bytes(trafficUsed(n.traffic_limit_type, l!.cycle_rx, l!.cycle_tx))}</td>
+                    <td className="px-3 text-xs">
+                      {l?.cycle_rx !== undefined
+                        ? bytes(trafficUsed(n.traffic_limit_type ?? "sum", l.cycle_rx ?? 0, l.cycle_tx ?? 0))
+                        : bytes(r.rx_total + r.tx_total)}
+                    </td>
                     <td className="px-3 text-xs">{r.load[0].toFixed(2)}</td>
                     <td className="px-4 text-xs">{duration(r.uptime)}</td>
                   </>

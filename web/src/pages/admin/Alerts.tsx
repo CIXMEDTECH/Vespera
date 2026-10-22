@@ -31,6 +31,8 @@ const RULE_LABEL: Record<Rule["kind"], string> = {
   traffic: "Traffic quota",
   ssh_login: "SSH login",
   ssh_bruteforce: "SSH brute force",
+  admin_login: "Admin login",
+  traffic_report: "Traffic report",
 };
 
 const RULE_VARS: Record<Rule["kind"], string> = {
@@ -40,7 +42,12 @@ const RULE_VARS: Record<Rule["kind"], string> = {
   traffic: "{node} {used} {limit} {percent} {cycle_start}",
   ssh_login: "{node} {user} {ip} {port} {method} {key_fp} {time}",
   ssh_bruteforce: "{node} {count} {duration} {top_ips}",
+  admin_login: "{user} {ip} {location} {country} {user_agent} {count} {time}",
+  traffic_report: "{period_name} {period} {lines} {total_tx} {total_rx} {total}",
 };
+
+/** Rule kinds that are not tied to a node. */
+const GLOBAL_KINDS: Rule["kind"][] = ["admin_login"];
 
 export default function Alerts() {
   const { t } = useI18n();
@@ -143,8 +150,12 @@ export default function Alerts() {
                 <div className="text-sm font-medium">{r.name}</div>
                 <div className="mt-0.5 flex flex-wrap gap-1.5 text-xs text-faint">
                   <Badge tone="accent">{t(RULE_LABEL[r.kind])}</Badge>
-                  <span>{r.all_nodes ? t("All nodes") : `${r.node_ids.length} ${t("Nodes")}`}</span>
-                  <span>·</span>
+                  {!GLOBAL_KINDS.includes(r.kind) && (
+                    <>
+                      <span>{r.all_nodes ? t("All nodes") : `${r.node_ids.length} ${t("Nodes")}`}</span>
+                      <span>·</span>
+                    </>
+                  )}
                   <span>
                     {r.channel_ids.length
                       ? (channels.data ?? [])
@@ -446,6 +457,25 @@ function RuleEditor({
             {num("window_s", t("Window (s)"), 300)}
           </>
         )}
+        {kind === "admin_login" && (
+          <>
+            <div className="flex flex-col gap-2.5 pt-1 sm:col-span-2 sm:flex-row sm:gap-6">
+              <Switch checked={p("on_success", true)} onChange={(v) => setP("on_success", v)} label={t("Notify on successful login")} />
+              <Switch checked={p("on_failure", true)} onChange={(v) => setP("on_failure", v)} label={t("Notify on repeated failures")} />
+            </div>
+            {num("failure_threshold", t("Failures within 10 minutes"), 3)}
+          </>
+        )}
+        {kind === "traffic_report" && (
+          <>
+            <div className="flex flex-col gap-2.5 pt-1 sm:col-span-2 sm:flex-row sm:gap-6">
+              <Switch checked={p("daily", true)} onChange={(v) => setP("daily", v)} label={t("Daily (yesterday)")} />
+              <Switch checked={p("weekly", false)} onChange={(v) => setP("weekly", v)} label={t("Weekly (Mondays)")} />
+              <Switch checked={p("monthly", true)} onChange={(v) => setP("monthly", v)} label={t("Monthly (1st)")} />
+            </div>
+            {num("hour", t("Send at hour (server time)"), 9)}
+          </>
+        )}
 
         <Field label={t("Cooldown (s)")}>
           <Input type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
@@ -454,10 +484,12 @@ function RuleEditor({
           <Switch checked={enabled} onChange={setEnabled} label={t("Enabled")} />
         </div>
 
-        <div className="space-y-2 sm:col-span-2">
-          <Switch checked={allNodes} onChange={setAllNodes} label={t("All nodes")} />
-          {!allNodes && <NodePicker nodes={nodes} value={nodeIds} onChange={setNodeIds} />}
-        </div>
+        {!GLOBAL_KINDS.includes(kind) && (
+          <div className="space-y-2 sm:col-span-2">
+            <Switch checked={allNodes} onChange={setAllNodes} label={t("All nodes")} />
+            {!allNodes && <NodePicker nodes={nodes} value={nodeIds} onChange={setNodeIds} />}
+          </div>
+        )}
         <Field label={t("Channels")} hint={channelIds.length === 0 ? t("All enabled channels") : undefined} className="sm:col-span-2">
           <div className="flex flex-wrap gap-1.5">
             {channels.map((c) => {

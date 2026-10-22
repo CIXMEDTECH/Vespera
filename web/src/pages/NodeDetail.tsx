@@ -8,7 +8,8 @@ import { useNow, usePublicNodes } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { useLive } from "../lib/live";
 import { TimeChart } from "../components/Chart";
-import { TopBar } from "../components/TopBar";
+import { RegionFlag } from "../components/RegionFlag";
+import { SiteFooter, TopBar } from "../components/TopBar";
 import { Badge, Bar, Card, CardHeader, Empty, Spinner, StatusDot, Tabs } from "../components/ui";
 
 type Range = "live" | "1h" | "6h" | "24h" | "7d" | "30d";
@@ -44,7 +45,9 @@ export default function NodeDetail() {
       </div>
     );
 
-  const used = trafficUsed(node.traffic_limit_type, l?.cycle_rx ?? 0, l?.cycle_tx ?? 0);
+  const hasCycle = l?.cycle_rx !== undefined;
+  const limit = node.traffic_limit ?? 0;
+  const used = trafficUsed(node.traffic_limit_type ?? "sum", l?.cycle_rx ?? 0, l?.cycle_tx ?? 0);
   const info: [string, React.ReactNode][] = [
     ["CPU", `${node.cpu_name || "–"}${node.cpu_cores ? ` · ${node.cpu_cores} ${t("Cores")}` : ""}`],
     [t("System"), node.os || "–"],
@@ -56,9 +59,14 @@ export default function NodeDetail() {
     [t("Disk"), r ? `${bytes(r.disk)} / ${bytes(r.disk_total)}` : bytes(node.disk_total)],
     [t("Uptime"), r ? duration(r.uptime) : "–"],
     [t("Agent version"), node.agent_version || "–"],
-    [t("Expires"), node.expired_at ? date(node.expired_at) : t("No expiry")],
-    [t("Price"), node.price > 0 ? `${node.currency}${node.price}${node.billing_cycle ? ` / ${node.billing_cycle}d` : ""}` : "–"],
   ];
+  if (node.price !== undefined) {
+    info.push(
+      [t("Expires"), node.expired_at ? date(node.expired_at) : t("No expiry")],
+      [t("Price"), node.price > 0 ? `${node.currency}${node.price}${node.billing_cycle ? ` / ${node.billing_cycle}d` : ""}` : "–"],
+    );
+  }
+  if (node.ipv4 || node.ipv6) info.push(["IP", [node.ipv4, node.ipv6].filter(Boolean).join(" · ")]);
 
   return (
     <div className="min-h-screen">
@@ -70,6 +78,7 @@ export default function NodeDetail() {
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <StatusDot online={!!l?.online} />
+          <RegionFlag code={node.region} withCode />
           <h1 className="text-xl font-semibold tracking-tight">{node.name}</h1>
           <Badge>{osIcon(node.os)}</Badge>
           {node.group && <Badge tone="info">{node.group}</Badge>}
@@ -98,12 +107,26 @@ export default function NodeDetail() {
             </dl>
           </Card>
           <Card className="p-5">
-            <div className="text-xs text-muted">{t("Traffic this cycle")}</div>
-            <div className="num mt-1 text-2xl font-semibold tracking-tight">{bytes(used)}</div>
-            <div className="num mt-0.5 text-xs text-faint">
-              {node.traffic_limit > 0 ? `/ ${bytes(node.traffic_limit, 0)}` : t("Unlimited")} · ↑ {bytes(l?.cycle_tx ?? 0)} · ↓ {bytes(l?.cycle_rx ?? 0)}
-            </div>
-            {node.traffic_limit > 0 && <Bar className="mt-3" value={pct(used, node.traffic_limit)} />}
+            {hasCycle ? (
+              <>
+                <div className="text-xs text-muted">{t("Traffic this cycle")}</div>
+                <div className="num mt-1 text-2xl font-semibold tracking-tight">{bytes(used)}</div>
+                <div className="num mt-0.5 text-xs text-faint">
+                  {limit > 0 ? `/ ${bytes(limit, 0)}` : t("Unlimited")} · ↑ {bytes(l?.cycle_tx ?? 0)} · ↓ {bytes(l?.cycle_rx ?? 0)}
+                </div>
+                {limit > 0 && <Bar className="mt-3" value={pct(used, limit)} />}
+              </>
+            ) : (
+              <>
+                <div className="text-xs text-muted">{t("Total traffic")}</div>
+                <div className="num mt-1 text-2xl font-semibold tracking-tight">{r ? bytes(r.rx_total + r.tx_total) : "–"}</div>
+                {r && (
+                  <div className="num mt-0.5 text-xs text-faint">
+                    ↑ {bytes(r.tx_total)} · ↓ {bytes(r.rx_total)}
+                  </div>
+                )}
+              </>
+            )}
             {r && (
               <div className="num mt-5 grid grid-cols-2 gap-3 text-sm">
                 <Mini label="CPU" value={`${r.cpu.toFixed(1)}%`} />
@@ -128,6 +151,7 @@ export default function NodeDetail() {
         <Charts uuid={uuid} range={range} memTotal={r?.mem_total ?? node.mem_total} />
         <PingCharts uuid={uuid} range={range === "live" ? "1h" : range} />
       </main>
+      <SiteFooter />
     </div>
   );
 }
