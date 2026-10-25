@@ -1,8 +1,9 @@
 import { Link } from "react-router";
-import { Languages, LayoutDashboard, LogIn, Moon, Sun } from "lucide-react";
-import { useMe, useSite, useTheme } from "../lib/hooks";
+import { AnimatePresence, motion } from "motion/react";
+import { Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun } from "lucide-react";
+import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import { useLive } from "../lib/live";
+import { live as liveStore, useLive } from "../lib/live";
 import { IconButton, cx } from "./ui";
 
 export function Logo({ className }: { className?: string }) {
@@ -53,22 +54,97 @@ export function ThemeLangButtons() {
   );
 }
 
+/** Realtime connection state: connecting, live, or reconnecting with a retry button. */
+export function ConnectionPill() {
+  const { phase, synced, retryAt } = useLive();
+  const { t } = useI18n();
+  const now = useNow(1000) * 1000;
+  const live = phase === "live" && synced;
+  const wait = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const label = live
+    ? t("Live")
+    : phase === "reconnecting"
+      ? wait > 0
+        ? t("Reconnecting in {s}s", { s: wait })
+        : t("Reconnecting…")
+      : t("Connecting…");
+  return (
+    <motion.span
+      layout
+      transition={{ type: "spring", stiffness: 500, damping: 40 }}
+      className={cx(
+        "inline-flex h-6 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border px-2 text-[11px] font-medium whitespace-nowrap",
+        live ? "border-ok/25 bg-ok/10 text-ok" : phase === "reconnecting" ? "border-warn/30 bg-warn/10 text-warn" : "border-info/25 bg-info/10 text-info",
+      )}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="relative inline-flex size-1.5">
+        <span className={cx("absolute inline-flex size-full animate-ping rounded-full opacity-60", live ? "bg-ok" : phase === "reconnecting" ? "bg-warn" : "bg-info")} />
+        <span className={cx("relative inline-flex size-1.5 rounded-full", live ? "bg-ok" : phase === "reconnecting" ? "bg-warn" : "bg-info")} />
+      </span>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={label}
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.15 }}
+        >
+          {label}
+        </motion.span>
+      </AnimatePresence>
+      {phase === "reconnecting" && (
+        <button
+          type="button"
+          onClick={() => liveStore.retryNow()}
+          title={t("Retry now")}
+          className="-mr-1 inline-flex size-4 items-center justify-center rounded-full hover:bg-warn/20"
+        >
+          <RefreshCw className="size-3" />
+        </button>
+      )}
+    </motion.span>
+  );
+}
+
+/** Thin indeterminate bar under the header while the realtime feed is not live. */
+function ConnectingBar() {
+  const { phase, synced } = useLive();
+  const show = !(phase === "live" && synced);
+  return (
+    <AnimatePresence>
+      {show && (
+        <motion.div
+          className="absolute inset-x-0 -bottom-px h-0.5 overflow-hidden"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.4 } }}
+        >
+          <motion.div
+            className={cx("h-full w-1/3 rounded-full", phase === "reconnecting" ? "bg-warn" : "bg-accent")}
+            animate={{ x: ["-100%", "300%"] }}
+            transition={{ duration: 1.2, ease: "easeInOut", repeat: Infinity }}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 export function TopBar() {
   const site = useSite();
   const me = useMe();
-  const { connected } = useLive();
   const { t } = useI18n();
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
+      <ConnectingBar />
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
         <Link to="/" className="flex min-w-0 items-center gap-2.5">
           <Logo />
           <span className="truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>
         </Link>
-        <span
-          title={connected ? "live" : "reconnecting"}
-          className={cx("size-1.5 rounded-full", connected ? "bg-ok" : "bg-warn animate-pulse")}
-        />
+        <ConnectionPill />
         <div className="ml-auto flex items-center gap-1">
           <ThemeLangButtons />
           {me.data ? (

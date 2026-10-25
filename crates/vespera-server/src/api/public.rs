@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{ClientIp, session_user};
 use crate::consts;
-use crate::db::compact::{RES_1H, RES_1M, RES_15M};
+use crate::db::compact::{RES_1H, RES_1M, RES_15M, Retention};
 use crate::db::models::Node;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
@@ -28,6 +28,7 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "logo_version": crate::static_files::logo_version(&st),
         "geoip_attribution": st.geoip.is_dbip(),
         "theme": s.active_theme,
+        "history_days": s.retention.metrics_1m.max(s.retention.metrics_15m).max(s.retention.metrics_1h),
     }))
 }
 
@@ -183,15 +184,22 @@ pub struct RangeQuery {
 }
 
 /// (seconds back, source resolution, bucket size)
-fn metric_range(r: &str) -> (i64, i64, i64) {
-    match r {
+fn metric_range(r: &str, keep: &Retention) -> (i64, i64, i64) {
+    let (back, mut res, bucket) = match r {
         "6h" => (6 * 3600, RES_1M, 60),
         "24h" => (86400, RES_1M, 120),
         "7d" => (7 * 86400, RES_15M, 900),
         "30d" => (30 * 86400, RES_15M, 3600),
         "1y" => (365 * 86400, RES_1H, 43200),
         _ => (3600, RES_1M, 60),
+    };
+    // Fall back to a coarser resolution when the finer one is not kept that long.
+    for coarser in [RES_15M, RES_1H] {
+        if res < coarser && keep.metrics_secs(res) < back {
+            res = coarser;
+        }
     }
+    (back, res, bucket.max(res))
 }
 
 #[derive(Serialize, Default)]
@@ -240,7 +248,7 @@ pub async fn metrics(
         }
         return Ok(Json(s));
     }
-    let (back, res, bucket) = metric_range(&q.range);
+    let (back, res, bucket) = metric_range(&q.range, &st.settings().retention);
     s.res = bucket;
     let rows: Vec<MetricTuple> = sqlx::query_as(
         "SELECT (ts / $1) * $1 AS b, CAST(AVG(cpu) AS DOUBLE PRECISION), MAX(cpu_max), CAST(AVG(mem) AS BIGINT), \
@@ -252,7 +260,7 @@ pub async fn metrics(
     .bind(node.id)
     .bind(res)
     .bind(now() - back)
-    .fetch_all(&st.db.pool)
+    .fetch_all(&st.mon().pool)
     .await?;
     for r in rows {
         s.ts.push(r.0);
@@ -333,7 +341,7 @@ pub async fn ping(
     .bind(bucket)
     .bind(node.id)
     .bind(since)
-    .fetch_all(&st.db.pool)
+    .fetch_all(&st.mon().pool)
     .await?;
 
     let mut ts: Vec<i64> = rows.iter().map(|r| r.1).collect();
@@ -351,4 +359,20 @@ pub async fn ping(
         s.loss[i] = (total > 0).then(|| 1.0 - ok as f64 / total as f64);
     }
     Ok(Json(PingResponse { bucket, tasks, ts, series }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coarser_resolution_when_not_kept() {
+        let keep = Retention::default();
+        assert_eq!(metric_range("24h", &keep), (86400, RES_1M, 120));
+        let short = Retention { metrics_1m: 1, metrics_15m: 3, ..keep };
+        assert_eq!(metric_range("24h", &short), (86400, RES_1M, 120));
+        assert_eq!(metric_range("7d", &short), (7 * 86400, RES_1H, 3600));
+        let tiny = Retention { metrics_1m: 1, ..keep };
+        assert_eq!(metric_range("1y", &tiny).1, RES_1H);
+    }
 }

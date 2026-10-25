@@ -53,6 +53,11 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/sessions/{id}", delete(admin::session_delete))
         .route("/api/admin/system", get(admin::system))
         .route("/api/admin/system/vacuum", post(admin::vacuum))
+        .route("/api/admin/storage", get(admin::storage_get))
+        .route("/api/admin/storage/test", post(admin::storage_test))
+        .route("/api/admin/storage/switch", post(admin::storage_switch))
+        .route("/api/admin/storage/status", get(admin::storage_status))
+        .route("/api/admin/setup", get(admin::setup_get).post(admin::setup_post))
         .route("/api/admin/audit", get(admin::audit))
         .route(
             "/api/admin/themes",

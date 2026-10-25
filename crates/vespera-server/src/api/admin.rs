@@ -10,8 +10,10 @@ use vespera_proto::{ErrorCode, PingKind, ServerMsg};
 
 use crate::auth::{self, AdminUser, ClientIp};
 use crate::consts;
+use crate::db::compact::Retention;
 use crate::db::models::{self, ChannelEdit, Node, NodeEdit, PingTaskEdit, RuleEdit};
-use crate::db::now;
+use crate::db::storage::{self, StorageCfg};
+use crate::db::{Kind, now};
 use crate::error::{ApiError, ApiResult};
 use crate::hub::{Live, UpgradeStatus, traffic};
 use crate::notify::{self, Notification};
@@ -138,9 +140,9 @@ pub async fn node_create(
     }
     let uuid = uuid::Uuid::new_v4().to_string();
     let token = auth::random_token(24);
-    let node = models::node_insert(&st.db.pool, &e, &uuid, &token).await?;
+    let node = models::node_insert(&st.meta.pool, &e, &uuid, &token).await?;
     st.hub.upsert_node(node.clone());
-    models::audit(&st.db.pool, "node_created", &node.name, &ip).await;
+    models::audit(&st.meta.pool, "node_created", &node.name, &ip).await;
     Ok(Json(admin_node(&node, None, None)))
 }
 
@@ -154,10 +156,10 @@ pub async fn node_update(
     if e.name.is_empty() {
         return Err(ApiError::bad_request("name is required"));
     }
-    if !models::node_update(&st.db.pool, id, &e).await? {
+    if !models::node_update(&st.meta.pool, id, &e).await? {
         return Err(ApiError::not_found());
     }
-    let node = models::node_get(&st.db.pool, id).await?.ok_or_else(ApiError::not_found)?;
+    let node = models::node_get(&st.meta.pool, id).await?.ok_or_else(ApiError::not_found)?;
     st.hub.upsert_node(node.clone());
     let latest = st.release.latest().map(|r| r.version);
     Ok(Json(st.hub.with(|m| admin_node(&node, m.get(&id), latest.as_deref()))))
@@ -170,20 +172,20 @@ pub async fn node_delete(
     Path(id): Path<i64>,
 ) -> JsonResult {
     let name = st.hub.node(id).map(|n| n.name).unwrap_or_default();
-    if !models::node_delete(&st.db.pool, id).await? {
+    if !models::node_delete(&st.meta.pool, &st.mon().pool, id).await? {
         return Err(ApiError::not_found());
     }
     if let Some(tx) = st.hub.remove_node(id) {
         let _ = tx.try_send(ServerMsg::Error { code: ErrorCode::BadToken, msg: "node deleted".into() });
     }
-    models::audit(&st.db.pool, "node_deleted", &name, &ip).await;
+    models::audit(&st.meta.pool, "node_deleted", &name, &ip).await;
     ok()
 }
 
 pub async fn node_reset_token(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
     let mut node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
     let token = auth::random_token(24);
-    models::node_set_token(&st.db.pool, id, &token).await?;
+    models::node_set_token(&st.meta.pool, id, &token).await?;
     node.token = token.clone();
     st.hub.upsert_node(node);
     if let Some(tx) = st.hub.kick(id) {
@@ -200,7 +202,7 @@ pub struct OrderItem {
 
 pub async fn nodes_order(State(st): State<St>, _u: AdminUser, Json(items): Json<Vec<OrderItem>>) -> JsonResult {
     let pairs: Vec<(i64, i64)> = items.iter().map(|i| (i.id, i.weight)).collect();
-    models::node_set_weights(&st.db.pool, &pairs).await?;
+    models::node_set_weights(&st.meta.pool, &pairs).await?;
     for (id, w) in pairs {
         if let Some(mut n) = st.hub.node(id) {
             n.weight = w;
@@ -306,7 +308,7 @@ pub async fn node_traffic(
     let node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
     let days = if q.days <= 0 { 31 } else { q.days.min(800) };
     let since = traffic::day_of(now() - days * 86400);
-    let rows = models::traffic_daily(&st.db.pool, id, since).await?;
+    let rows = models::traffic_daily(&st.mon().pool, id, since).await?;
     let cycle_start = traffic::cycle_start_now(node.traffic_reset_day);
     let (rx, tx) = st.hub.with(|m| m.get(&id).map(|l| l.cycle_traffic()).unwrap_or_default());
     Ok(Json(json!({
@@ -372,7 +374,7 @@ fn validate_ping(e: &mut PingTaskEdit) -> ApiResult<()> {
 
 pub async fn ping_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<PingTaskEdit>) -> JsonResult {
     validate_ping(&mut e)?;
-    let id = models::ping_task_insert(&st.db.pool, &e).await?;
+    let id = models::ping_task_insert(&st.meta.pool, &e).await?;
     st.reload_ping_tasks().await?;
     Ok(Json(json!({"id": id})))
 }
@@ -384,7 +386,7 @@ pub async fn ping_update(
     Json(mut e): Json<PingTaskEdit>,
 ) -> JsonResult {
     validate_ping(&mut e)?;
-    if !models::ping_task_update(&st.db.pool, id, &e).await? {
+    if !models::ping_task_update(&st.meta.pool, id, &e).await? {
         return Err(ApiError::not_found());
     }
     st.reload_ping_tasks().await?;
@@ -392,7 +394,7 @@ pub async fn ping_update(
 }
 
 pub async fn ping_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
-    if !models::ping_task_delete(&st.db.pool, id).await? {
+    if !models::ping_task_delete(&st.meta.pool, &st.mon().pool, id).await? {
         return Err(ApiError::not_found());
     }
     st.reload_ping_tasks().await?;
@@ -444,7 +446,7 @@ fn validate_channel(e: &mut ChannelEdit) -> ApiResult<()> {
 
 pub async fn channel_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<ChannelEdit>) -> JsonResult {
     validate_channel(&mut e)?;
-    let id = models::channel_insert(&st.db.pool, &e).await?;
+    let id = models::channel_insert(&st.meta.pool, &e).await?;
     st.reload_channels().await?;
     Ok(Json(json!({"id": id})))
 }
@@ -456,7 +458,7 @@ pub async fn channel_update(
     Json(mut e): Json<ChannelEdit>,
 ) -> JsonResult {
     validate_channel(&mut e)?;
-    if !models::channel_update(&st.db.pool, id, &e).await? {
+    if !models::channel_update(&st.meta.pool, id, &e).await? {
         return Err(ApiError::not_found());
     }
     st.reload_channels().await?;
@@ -464,7 +466,7 @@ pub async fn channel_update(
 }
 
 pub async fn channel_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
-    if !models::channel_delete(&st.db.pool, id).await? {
+    if !models::channel_delete(&st.meta.pool, id).await? {
         return Err(ApiError::not_found());
     }
     st.reload_channels().await?;
@@ -539,7 +541,7 @@ fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
 
 pub async fn rule_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<RuleEdit>) -> JsonResult {
     validate_rule(&mut e)?;
-    let id = models::rule_insert(&st.db.pool, &e).await?;
+    let id = models::rule_insert(&st.meta.pool, &e).await?;
     st.reload_rules().await?;
     Ok(Json(json!({"id": id})))
 }
@@ -551,7 +553,7 @@ pub async fn rule_update(
     Json(mut e): Json<RuleEdit>,
 ) -> JsonResult {
     validate_rule(&mut e)?;
-    if !models::rule_update(&st.db.pool, id, &e).await? {
+    if !models::rule_update(&st.meta.pool, id, &e).await? {
         return Err(ApiError::not_found());
     }
     st.reload_rules().await?;
@@ -559,7 +561,7 @@ pub async fn rule_update(
 }
 
 pub async fn rule_delete(State(st): State<St>, _u: AdminUser, Path(id): Path<i64>) -> JsonResult {
-    if !models::rule_delete(&st.db.pool, id).await? {
+    if !models::rule_delete(&st.meta.pool, id).await? {
         return Err(ApiError::not_found());
     }
     st.reload_rules().await?;
@@ -581,7 +583,7 @@ pub struct SshQuery {
 
 pub async fn ssh_events(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQuery>) -> JsonResult {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let rows = models::ssh_events_list(&st.db.pool, q.node_id, q.before, limit).await?;
+    let rows = models::ssh_events_list(&st.mon().pool, q.node_id, q.before, limit).await?;
     let names: HashMap<i64, String> = st.hub.with(|m| m.iter().map(|(id, l)| (*id, l.node.name.clone())).collect());
     let items: Vec<Value> = rows
         .iter()
@@ -599,7 +601,7 @@ pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQ
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 90);
     let since = now() - hours * 3600;
     let bucket: i64 = if hours <= 48 { 3600 } else { 86400 };
-    let rows = models::ssh_fail_since(&st.db.pool, q.node_id, since).await?;
+    let rows = models::ssh_fail_since(&st.mon().pool, q.node_id, since).await?;
     let mut buckets: std::collections::BTreeMap<i64, i64> = std::collections::BTreeMap::new();
     let start = since / bucket * bucket;
     let mut t = start;
@@ -649,6 +651,33 @@ pub async fn settings_put(
     ClientIp(ip): ClientIp,
     Json(mut s): Json<Settings>,
 ) -> JsonResult {
+    normalize_settings(&mut s)?;
+    let old = st.settings();
+    // The active theme is managed through the theme endpoints.
+    s.active_theme = old.active_theme.clone();
+    let geoip_changed = old.geoip_enabled != s.geoip_enabled;
+    let channel_changed = old.agent_channel != s.agent_channel;
+    st.save_settings(s).await?;
+    if geoip_changed {
+        let st = st.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::geoip::sync(&st, false).await {
+                tracing::warn!("GeoIP: {e:#}");
+            }
+        });
+    }
+    if channel_changed {
+        let st = st.clone();
+        tokio::spawn(async move {
+            let _ = crate::agent_release::check(&st).await;
+        });
+    }
+    crate::static_files::invalidate_index();
+    models::audit(&st.meta.pool, "settings_changed", "", &ip).await;
+    ok()
+}
+
+fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     s.site_name = s.site_name.trim().to_string();
     if s.site_name.is_empty() {
         s.site_name = "Vespera".into();
@@ -671,28 +700,127 @@ pub async fn settings_put(
     if s.agent_channel != "stable" {
         s.agent_channel = "beta".into();
     }
-    let old = st.settings();
-    // The active theme is managed through the theme endpoints.
-    s.active_theme = old.active_theme.clone();
-    let geoip_changed = old.geoip_enabled != s.geoip_enabled;
-    let channel_changed = old.agent_channel != s.agent_channel;
+    s.retention = s.retention.normalized();
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// monitoring store & first-run setup
+// ---------------------------------------------------------------------------
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Sqlite => "sqlite",
+        Kind::Postgres => "postgres",
+    }
+}
+
+fn storage_view(st: &St) -> Value {
+    json!({
+        "storage": st.storage.read().redacted(),
+        "locked": st.storage_locked,
+        "kind": kind_name(st.mon().kind),
+        "job": st.storage_job.status(),
+    })
+}
+
+/// Connection problems are the user's to fix: show them the reason.
+fn storage_error(e: anyhow::Error) -> ApiError {
+    if let Some(n) = e.downcast_ref::<crate::storage_job::NotEmpty>() {
+        return ApiError::new(axum::http::StatusCode::CONFLICT, n.to_string());
+    }
+    ApiError::bad_request(format!("{e:#}"))
+}
+
+pub async fn storage_get(State(st): State<St>, _u: AdminUser) -> Json<Value> {
+    Json(storage_view(&st))
+}
+
+pub async fn storage_status(State(st): State<St>, _u: AdminUser) -> Json<crate::storage_job::JobStatus> {
+    Json(st.storage_job.status())
+}
+
+#[derive(Deserialize)]
+pub struct StorageTestReq {
+    storage: StorageCfg,
+}
+
+pub async fn storage_test(State(st): State<St>, _u: AdminUser, Json(req): Json<StorageTestReq>) -> JsonResult {
+    let kind = crate::storage_job::test(&req.storage, &st).await.map_err(storage_error)?;
+    Ok(Json(json!({"ok": true, "kind": kind})))
+}
+
+#[derive(Deserialize)]
+pub struct StorageSwitchReq {
+    storage: StorageCfg,
+    mode: crate::storage_job::Mode,
+    #[serde(default)]
+    wipe: bool,
+}
+
+pub async fn storage_switch(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<StorageSwitchReq>,
+) -> JsonResult {
+    crate::storage_job::start(&st, req.storage, req.mode, req.wipe).await.map_err(storage_error)?;
+    models::audit(&st.meta.pool, "storage_change_started", "", &ip).await;
+    Ok(Json(storage_view(&st)))
+}
+
+pub async fn setup_get(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    let s = st.settings();
+    let mut v = storage_view(&st);
+    v["done"] = json!(storage::setup_done(&st.meta).await?);
+    v["retention"] = json!(s.retention);
+    v["site_name"] = json!(s.site_name);
+    v["panel_url"] = json!(s.panel_url);
+    v["private_site"] = json!(s.private_site);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub struct SetupReq {
+    /// Omitted to keep the current monitoring store.
+    storage: Option<StorageCfg>,
+    retention: Retention,
+    site_name: String,
+    panel_url: String,
+    private_site: bool,
+    /// Replaces the generated admin password when set.
+    new_password: Option<String>,
+}
+
+pub async fn setup_post(
+    State(st): State<St>,
+    user: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<SetupReq>,
+) -> JsonResult {
+    if let Some(p) = req.new_password.as_deref().filter(|p| !p.is_empty()) {
+        auth::validate_password(p)?;
+    }
+    let mut s = (*st.settings()).clone();
+    s.site_name = req.site_name;
+    s.panel_url = req.panel_url;
+    s.private_site = req.private_site;
+    s.retention = req.retention;
+    normalize_settings(&mut s)?;
+
+    // The store first: it is the step most likely to fail.
+    if let Some(target) = req.storage.filter(|t| !st.storage_locked && *t != *st.storage.read()) {
+        crate::storage_job::run(&st, target, crate::storage_job::Mode::Fresh, false).await.map_err(storage_error)?;
+    }
+    if let Some(p) = req.new_password.as_deref().filter(|p| !p.is_empty()) {
+        models::user_set_password(&st.meta.pool, user.id, &auth::hash_password(p)?).await?;
+        models::sessions_delete_user(&st.meta.pool, user.id, Some(&user.token_hash)).await?;
+        models::audit(&st.meta.pool, "password_changed", &format!("user={}", user.username), &ip).await;
+    }
     st.save_settings(s).await?;
-    if geoip_changed {
-        let st = st.clone();
-        tokio::spawn(async move {
-            if let Err(e) = crate::geoip::sync(&st, false).await {
-                tracing::warn!("GeoIP: {e:#}");
-            }
-        });
-    }
-    if channel_changed {
-        let st = st.clone();
-        tokio::spawn(async move {
-            let _ = crate::agent_release::check(&st).await;
-        });
-    }
     crate::static_files::invalidate_index();
-    models::audit(&st.db.pool, "settings_changed", "", &ip).await;
+    storage::mark_setup_done(&st.meta).await?;
+    models::audit(&st.meta.pool, "setup_completed", "", &ip).await;
     ok()
 }
 
@@ -707,7 +835,7 @@ pub struct SessionView {
 }
 
 pub async fn sessions_list(State(st): State<St>, u: AdminUser) -> ApiResult<Json<Vec<SessionView>>> {
-    let rows = models::sessions_list(&st.db.pool, u.id).await?;
+    let rows = models::sessions_list(&st.meta.pool, u.id).await?;
     Ok(Json(
         rows.into_iter()
             .map(|s| SessionView {
@@ -723,11 +851,11 @@ pub async fn sessions_list(State(st): State<St>, u: AdminUser) -> ApiResult<Json
 }
 
 pub async fn session_delete(State(st): State<St>, u: AdminUser, Path(id): Path<String>) -> JsonResult {
-    let rows = models::sessions_list(&st.db.pool, u.id).await?;
+    let rows = models::sessions_list(&st.meta.pool, u.id).await?;
     if !rows.iter().any(|s| s.token_hash == id) {
         return Err(ApiError::not_found());
     }
-    models::session_delete(&st.db.pool, &id).await?;
+    models::session_delete(&st.meta.pool, &id).await?;
     ok()
 }
 
@@ -737,8 +865,10 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
         "version": consts::VERSION,
         "git_sha": consts::GIT_SHA,
         "build_time": consts::BUILD_TIME,
-        "db_kind": format!("{:?}", st.db.kind).to_lowercase(),
-        "db_size": st.db.size().await,
+        "db_kind": kind_name(st.mon().kind),
+        "db_size": st.mon().size().await + if st.mon_is_meta() { 0 } else { st.meta.size().await },
+        "meta_size": st.meta.size().await,
+        "storage_locked": st.storage_locked,
         "nodes": nodes,
         "online": online,
         "uptime_s": now() - st.started_at,
@@ -748,12 +878,15 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
 }
 
 pub async fn vacuum(State(st): State<St>, _u: AdminUser) -> JsonResult {
-    st.db.vacuum().await?;
+    st.meta.vacuum().await?;
+    if !st.mon_is_meta() {
+        st.mon().vacuum().await?;
+    }
     ok()
 }
 
 pub async fn audit(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Vec<models::AuditRow>>> {
-    Ok(Json(models::audit_list(&st.db.pool, 200).await?))
+    Ok(Json(models::audit_list(&st.meta.pool, 200).await?))
 }
 
 // ---------------------------------------------------------------------------
@@ -796,14 +929,14 @@ pub async fn node_upgrade(
 ) -> JsonResult {
     crate::agent_release::order(&st, id, false).map_err(ApiError::bad_request)?;
     let name = st.hub.node(id).map(|n| n.name).unwrap_or_default();
-    models::audit(&st.db.pool, "agent_upgrade", &name, &ip).await;
+    models::audit(&st.meta.pool, "agent_upgrade", &name, &ip).await;
     ok()
 }
 
 pub async fn nodes_upgrade_all(State(st): State<St>, _u: AdminUser, ClientIp(ip): ClientIp) -> JsonResult {
     let ids: Vec<i64> = st.hub.with(|m| m.keys().copied().collect());
     let sent = ids.into_iter().filter(|id| crate::agent_release::order(&st, *id, false).is_ok()).count();
-    models::audit(&st.db.pool, "agent_upgrade", &format!("all ({sent} nodes)"), &ip).await;
+    models::audit(&st.meta.pool, "agent_upgrade", &format!("all ({sent} nodes)"), &ip).await;
     Ok(Json(json!({"sent": sent})))
 }
 
@@ -857,7 +990,7 @@ pub async fn theme_upload(State(st): State<St>, _u: AdminUser, ClientIp(ip): Cli
         // Reload the updated files.
         set_active_theme(&st, &manifest.short).await?;
     }
-    models::audit(&st.db.pool, "theme_installed", &format!("{} {}", manifest.short, manifest.version), &ip).await;
+    models::audit(&st.meta.pool, "theme_installed", &format!("{} {}", manifest.short, manifest.version), &ip).await;
     Ok(Json(serde_json::to_value(&manifest).unwrap_or(Value::Null)))
 }
 
@@ -868,7 +1001,7 @@ pub async fn theme_activate(
     Path(short): Path<String>,
 ) -> JsonResult {
     set_active_theme(&st, &short).await?;
-    models::audit(&st.db.pool, "theme_activated", &short, &ip).await;
+    models::audit(&st.meta.pool, "theme_activated", &short, &ip).await;
     ok()
 }
 
@@ -882,7 +1015,7 @@ pub async fn theme_delete(
         set_active_theme(&st, crate::themes::DEFAULT).await?;
     }
     st.themes.delete(&short).map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
-    models::audit(&st.db.pool, "theme_deleted", &short, &ip).await;
+    models::audit(&st.meta.pool, "theme_deleted", &short, &ip).await;
     ok()
 }
 

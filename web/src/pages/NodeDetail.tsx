@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { api, type MetricSeries, type PingResponse } from "../lib/api";
 import { bytes, date, duration, osIcon, pct, speed, trafficUsed } from "../lib/format";
-import { useNow, usePublicNodes } from "../lib/hooks";
+import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import { useLive } from "../lib/live";
+import { nodeStatus, useLive } from "../lib/live";
 import { TimeChart } from "../components/Chart";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
-import { Badge, Bar, Card, CardHeader, Empty, Spinner, StatusDot, Tabs } from "../components/ui";
+import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs } from "../components/ui";
 
 type Range = "live" | "1h" | "6h" | "24h" | "7d" | "30d";
+
+const RANGE_DAYS: Record<Range, number> = { live: 0, "1h": 0, "6h": 0, "24h": 1, "7d": 7, "30d": 30 };
 
 const PALETTE = ["#f0a92e", "#5b8def", "#34c486", "#e5636b", "#a77bf3", "#2fb9c9", "#d9739e", "#8fb339"];
 
@@ -26,14 +28,21 @@ export default function NodeDetail() {
   const r = l?.online ? l.r : undefined;
   const [range, setRange] = useState<Range>("live");
   const now = useNow(5000);
+  const status = nodeStatus(live, uuid, now);
+  const historyDays = useSite().data?.history_days ?? 400;
 
   if (nodes.isLoading)
     return (
       <div className="min-h-screen">
         <TopBar />
-        <div className="flex justify-center py-24">
-          <Spinner />
-        </div>
+        <main className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
+          <Skeleton className="h-3 w-12" />
+          <Skeleton className="mt-4 h-6 w-64" />
+          <div className="mt-5 grid gap-3 lg:grid-cols-3">
+            <Skeleton className="h-48 lg:col-span-2" />
+            <Skeleton className="h-48" />
+          </div>
+        </main>
       </div>
     );
 
@@ -71,13 +80,13 @@ export default function NodeDetail() {
   return (
     <div className="min-h-screen">
       <TopBar />
-      <main className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
+      <PageIn className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
         <Link to="/" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
           <ArrowLeft className="size-3.5" />
           {t("Back")}
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
-          <StatusDot online={!!l?.online} />
+          <StatusDot state={status} />
           <RegionFlag code={node.region} withCode />
           <h1 className="text-xl font-semibold tracking-tight">{node.name}</h1>
           <Badge>{osIcon(node.os)}</Badge>
@@ -87,7 +96,12 @@ export default function NodeDetail() {
               {tag}
             </Badge>
           ))}
-          {!l?.online && l?.since ? (
+          {status === "syncing" || status === "waiting" ? (
+            <span className={`inline-flex items-center gap-1 text-xs ${status === "syncing" ? "text-info" : "text-warn"}`}>
+              <Loader2 className="size-3.5 animate-spin" />
+              {status === "syncing" ? t("Connecting…") : t("Waiting for the agent to report…")}
+            </span>
+          ) : status === "offline" && l?.since ? (
             <span className="text-xs text-faint">
               {t("Offline")} · {duration(now - l.since, true)}
             </span>
@@ -145,12 +159,14 @@ export default function NodeDetail() {
           <Tabs
             value={range}
             onChange={setRange}
-            items={(["live", "1h", "6h", "24h", "7d", "30d"] as Range[]).map((v) => ({ value: v, label: v === "live" ? t("Live") : v }))}
+            items={(["live", "1h", "6h", "24h", "7d", "30d"] as Range[])
+              .filter((v) => RANGE_DAYS[v] <= historyDays)
+              .map((v) => ({ value: v, label: v === "live" ? t("Live") : v }))}
           />
         </div>
         <Charts uuid={uuid} range={range} memTotal={r?.mem_total ?? node.mem_total} />
         <PingCharts uuid={uuid} range={range === "live" ? "1h" : range} />
-      </main>
+      </PageIn>
       <SiteFooter />
     </div>
   );
@@ -238,8 +254,10 @@ function Charts({ uuid, range, memTotal }: { uuid: string; range: Range; memTota
   const { data, loading } = useSeries(uuid, range);
   if (loading || !data)
     return (
-      <div className="flex justify-center py-16">
-        <Spinner />
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className="h-56 rounded-xl" />
+        ))}
       </div>
     );
   if (data.ts.length === 0)

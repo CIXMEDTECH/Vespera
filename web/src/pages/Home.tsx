@@ -1,15 +1,16 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { ArrowDown, ArrowUp, LayoutGrid, List, Search, Server } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowDown, ArrowUp, LayoutGrid, List, Loader2, Search, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
 import { bytes, duration, levelColor, osIcon, pct, speed, trafficUsed } from "../lib/format";
 import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import { useLive, type History, type LiveNode } from "../lib/live";
+import { nodeStatus, useLive, type History, type LiveNode, type LiveState, type NodeStatus } from "../lib/live";
 import { Sparkline } from "../components/Chart";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
-import { Badge, Bar, Card, Empty, Input, Spinner, StatusDot, Tabs, cx } from "../components/ui";
+import { AnimatedNumber, Badge, Bar, Card, Empty, Input, Skeleton, StatusDot, Tabs, cx } from "../components/ui";
 
 type View = "cards" | "table";
 
@@ -26,6 +27,8 @@ export default function Home() {
   const { t } = useI18n();
   const nodes = usePublicNodes();
   const live = useLive();
+  // Re-evaluates the post-restart grace period for nodes that have not reconnected yet.
+  const now = useNow(5000);
   const [group, setGroup] = useState("__all");
   const [q, setQ] = useState("");
   const site = useSite();
@@ -74,31 +77,45 @@ export default function Home() {
       <TopBar />
       <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6">
         <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line lg:grid-cols-4">
-          <Stat label={t("Nodes online")} value={`${summary.online}`} sub={`/ ${summary.total}`} />
+          <Stat
+            label={t("Nodes online")}
+            value={live.synced ? <AnimatedNumber value={summary.online} format={(v) => `${Math.round(v)}`} /> : "—"}
+            sub={`/ ${summary.total}`}
+          />
           <Stat
             label={t("Total bandwidth")}
             value={
-              <span className="flex flex-col gap-0.5 text-base sm:flex-row sm:gap-3">
-                <span className="inline-flex items-center gap-1">
-                  <ArrowUp className="size-3.5 text-info" />
-                  {speed(summary.tx)}
+              live.synced ? (
+                <span className="flex flex-col gap-0.5 text-base sm:flex-row sm:gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowUp className="size-3.5 text-info" />
+                    <AnimatedNumber value={summary.tx} format={speed} />
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowDown className="size-3.5 text-ok" />
+                    <AnimatedNumber value={summary.rx} format={speed} />
+                  </span>
                 </span>
-                <span className="inline-flex items-center gap-1">
-                  <ArrowDown className="size-3.5 text-ok" />
-                  {speed(summary.rx)}
-                </span>
-              </span>
+              ) : (
+                "—"
+              )
             }
           />
           {summary.hasCycle ? (
             <>
-              <Stat label={`${t("Traffic this cycle")} ↑`} value={bytes(summary.ctx)} />
-              <Stat label={`${t("Traffic this cycle")} ↓`} value={bytes(summary.crx)} />
+              <Stat label={`${t("Traffic this cycle")} ↑`} value={<AnimatedNumber value={summary.ctx} format={bytes} />} />
+              <Stat label={`${t("Traffic this cycle")} ↓`} value={<AnimatedNumber value={summary.crx} format={bytes} />} />
             </>
           ) : (
             <>
-              <Stat label={`${t("Total traffic")} ↑`} value={bytes(sumTotals(list, live.nodes, "tx_total"))} />
-              <Stat label={`${t("Total traffic")} ↓`} value={bytes(sumTotals(list, live.nodes, "rx_total"))} />
+              <Stat
+                label={`${t("Total traffic")} ↑`}
+                value={live.synced ? <AnimatedNumber value={sumTotals(list, live.nodes, "tx_total")} format={bytes} /> : "—"}
+              />
+              <Stat
+                label={`${t("Total traffic")} ↓`}
+                value={live.synced ? <AnimatedNumber value={sumTotals(list, live.nodes, "rx_total")} format={bytes} /> : "—"}
+              />
             </>
           )}
         </section>
@@ -126,23 +143,49 @@ export default function Home() {
 
         <div className="mt-4">
           {nodes.isLoading ? (
-            <div className="flex justify-center py-20">
-              <Spinner />
-            </div>
+            <CardsSkeleton />
           ) : list.length === 0 ? (
             <Card>
               <Empty title={t("No nodes yet")} icon={<Server className="size-8" />}>
                 {t("Add a node in the admin panel to get started.")}
               </Empty>
             </Card>
-          ) : view === "cards" ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filtered.map((n) => (
-                <NodeCard key={n.uuid} node={n} live={live.nodes[n.uuid]} history={live.history[n.uuid]} />
-              ))}
-            </div>
           ) : (
-            <NodeTable nodes={filtered} live={live.nodes} />
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={view}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                {view === "cards" ? (
+                  <div className="relative grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <AnimatePresence mode="popLayout">
+                      {filtered.map((n, i) => (
+                        <motion.div
+                          key={n.uuid}
+                          layout
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.03, duration: 0.25 } }}
+                          exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15 } }}
+                          transition={{ type: "spring", stiffness: 420, damping: 36 }}
+                        >
+                          <NodeCard
+                            node={n}
+                            live={live.nodes[n.uuid]}
+                            history={live.history[n.uuid]}
+                            status={nodeStatus(live, n.uuid, now)}
+                          />
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                ) : (
+                  <NodeTable nodes={filtered} live={live} now={now} />
+                )}
+              </motion.div>
+            </AnimatePresence>
           )}
         </div>
       </main>
@@ -182,6 +225,45 @@ function Meter({ label, used, total, value }: { label: string; used?: number; to
   );
 }
 
+function CardsSkeleton() {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="rounded-xl border border-line bg-panel p-4">
+          <Skeleton className="h-4 w-2/3" />
+          <div className="mt-4 space-y-3">
+            <Skeleton className="h-2.5" />
+            <Skeleton className="h-2.5" />
+            <Skeleton className="h-2.5" />
+          </div>
+          <Skeleton className="mt-4 h-6" />
+          <Skeleton className="mt-3 h-3 w-1/2" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** What to show instead of metrics for a node that is not reporting. */
+function StatusNote({ live, status }: { live?: LiveNode; status: NodeStatus }) {
+  const { t } = useI18n();
+  if (status === "syncing")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-info">
+        <Loader2 className="size-3.5 animate-spin" />
+        {t("Connecting…")}
+      </span>
+    );
+  if (status === "waiting")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-warn">
+        <Loader2 className="size-3.5 animate-spin" />
+        {t("Waiting for the agent to report…")}
+      </span>
+    );
+  return <OfflineNote live={live} />;
+}
+
 function OfflineNote({ live }: { live?: LiveNode }) {
   const { t } = useI18n();
   const now = useNow(10_000);
@@ -201,7 +283,17 @@ function ExpiryBadge({ node }: { node: PublicNode }) {
   return <Badge tone={days <= 7 ? "warn" : "neutral"}>{`${days}d`}</Badge>;
 }
 
-function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; history?: History }) {
+function NodeCard({
+  node,
+  live,
+  history,
+  status,
+}: {
+  node: PublicNode;
+  live?: LiveNode;
+  history?: History;
+  status: NodeStatus;
+}) {
   const { t } = useI18n();
   const r = live?.online ? live.r : undefined;
   const hasCycle = live?.cycle_rx !== undefined;
@@ -210,12 +302,12 @@ function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; 
     <Link
       to={`/node/${node.uuid}`}
       className={cx(
-        "group block rounded-xl border border-line bg-panel p-4 transition-all hover:border-faint/60 hover:shadow-sm",
-        !live?.online && "opacity-70",
+        "group block rounded-xl border border-line bg-panel p-4 transition-[border-color,box-shadow,transform,opacity] duration-200 hover:-translate-y-0.5 hover:border-faint/60 hover:shadow-md",
+        status === "offline" && "opacity-70",
       )}
     >
       <div className="flex items-center gap-2">
-        <StatusDot online={!!live?.online} />
+        <StatusDot state={status} />
         <RegionFlag code={node.region} />
         <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">{node.name}</h3>
         {node.hidden && <Badge>{t("Hidden")}</Badge>}
@@ -271,14 +363,15 @@ function NodeCard({ node, live, history }: { node: PublicNode; live?: LiveNode; 
         </>
       ) : (
         <div className="mt-4 flex h-[150px] items-center justify-center rounded-lg border border-dashed border-line">
-          <OfflineNote live={live} />
+          <StatusNote live={live} status={status} />
         </div>
       )}
     </Link>
   );
 }
 
-function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, LiveNode> }) {
+function NodeTable({ nodes, live: state, now }: { nodes: PublicNode[]; live: LiveState; now: number }) {
+  const live = state.nodes;
   const { t } = useI18n();
   return (
     <Card className="overflow-x-auto">
@@ -298,14 +391,21 @@ function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, 
         <tbody className="num">
           {nodes.map((n) => {
             const l = live[n.uuid];
+            const status = nodeStatus(state, n.uuid, now);
             const r = l?.online ? l.r : undefined;
             const mem = r ? pct(r.mem, r.mem_total) : 0;
             const disk = r ? pct(r.disk, r.disk_total) : 0;
             return (
-              <tr key={n.uuid} className={cx("border-b border-line last:border-0 hover:bg-panel-2", !r && "opacity-60")}>
+              <tr
+                key={n.uuid}
+                className={cx(
+                  "border-b border-line transition-colors last:border-0 hover:bg-panel-2",
+                  status === "offline" && "opacity-60",
+                )}
+              >
                 <td className="px-4 py-2.5">
                   <Link to={`/node/${n.uuid}`} className="flex items-center gap-2 font-medium hover:text-accent">
-                    <StatusDot online={!!l?.online} />
+                    <StatusDot state={status} />
                     <RegionFlag code={n.region} />
                     {n.name}
                     <span className="text-xs font-normal text-faint">{osIcon(n.os)}</span>
@@ -335,7 +435,7 @@ function NodeTable({ nodes, live }: { nodes: PublicNode[]; live: Record<string, 
                   </>
                 ) : (
                   <td colSpan={7} className="px-3">
-                    <OfflineNote live={l} />
+                    <StatusNote live={l} status={status} />
                   </td>
                 )}
               </tr>

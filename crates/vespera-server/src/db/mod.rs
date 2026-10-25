@@ -1,5 +1,10 @@
-//! Storage layer over `sqlx::Any`, so SQLite (default) and PostgreSQL share one
-//! code path. Rules for portable SQL in this crate:
+//! Storage layer over `sqlx::Any`, so SQLite and PostgreSQL share one code path.
+//!
+//! Two stores: the metadata store (users, nodes, rules, settings, ...) is always
+//! SQLite in the data directory; the monitoring store (metrics, pings, traffic,
+//! SSH events) is SQLite or PostgreSQL and can be swapped at runtime.
+//!
+//! Rules for portable SQL in this crate:
 //! - placeholders are `$1, $2, ...` (understood by both backends);
 //! - integers are BIGINT and decoded as `i64`, booleans are stored as 0/1;
 //! - every `AVG`/`SUM` is wrapped in an explicit `CAST` (PostgreSQL would
@@ -7,15 +12,20 @@
 
 pub mod compact;
 mod migrate;
+pub use migrate::store_id;
 pub mod models;
+pub mod storage;
+pub mod transfer;
 pub mod writer;
 
 use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use parking_lot::RwLock;
 use sqlx::any::{AnyConnectOptions, AnyPoolOptions};
 use sqlx::{AnyPool, Executor};
+use tokio::sync::{RwLock as GateLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -30,7 +40,22 @@ pub struct Db {
 }
 
 impl Db {
-    pub async fn connect(url: &str) -> Result<Self> {
+    /// Open the metadata store and bring its schema up to date.
+    pub async fn connect_meta(url: &str) -> Result<Self> {
+        let db = Self::open(url).await?;
+        migrate::run_meta(&db).await?;
+        Ok(db)
+    }
+
+    /// Open a monitoring store and bring its schema up to date.
+    pub async fn connect_mon(url: &str) -> Result<Self> {
+        let db = Self::open(url).await?;
+        migrate::run_mon(&db).await?;
+        Ok(db)
+    }
+
+    /// Connect without running migrations.
+    pub async fn open(url: &str) -> Result<Self> {
         sqlx::any::install_default_drivers();
         let kind = if url.starts_with("postgres://") || url.starts_with("postgresql://") {
             Kind::Postgres
@@ -67,9 +92,18 @@ impl Db {
             .connect_with(opts)
             .await
             .context("connect database")?;
-        let db = Self { pool, kind };
-        migrate::run(&db).await?;
-        Ok(db)
+        Ok(Self { pool, kind })
+    }
+
+    /// Whether `table` exists in this database.
+    pub async fn has_table(&self, table: &str) -> Result<bool> {
+        let sql = match self.kind {
+            Kind::Sqlite => "SELECT CAST(COUNT(*) AS BIGINT) FROM sqlite_master WHERE type = 'table' AND name = $1",
+            Kind::Postgres => {
+                "SELECT CAST(COUNT(*) AS BIGINT) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1"
+            }
+        };
+        Ok(sqlx::query_scalar::<_, i64>(sql).bind(table).fetch_one(&self.pool).await? > 0)
     }
 
     /// Database size in bytes, best effort.
@@ -93,6 +127,37 @@ impl Db {
             }
         }
         Ok(())
+    }
+}
+
+/// The monitoring store: swappable at runtime, with a gate that pauses writers
+/// while data is being moved to a new store.
+pub struct MonDb {
+    cur: RwLock<Db>,
+    gate: GateLock<()>,
+}
+
+impl MonDb {
+    pub fn new(db: Db) -> Self {
+        Self { cur: RwLock::new(db), gate: GateLock::new(()) }
+    }
+
+    pub fn get(&self) -> Db {
+        self.cur.read().clone()
+    }
+
+    pub fn set(&self, db: Db) {
+        *self.cur.write() = db;
+    }
+
+    /// Permission to write to the current store; `None` while a migration holds the gate.
+    pub fn try_write_access(&self) -> Option<RwLockReadGuard<'_, ()>> {
+        self.gate.try_read().ok()
+    }
+
+    /// Blocks writers until the guard is dropped.
+    pub async fn pause_writes(&self) -> RwLockWriteGuard<'_, ()> {
+        self.gate.write().await
     }
 }
 
@@ -121,6 +186,10 @@ pub fn values_placeholders(rows: usize, cols: usize) -> String {
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
+
+/// Tests sharing `VESPERA_TEST_DATABASE_URL` take this so their migrations do not race.
+#[cfg(test)]
+pub static TEST_DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(test)]
 mod tests {

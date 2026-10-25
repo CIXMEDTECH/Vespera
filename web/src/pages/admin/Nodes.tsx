@@ -24,6 +24,7 @@ import {
   Tabs,
   Textarea,
   errorText,
+  useConfirm,
   useToast,
 } from "../../components/ui";
 import { RegionFlag } from "../../components/RegionFlag";
@@ -35,6 +36,7 @@ export default function Nodes() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes"), refetchInterval: 15_000 });
   const lv = useLive();
   const now = useNow(10_000);
@@ -68,7 +70,7 @@ export default function Nodes() {
   const outdated = nodes.data?.filter((n) => n.upgrade_available && n.can_upgrade && n.online).length ?? 0;
 
   const remove = async (n: AdminNode) => {
-    if (!confirm(`${t("Delete this node and all its history?")}\n\n${n.name}`)) return;
+    if (!(await confirm({ title: t("Delete this node and all its history?"), body: n.name, confirmText: t("Delete"), danger: true }))) return;
     try {
       await api.del(`/api/admin/nodes/${n.id}`);
       qc.invalidateQueries({ queryKey: ["admin-nodes"] });
@@ -415,17 +417,26 @@ interface InstallInfo {
   command: string;
   endpoint: string;
   token: string;
+  script_url: string;
   mirror_available: boolean;
 }
+
+/** Complete removal without downloading anything: service, binary, config, state and logs. */
+const UNINSTALL_SYSTEMD =
+  "sudo systemctl disable --now vespera-agent; sudo rm -f /etc/systemd/system/vespera-agent.service && sudo systemctl daemon-reload && sudo rm -rf /opt/vespera-agent /var/lib/vespera-agent /etc/vespera-agent.env";
+const UNINSTALL_OPENRC =
+  "sudo rc-service vespera-agent stop; sudo rc-update del vespera-agent default; sudo rm -f /etc/init.d/vespera-agent && sudo rm -rf /opt/vespera-agent /var/lib/vespera-agent /etc/vespera-agent.env /var/log/vespera-agent.log";
 
 function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const [mirror, setMirror] = useState(false);
   const [disableSsh, setDisableSsh] = useState(false);
   const [insecure, setInsecure] = useState(false);
   const [reportInterval, setReportInterval] = useState(1);
+  const [tab, setTab] = useState<"install" | "uninstall">("install");
   const params = new URLSearchParams({
     mirror: String(mirror),
     disable_ssh: String(disableSsh),
@@ -437,7 +448,7 @@ function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void
     queryFn: () => api.get<InstallInfo>(`/api/admin/nodes/${node.id}/install?${params}`),
   });
   const reset = async () => {
-    if (!confirm(t("Resetting disconnects the current agent. Continue?"))) return;
+    if (!(await confirm({ title: t("Reset token"), body: t("Resetting disconnects the current agent. Continue?"), danger: true }))) return;
     try {
       await api.post(`/api/admin/nodes/${node.id}/token`);
       qc.invalidateQueries({ queryKey: ["install", node.id] });
@@ -448,36 +459,73 @@ function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void
   };
   return (
     <Modal open wide onClose={onClose} title={`${t("Install agent")} · ${node.name}`} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-      <div className="space-y-4">
-        <div className="flex flex-wrap gap-x-5 gap-y-2.5">
-          {q.data?.mirror_available && <Switch checked={mirror} onChange={setMirror} label={t("Use download mirror")} />}
-          <Switch checked={disableSsh} onChange={setDisableSsh} label={t("Disable SSH monitoring")} />
-          <Switch checked={insecure} onChange={setInsecure} label={t("Skip TLS verification")} />
-          <label className="flex items-center gap-2 text-sm">
-            {t("Report interval (s)")}
-            <Input type="number" min={0.5} step={0.5} value={reportInterval} onChange={(e) => setReportInterval(Number(e.target.value))} className="h-8 w-20" />
-          </label>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: "install", label: t("Install") },
+          { value: "uninstall", label: t("Uninstall") },
+        ]}
+        className="mb-4"
+      />
+      {tab === "uninstall" ? (
+        <div className="space-y-4">
+          <p className="text-xs text-muted">
+            {t("Run on the server as root to remove the agent completely: service, binary, configuration, state and logs.")}
+          </p>
+          <CommandBlock label={`${t("Without downloading the script")} · systemd`} command={UNINSTALL_SYSTEMD} />
+          <CommandBlock label={`${t("Without downloading the script")} · OpenRC`} command={UNINSTALL_OPENRC} />
+          {q.data && (
+            <CommandBlock
+              label={t("Using the install script")}
+              command={`curl -fsSL '${q.data.script_url}' | sudo bash -s -- --uninstall`}
+            />
+          )}
         </div>
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs text-muted">{t("Run this on the server as root:")}</span>
-            {q.data && <CopyButton text={q.data.command} />}
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-x-5 gap-y-2.5">
+            {q.data?.mirror_available && <Switch checked={mirror} onChange={setMirror} label={t("Use download mirror")} />}
+            <Switch checked={disableSsh} onChange={setDisableSsh} label={t("Disable SSH monitoring")} />
+            <Switch checked={insecure} onChange={setInsecure} label={t("Skip TLS verification")} />
+            <label className="flex items-center gap-2 text-sm">
+              {t("Report interval (s)")}
+              <Input type="number" min={0.5} step={0.5} value={reportInterval} onChange={(e) => setReportInterval(Number(e.target.value))} className="h-8 w-20" />
+            </label>
           </div>
-          {q.data ? <Code>{q.data.command}</Code> : <Spinner />}
-        </div>
-        {q.data && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs">
-            <span className="text-muted">Token</span>
-            <code className="font-mono text-fg">{q.data.token}</code>
-            <div className="ml-auto flex gap-2">
-              <CopyButton text={q.data.token} label={t("Copy token")} />
-              <Button size="sm" variant="danger" onClick={reset}>
-                {t("Reset token")}
-              </Button>
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs text-muted">{t("Run this on the server as root:")}</span>
+              {q.data && <CopyButton text={q.data.command} />}
             </div>
+            {q.data ? <Code>{q.data.command}</Code> : <Spinner />}
           </div>
-        )}
-      </div>
+          {q.data && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs">
+              <span className="text-muted">Token</span>
+              <code className="font-mono text-fg">{q.data.token}</code>
+              <div className="ml-auto flex gap-2">
+                <CopyButton text={q.data.token} label={t("Copy token")} />
+                <Button size="sm" variant="danger" onClick={reset}>
+                  {t("Reset token")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
+  );
+}
+
+function CommandBlock({ label, command }: { label: string; command: string }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-xs text-muted">{label}</span>
+        <CopyButton text={command} />
+      </div>
+      <Code>{command}</Code>
+    </div>
   );
 }

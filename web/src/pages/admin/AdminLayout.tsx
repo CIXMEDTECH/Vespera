@@ -1,7 +1,8 @@
-import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, ExternalLink, KeyRound, LogOut, Palette, Server, Settings as Cog, UserRound } from "lucide-react";
-import { api } from "../../lib/api";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
+import { Activity, Bell, ExternalLink, LogOut, Palette, Server, Settings as Cog, UserRound } from "lucide-react";
+import { api, type SetupInfo } from "../../lib/api";
 import { useMe, useSite } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { live } from "../../lib/live";
@@ -10,8 +11,8 @@ import { IconButton, Spinner, cx } from "../../components/ui";
 import Nodes from "./Nodes";
 import PingTasks from "./PingTasks";
 import Alerts from "./Alerts";
-import Ssh from "./Ssh";
 import SettingsPage from "./Settings";
+import Setup from "./Setup";
 import AccountPage from "./Account";
 import ThemesPage from "./Themes";
 
@@ -21,14 +22,22 @@ export default function AdminLayout() {
   const site = useSite();
   const nav = useNavigate();
   const qc = useQueryClient();
+  const loc = useLocation();
+  const setup = useQuery({
+    queryKey: ["setup"],
+    queryFn: () => api.get<SetupInfo>("/api/admin/setup"),
+    enabled: !!me.data,
+    staleTime: Infinity,
+  });
 
-  if (me.isLoading)
+  if (me.isLoading || (me.data && setup.isLoading))
     return (
       <div className="flex h-screen items-center justify-center">
         <Spinner />
       </div>
     );
   if (!me.data) return <Navigate to="/login" replace />;
+  if (setup.data && !setup.data.done) return <Setup info={setup.data} />;
 
   const logout = async () => {
     await api.post("/api/auth/logout");
@@ -40,8 +49,7 @@ export default function AdminLayout() {
   const items = [
     { to: "/admin", label: t("Nodes"), icon: Server, end: true },
     { to: "/admin/ping", label: t("Ping tasks"), icon: Activity },
-    { to: "/admin/ssh", label: t("SSH logins"), icon: KeyRound },
-    { to: "/admin/alerts", label: t("Alerts"), icon: Bell },
+    { to: "/admin/alerts", label: t("Notifications"), icon: Bell },
     { to: "/admin/themes", label: t("Themes"), icon: Palette },
     { to: "/admin/settings", label: t("Settings"), icon: Cog },
     { to: "/admin/account", label: t("Account"), icon: UserRound },
@@ -68,13 +76,24 @@ export default function AdminLayout() {
               end={it.end}
               className={({ isActive }) =>
                 cx(
-                  "flex h-9 shrink-0 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
-                  isActive ? "bg-panel-2 font-medium text-fg ring-1 ring-line" : "text-muted hover:bg-panel-2 hover:text-fg",
+                  "relative flex h-9 shrink-0 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
+                  isActive ? "font-medium text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
                 )
               }
             >
-              <it.icon className="size-4" />
-              {it.label}
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId="admin-nav"
+                      className="absolute inset-0 rounded-md bg-panel-2 ring-1 ring-line"
+                      transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                    />
+                  )}
+                  <it.icon className="relative size-4" />
+                  <span className="relative">{it.label}</span>
+                </>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -96,16 +115,27 @@ export default function AdminLayout() {
       </aside>
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
-          <Routes>
-            <Route index element={<Nodes />} />
-            <Route path="ping" element={<PingTasks />} />
-            <Route path="ssh" element={<Ssh />} />
-            <Route path="alerts" element={<Alerts />} />
-            <Route path="themes" element={<ThemesPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="account" element={<AccountPage />} />
-            <Route path="*" element={<Navigate to="/admin" replace />} />
-          </Routes>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              // Sub-pages of a section (e.g. /admin/alerts/ssh) animate on their own.
+              key={loc.pathname.split("/")[2] ?? ""}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+            >
+              <Routes location={loc}>
+                <Route index element={<Nodes />} />
+                <Route path="ping" element={<PingTasks />} />
+                <Route path="ssh" element={<Navigate to="/admin/alerts/ssh" replace />} />
+                <Route path="alerts/*" element={<Alerts />} />
+                <Route path="themes" element={<ThemesPage />} />
+                <Route path="settings" element={<SettingsPage />} />
+                <Route path="account" element={<AccountPage />} />
+                <Route path="*" element={<Navigate to="/admin" replace />} />
+              </Routes>
+            </motion.div>
+          </AnimatePresence>
         </div>
       </main>
     </div>

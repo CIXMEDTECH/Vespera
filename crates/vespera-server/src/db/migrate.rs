@@ -1,12 +1,16 @@
-//! Minimal forward-only migrator. `{PK}` expands to the backend's
-//! auto-increment primary key type.
+//! Minimal forward-only migrators for the metadata and monitoring stores.
+//! `{PK}` expands to the backend's auto-increment primary key type.
+//!
+//! Before beta.3 both stores were one database whose v1 created every table;
+//! monitoring tables are therefore created with `IF NOT EXISTS` so such a
+//! database can keep serving as its own monitoring store.
 
 use anyhow::{Context, Result};
 use sqlx::Executor;
 
 use super::{Db, Kind};
 
-const MIGRATIONS: &[&str] = &[
+const META_MIGRATIONS: &[&str] = &[
     // v1: initial schema
     r#"
 CREATE TABLE users (
@@ -67,31 +71,6 @@ CREATE TABLE nodes (
     last_seen BIGINT,
     created_at BIGINT NOT NULL
 );
-CREATE TABLE metrics (
-    node_id BIGINT NOT NULL,
-    res BIGINT NOT NULL,
-    ts BIGINT NOT NULL,
-    cpu DOUBLE PRECISION NOT NULL,
-    cpu_max DOUBLE PRECISION NOT NULL,
-    mem BIGINT NOT NULL,
-    swap BIGINT NOT NULL,
-    disk BIGINT NOT NULL,
-    net_rx BIGINT NOT NULL,
-    net_tx BIGINT NOT NULL,
-    load1 DOUBLE PRECISION NOT NULL,
-    tcp BIGINT NOT NULL,
-    udp BIGINT NOT NULL,
-    procs BIGINT NOT NULL,
-    samples BIGINT NOT NULL,
-    PRIMARY KEY (node_id, res, ts)
-);
-CREATE TABLE traffic_daily (
-    node_id BIGINT NOT NULL,
-    day BIGINT NOT NULL,
-    rx BIGINT NOT NULL DEFAULT 0,
-    tx BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (node_id, day)
-);
 CREATE TABLE ping_tasks (
     id {PK},
     name TEXT NOT NULL,
@@ -103,44 +82,6 @@ CREATE TABLE ping_tasks (
     weight BIGINT NOT NULL DEFAULT 0,
     created_at BIGINT NOT NULL
 );
-CREATE TABLE ping_records (
-    node_id BIGINT NOT NULL,
-    task_id BIGINT NOT NULL,
-    ts BIGINT NOT NULL,
-    rtt_us BIGINT
-);
-CREATE INDEX idx_ping_records ON ping_records (node_id, ts);
-CREATE TABLE ping_hourly (
-    node_id BIGINT NOT NULL,
-    task_id BIGINT NOT NULL,
-    ts BIGINT NOT NULL,
-    avg_us DOUBLE PRECISION,
-    ok BIGINT NOT NULL,
-    total BIGINT NOT NULL,
-    PRIMARY KEY (node_id, task_id, ts)
-);
-CREATE TABLE ssh_events (
-    id {PK},
-    node_id BIGINT NOT NULL,
-    seq BIGINT NOT NULL,
-    ts BIGINT NOT NULL,
-    username TEXT NOT NULL,
-    ip TEXT NOT NULL,
-    port BIGINT NOT NULL,
-    method TEXT NOT NULL,
-    key_fp TEXT,
-    UNIQUE (node_id, seq)
-);
-CREATE INDEX idx_ssh_events_ts ON ssh_events (ts);
-CREATE TABLE ssh_fail_stats (
-    id {PK},
-    node_id BIGINT NOT NULL,
-    window_start BIGINT NOT NULL,
-    window_secs BIGINT NOT NULL,
-    count BIGINT NOT NULL,
-    top_ips TEXT NOT NULL
-);
-CREATE INDEX idx_ssh_fail_ts ON ssh_fail_stats (window_start);
 CREATE TABLE notify_channels (
     id {PK},
     name TEXT NOT NULL,
@@ -176,22 +117,119 @@ INSERT INTO alert_rules (name, kind, params, all_nodes, node_ids, channel_ids, c
 SELECT '后台登录 / Admin login', 'admin_login', '{"on_success":true,"on_failure":true,"failure_threshold":3}', 1, '[]', '[]', 0, 1, 0
 WHERE NOT EXISTS (SELECT 1 FROM alert_rules WHERE kind = 'admin_login')
 "#,
+    // v3: installs that already have an admin skip the first-run wizard
+    r#"
+INSERT INTO settings (key, value)
+SELECT 'setup_done', '1'
+WHERE EXISTS (SELECT 1 FROM users) AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'setup_done')
+"#,
 ];
 
-pub async fn run(db: &Db) -> Result<()> {
+const MON_MIGRATIONS: &[&str] = &[
+    // v1: monitoring tables
+    r#"
+CREATE TABLE IF NOT EXISTS metrics (
+    node_id BIGINT NOT NULL,
+    res BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    cpu DOUBLE PRECISION NOT NULL,
+    cpu_max DOUBLE PRECISION NOT NULL,
+    mem BIGINT NOT NULL,
+    swap BIGINT NOT NULL,
+    disk BIGINT NOT NULL,
+    net_rx BIGINT NOT NULL,
+    net_tx BIGINT NOT NULL,
+    load1 DOUBLE PRECISION NOT NULL,
+    tcp BIGINT NOT NULL,
+    udp BIGINT NOT NULL,
+    procs BIGINT NOT NULL,
+    samples BIGINT NOT NULL,
+    PRIMARY KEY (node_id, res, ts)
+);
+CREATE TABLE IF NOT EXISTS traffic_daily (
+    node_id BIGINT NOT NULL,
+    day BIGINT NOT NULL,
+    rx BIGINT NOT NULL DEFAULT 0,
+    tx BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (node_id, day)
+);
+CREATE TABLE IF NOT EXISTS ping_records (
+    node_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    rtt_us BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_ping_records ON ping_records (node_id, ts);
+CREATE TABLE IF NOT EXISTS ping_hourly (
+    node_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    avg_us DOUBLE PRECISION,
+    ok BIGINT NOT NULL,
+    total BIGINT NOT NULL,
+    PRIMARY KEY (node_id, task_id, ts)
+);
+CREATE TABLE IF NOT EXISTS ssh_events (
+    id {PK},
+    node_id BIGINT NOT NULL,
+    seq BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    username TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    port BIGINT NOT NULL,
+    method TEXT NOT NULL,
+    key_fp TEXT,
+    UNIQUE (node_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_events_ts ON ssh_events (ts);
+CREATE TABLE IF NOT EXISTS ssh_fail_stats (
+    id {PK},
+    node_id BIGINT NOT NULL,
+    window_start BIGINT NOT NULL,
+    window_secs BIGINT NOT NULL,
+    count BIGINT NOT NULL,
+    top_ips TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_fail_ts ON ssh_fail_stats (window_start)
+"#,
+    // v2: random id telling stores apart, whatever URL they are reached by
+    r#"
+CREATE TABLE IF NOT EXISTS store_identity (id TEXT NOT NULL)
+"#,
+];
+
+pub async fn run_meta(db: &Db) -> Result<()> {
+    run(db, "schema_version", META_MIGRATIONS).await
+}
+
+pub async fn run_mon(db: &Db) -> Result<()> {
+    run(db, "mon_schema_version", MON_MIGRATIONS).await?;
+    sqlx::query("INSERT INTO store_identity (id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM store_identity)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// The monitoring store's identity (see migration v2).
+pub async fn store_id(db: &Db) -> Result<String> {
+    Ok(sqlx::query_scalar("SELECT id FROM store_identity").fetch_one(&db.pool).await?)
+}
+
+async fn run(db: &Db, table: &str, migrations: &[&str]) -> Result<()> {
     db.pool
-        .execute("CREATE TABLE IF NOT EXISTS schema_version (version BIGINT NOT NULL)")
+        .execute(format!("CREATE TABLE IF NOT EXISTS {table} (version BIGINT NOT NULL)").as_str())
         .await
-        .context("create schema_version")?;
+        .with_context(|| format!("create {table}"))?;
     let current: i64 =
-        sqlx::query_scalar::<_, i64>("SELECT CAST(COALESCE(MAX(version), 0) AS BIGINT) FROM schema_version")
+        sqlx::query_scalar::<_, i64>(&format!("SELECT CAST(COALESCE(MAX(version), 0) AS BIGINT) FROM {table}"))
             .fetch_one(&db.pool)
             .await?;
     let pk = match db.kind {
         Kind::Sqlite => "INTEGER PRIMARY KEY AUTOINCREMENT",
         Kind::Postgres => "BIGSERIAL PRIMARY KEY",
     };
-    for (i, sql) in MIGRATIONS.iter().enumerate() {
+    for (i, sql) in migrations.iter().enumerate() {
         let version = i as i64 + 1;
         if version <= current {
             continue;
@@ -200,9 +238,9 @@ pub async fn run(db: &Db) -> Result<()> {
         for stmt in sql.replace("{PK}", pk).split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sqlx::query(stmt).execute(&mut *tx).await.with_context(|| format!("migration {version}: {stmt}"))?;
         }
-        sqlx::query("INSERT INTO schema_version (version) VALUES ($1)").bind(version).execute(&mut *tx).await?;
+        sqlx::query(&format!("INSERT INTO {table} (version) VALUES ($1)")).bind(version).execute(&mut *tx).await?;
         tx.commit().await?;
-        tracing::info!(version, "applied database migration");
+        tracing::info!(table, version, "applied database migration");
     }
     Ok(())
 }

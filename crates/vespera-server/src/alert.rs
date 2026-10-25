@@ -272,7 +272,7 @@ impl Engine {
             data["node_id"] = json!(id);
         }
         tokio::spawn(async move {
-            models::audit(&st.db.pool, "alert", &format!("{title} | {}", body.replace('\n', " / ")), "").await;
+            models::audit(&st.meta.pool, "alert", &format!("{title} | {}", body.replace('\n', " / ")), "").await;
             for ch in channels {
                 let n = Notification { event: &event, title: &title, body: &body, data: &data };
                 if let Err(e) = notify::send(&st.http, &ch, &n).await {
@@ -431,7 +431,7 @@ impl Engine {
             return;
         }
         if self.report_markers.is_none() {
-            let all = models::settings_all(&self.st.db.pool).await.unwrap_or_default();
+            let all = models::settings_all(&self.st.meta.pool).await.unwrap_or_default();
             self.report_markers = Some(all.into_iter().filter(|(k, _)| k.starts_with("report_marker:")).collect());
         }
         let local = Local::now();
@@ -453,7 +453,7 @@ impl Engine {
                     continue;
                 }
                 let day = |d: NaiveDate| traffic::date_key(d);
-                let sums = match models::traffic_between(&self.st.db.pool, day(from), day(to)).await {
+                let sums = match models::traffic_between(&self.st.mon().pool, day(from), day(to)).await {
                     Ok(s) => s,
                     Err(e) => {
                         tracing::warn!("traffic report query failed: {e:#}");
@@ -484,7 +484,7 @@ impl Engine {
                     ],
                     json!({"kind": kind, "period": label, "rx": rx, "tx": tx}),
                 );
-                if let Err(e) = models::setting_set(&self.st.db.pool, &key, &marker).await {
+                if let Err(e) = models::setting_set(&self.st.meta.pool, &key, &marker).await {
                     tracing::warn!("cannot persist report marker: {e:#}");
                 }
                 self.report_markers.get_or_insert_default().insert(key, marker);
@@ -596,7 +596,7 @@ impl Engine {
                 while exp <= t {
                     exp += n.billing_cycle * 86400;
                 }
-                if models::node_set_expiry(&self.st.db.pool, n.id, Some(exp)).await.is_ok() {
+                if models::node_set_expiry(&self.st.meta.pool, n.id, Some(exp)).await.is_ok() {
                     let mut n2 = n.clone();
                     n2.expired_at = Some(exp);
                     self.st.hub.upsert_node(n2);

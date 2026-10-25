@@ -12,6 +12,7 @@ mod ingest;
 mod notify;
 mod state;
 mod static_files;
+mod storage_job;
 mod themes;
 
 use std::net::SocketAddr;
@@ -25,9 +26,9 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::{Cli, Cmd, Config};
-use crate::db::Db;
 use crate::db::models::{self, RuleEdit};
 use crate::db::writer::{WriteOp, Writer};
+use crate::db::{Db, MonDb, storage};
 use crate::hub::Hub;
 use crate::state::{AppState, St};
 
@@ -72,7 +73,7 @@ async fn pick_user(db: &Db, username: Option<String>) -> Result<models::User> {
 }
 
 async fn reset_password(cfg: &Config, username: Option<String>, password: Option<String>) -> Result<()> {
-    let db = Db::connect(&cfg.database_url()).await?;
+    let db = storage::open_meta(cfg).await?;
     let user = pick_user(&db, username).await?;
     let password = password.unwrap_or_else(auth::random_password);
     models::user_set_password(&db.pool, user.id, &auth::hash_password(&password)?).await?;
@@ -82,7 +83,7 @@ async fn reset_password(cfg: &Config, username: Option<String>, password: Option
 }
 
 async fn disable_2fa(cfg: &Config, username: Option<String>) -> Result<()> {
-    let db = Db::connect(&cfg.database_url()).await?;
+    let db = storage::open_meta(cfg).await?;
     let user = pick_user(&db, username).await?;
     models::user_set_totp(&db.pool, user.id, None).await?;
     println!("Two-factor authentication disabled for '{}'", user.username);
@@ -143,12 +144,14 @@ async fn bootstrap(db: &Db, cfg: &Config) -> Result<()> {
 
 async fn serve(cfg: Config) -> Result<()> {
     tracing::info!("Vespera {} ({})", consts::VERSION, consts::GIT_SHA);
-    let db = Db::connect(&cfg.database_url()).await?;
-    tracing::info!(kind = ?db.kind, "database ready");
+    let stores = storage::open(&cfg).await?;
+    let db = stores.meta;
+    let mon = Arc::new(MonDb::new(stores.mon));
+    tracing::info!("database ready");
     bootstrap(&db, &cfg).await?;
 
     let hub = Arc::new(Hub::new(models::nodes_all(&db.pool).await?));
-    let writer = Writer::spawn(db.pool.clone());
+    let writer = Writer::spawn(db.pool.clone(), mon.clone());
     let (alerts_tx, alerts_rx) = alert::channel();
     let settings = AppState::load_settings(&db).await?;
     hub.set_public_traffic(settings.show_traffic);
@@ -173,7 +176,11 @@ async fn serve(cfg: Config) -> Result<()> {
         geoip: geoip::GeoIp::new(&cfg.data_dir),
         themes: themes::Themes::new(&cfg.data_dir),
         data_dir: cfg.data_dir.clone(),
-        db: db.clone(),
+        meta: db.clone(),
+        mon_db: mon.clone(),
+        storage: RwLock::new(stores.storage),
+        storage_locked: stores.locked,
+        storage_job: Default::default(),
     });
 
     let theme = st.settings().active_theme.clone();
@@ -184,7 +191,10 @@ async fn serve(cfg: Config) -> Result<()> {
     agent_release::spawn(st.clone());
     geoip::spawn(st.clone());
     ingest::spawn_flusher(st.clone());
-    db::compact::spawn(db.clone());
+    {
+        let st = st.clone();
+        db::compact::spawn(db.clone(), mon.clone(), move || st.settings().retention);
+    }
     {
         let hub = hub.clone();
         tokio::spawn(async move {

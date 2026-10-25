@@ -37,11 +37,12 @@ pub struct Config {
     #[arg(long, env = "VESPERA_LISTEN", default_value = "0.0.0.0:25880", global = true)]
     pub listen: String,
 
-    /// Data directory (SQLite database lives here)
+    /// Data directory (the SQLite metadata store lives here)
     #[arg(long, env = "VESPERA_DATA_DIR", default_value = "./data", global = true)]
     pub data_dir: PathBuf,
 
-    /// Database URL: sqlite://path/to.db or postgres://user:pass@host/db (default: SQLite in the data dir)
+    /// Monitoring database URL: sqlite://path/to.db or postgres://user:pass@host/db.
+    /// Overrides the choice made in the web UI (default: metrics.db in the data dir)
     #[arg(long, env = "VESPERA_DATABASE_URL", global = true)]
     pub database_url: Option<String>,
 
@@ -59,13 +60,6 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn database_url(&self) -> String {
-        match &self.database_url {
-            Some(u) if !u.trim().is_empty() => u.trim().to_string(),
-            _ => format!("sqlite://{}?mode=rwc", self.data_dir.join("vespera.db").display()),
-        }
-    }
-
     pub fn listen_port(&self) -> u16 {
         self.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(25880)
     }

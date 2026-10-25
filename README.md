@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/cidmex/Vespera-Agent)。
 
-> 当前为 **beta** 版本（`0.1.0-beta.2`），接口和数据结构可能还会调整。
+> 当前为 **beta** 版本（`0.1.0-beta.3`），接口和数据结构可能还会调整。
 
 ## 特性
 
@@ -17,7 +17,8 @@
 - **流量与计费**：按月统计流量，支持自定义重置日和 5 种计算方式；可记录价格、计费周期、到期时间和自动续期。
 - **公开状态页**：首页无需登录即可访问，单个节点可设为隐藏；SSH 记录只有管理员能看到，IP 默认也只对管理员可见。
 - **安全**：密码用 argon2id 存储；支持 TOTP 两步验证；登录失败会限流；有审计日志；跨站请求会被拦截。
-- **部署简单**：单个静态二进制，前端已内嵌，Docker 镜像约 10 MB。默认使用 SQLite，也可以切换到 PostgreSQL。
+- **部署简单**：单个静态二进制，前端已内嵌，Docker 镜像约 10 MB。首次登录后有设置向导，可以选择监控数据库和数据保留时间。
+- **存储分离**：用户、节点、规则等元信息固定存放在本地 SQLite；监控数据可以选内置 SQLite 或 PostgreSQL，并能在设置里在线迁移。
 
 ### 性能设计
 
@@ -46,16 +47,18 @@ docker compose up -d
 docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的管理员密码
 ```
 
-打开 `http://<服务器IP>:25880`，用日志里的账号密码登录，然后在 **管理 → 节点** 里添加服务器。添加后点击“安装 Agent”，复制命令到被控服务器上以 root 运行即可。
+打开 `http://<服务器IP>:25880`，用日志里的账号密码登录。首次登录会进入设置向导：修改密码、选择监控数据存放在哪里、设置数据保留时间和站点信息。完成后在 **管理 → 节点** 里添加服务器。添加后点击“安装 Agent”，复制命令到被控服务器上以 root 运行即可。
 
 ### 镜像标签
 
 | 标签 | 含义 |
 |---|---|
-| `beta` | 最新的 beta 版本 |
-| `0.1.0-beta.2` | 固定到某个具体版本 |
-| `latest` | 最新正式版（第一个正式版发布后才有） |
-| `edge` | main 分支的最新构建 |
+| `beta` | 最新的 beta 版本（beta 期间请使用这个） |
+| `0.1.0-beta.3` | 固定到某个具体版本 |
+| `rc` | 最新的候选版本（发布 rc 后才有） |
+| `latest`、`0.1` | 最新正式版（第一个正式版发布后才有） |
+| `edge` | main 分支的最新构建，可能不稳定 |
+| `sha-<commit>` | main 分支上某次提交的构建 |
 
 镜像同时提供 `linux/amd64` 和 `linux/arm64` 两种架构。
 
@@ -64,8 +67,8 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `VESPERA_LISTEN` | `0.0.0.0:25880` | 监听地址 |
-| `VESPERA_DATA_DIR` | `/data` | 数据目录，SQLite 数据库存放在这里 |
-| `VESPERA_DATABASE_URL` | SQLite | 使用 PostgreSQL 时填 `postgres://user:pass@host:5432/vespera` |
+| `VESPERA_DATA_DIR` | `/data` | 数据目录。元信息库 `vespera.db` 和默认的监控库 `metrics.db` 都在这里 |
+| `VESPERA_DATABASE_URL` | 无 | 监控数据库地址，例如 `postgres://user:pass@host:5432/vespera`。设置后会覆盖向导和设置页里的选择，并在界面上锁定为只读 |
 | `VESPERA_ADMIN_USERNAME` | `admin` | 首次启动时创建的管理员用户名 |
 | `VESPERA_ADMIN_PASSWORD` | 随机 | 首次启动时的管理员密码，不设置则随机生成并打印到日志 |
 | `VESPERA_LOG` | `info` | 日志级别，例如 `debug` 或 `vespera=debug` |
@@ -130,7 +133,23 @@ status.example.com {
 - **改用 MaxMind**：把 GeoLite2-Country 文件放到 `data/geoip/custom.mmdb`，面板会优先使用它。
 - **关闭**：在“设置 → GeoIP”里可以关闭这项功能。
 
+## 数据存储
+
+面板使用两个数据库：
+
+- **元信息库**：用户、会话、节点、延迟任务、通知渠道、告警规则、设置和审计日志。固定为数据目录下的 SQLite 文件 `vespera.db`。
+- **监控库**：分钟/小时聚合指标、延迟记录、每日流量和 SSH 记录。默认是数据目录下的 `metrics.db`，也可以选 PostgreSQL。
+
+在 **设置 → 数据存储** 里可以更换监控库。选“迁移”会把全部历史复制到新库，复制期间暂停写入，新数据先缓存在内存里，切换后补写，不会丢失；选“直接使用新库”则不复制，旧数据留在原来的库里。
+
+**从 beta.2 升级**
+
+- 使用 SQLite 的安装：监控数据继续留在原来的 `vespera.db` 里，不需要任何操作。想拆分出来，可以在设置里迁移到 `metrics.db`。
+- 使用 PostgreSQL 的安装（设置了 `VESPERA_DATABASE_URL`）：首次启动 beta.3 时，面板会把用户、节点、规则等元信息复制到本地 `vespera.db`，监控数据继续留在 PostgreSQL。请确认数据目录已经挂载持久卷。
+
 ## 数据保留
+
+保留时间可以在设置向导或 **设置 → 数据保留** 里修改，有“轻量 / 标准 / 长期”三个预设，也可以逐项自定义。下表是“标准”预设，也是默认值：
 
 | 数据 | 保留时长 |
 |---|---|
@@ -139,7 +158,11 @@ status.example.com {
 | 15 分钟聚合 | 31 天 |
 | 1 小时聚合 | 400 天 |
 | 延迟原始记录 / 小时聚合 | 7 天 / 400 天 |
-| SSH 登录记录 / 失败统计 | 180 天 / 90 天 |
+| SSH 登录记录和失败统计 | 180 天 |
+| 每日流量 | 800 天 |
+| 审计日志 | 180 天 |
+
+查看较长时间范围时，如果更细的精度已经过期，图表会自动改用更粗的精度。
 
 ## 开发
 
@@ -156,7 +179,12 @@ cargo run -p vespera-bench --release -- -e ws://127.0.0.1:25880 --tokens <token1
 
 # 冒烟测试（设置 VESPERA_DATABASE_URL 可以测试 PostgreSQL）
 cargo build --workspace && bash scripts/smoke.sh
+
+# 发版：确认 Cargo.toml 和 web/package.json 的版本号一致后打 tag 推送，Actions 会构建镜像并创建 Release
+bash scripts/release.sh
 ```
+
+也可以在 GitHub Actions 里手动运行 “Docker image” 工作流并勾选 `release`，效果相同。
 
 目录结构：
 

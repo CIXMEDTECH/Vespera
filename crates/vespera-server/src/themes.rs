@@ -224,7 +224,7 @@ fn config_key(short: &str) -> String {
 }
 
 pub async fn load_config(st: &St, short: &str) -> serde_json::Map<String, Value> {
-    let all = models::settings_all(&st.db.pool).await.unwrap_or_default();
+    let all = models::settings_all(&st.meta.pool).await.unwrap_or_default();
     all.get(&config_key(short))
         .and_then(|v| serde_json::from_str::<Value>(v).ok())
         .and_then(|v| v.as_object().cloned())
@@ -235,7 +235,7 @@ pub async fn save_config(st: &St, short: &str, values: &Value) -> Result<()> {
     if !values.is_object() {
         bail!("config must be an object");
     }
-    models::setting_set(&st.db.pool, &config_key(short), &values.to_string()).await
+    models::setting_set(&st.meta.pool, &config_key(short), &values.to_string()).await
 }
 
 /// Configuration with manifest defaults filled in.

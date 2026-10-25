@@ -69,7 +69,7 @@ async fn session(st: St, node_id: i64, ip: String, socket: WebSocket) -> anyhow:
     }
     let agent_version = hello.agent_version.chars().take(64).collect::<String>();
     let Some(node) = st.hub.node(node_id) else { return Ok(()) };
-    let acked = models::ssh_max_seq(&st.db.pool, node_id).await?;
+    let acked = models::ssh_max_seq(&st.mon().pool, node_id).await?;
     send(
         &mut sink,
         &ServerMsg::Welcome(Welcome {
@@ -153,7 +153,7 @@ async fn handle(
             }
             if let Some(node) = st.hub.update_info(node_id, &info, agent_version) {
                 st.hub.set_region(node_id, st.geoip.node_region(&node));
-                models::node_update_info(&st.db.pool, node_id, &info, agent_version).await?;
+                models::node_update_info(&st.meta.pool, node_id, &info, agent_version).await?;
             }
         }
         AgentMsg::PingResults(v) => {
@@ -165,14 +165,19 @@ async fn handle(
         }
         AgentMsg::SshEvents(events) => {
             let Some(up_to) = events.iter().map(|e| e.seq).max() else { return Ok(()) };
-            let fresh = models::ssh_insert(&st.db.pool, node_id, &events).await?;
+            // While the monitoring store is being migrated, leave the events
+            // unacknowledged: the agent re-sends them later.
+            let Some(_access) = st.mon_db.try_write_access() else { return Ok(()) };
+            let fresh = models::ssh_insert(&st.mon().pool, node_id, &events).await?;
             send(sink, &ServerMsg::SshAck { up_to_seq: up_to }).await?;
             for e in fresh {
                 let _ = st.alerts.try_send(AlertEvent::SshLogin(node_id, e));
             }
         }
         AgentMsg::SshFailSummary(s) => {
-            models::ssh_fail_insert(&st.db.pool, node_id, &s).await?;
+            if let Some(_access) = st.mon_db.try_write_access() {
+                models::ssh_fail_insert(&st.mon().pool, node_id, &s).await?;
+            }
             let _ = st.alerts.try_send(AlertEvent::SshFail(node_id, s));
         }
         AgentMsg::Features(features) => {
@@ -186,7 +191,7 @@ async fn handle(
             let name = st.hub.node(node_id).map(|n| n.name).unwrap_or_default();
             tracing::info!(node = %name, version = %r.version, ok = r.ok, "agent upgrade result: {}", r.message);
             models::audit(
-                &st.db.pool,
+                &st.meta.pool,
                 if r.ok { "agent_upgraded" } else { "agent_upgrade_failed" },
                 &format!("{name} -> {}: {}", r.version, r.message),
                 ip,
@@ -237,7 +242,7 @@ async fn refresh_cycles(st: &St) -> anyhow::Result<()> {
     starts.dedup();
     let mut sums = std::collections::HashMap::new();
     for start in starts {
-        sums.insert(start, models::traffic_since(&st.db.pool, start).await?);
+        sums.insert(start, models::traffic_since(&st.mon().pool, start).await?);
     }
     for (id, day) in by_day {
         let start = traffic::cycle_start_now(day);

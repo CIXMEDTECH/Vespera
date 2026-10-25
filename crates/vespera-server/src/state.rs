@@ -9,9 +9,11 @@ use vespera_proto::{PingKind, PingTask, ServerMsg};
 
 use crate::alert::AlertEvent;
 use crate::auth::LoginLimiter;
-use crate::db::Db;
+use crate::db::compact::Retention;
 use crate::db::models::{self, ChannelRow, PingTaskRow, RuleRow};
+use crate::db::storage::StorageCfg;
 use crate::db::writer::Writer;
+use crate::db::{Db, MonDb};
 use crate::hub::Hub;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +49,8 @@ pub struct Settings {
     pub agent_channel: String,
     /// Short name of the public theme; `default` is the built-in UI.
     pub active_theme: String,
+    /// How long monitoring data, SSH events and audit logs are kept.
+    pub retention: Retention,
 }
 
 impl Default for Settings {
@@ -68,6 +72,7 @@ impl Default for Settings {
             agent_auto_update: true,
             agent_channel: "beta".into(),
             active_theme: "default".into(),
+            retention: Retention::default(),
         }
     }
 }
@@ -76,7 +81,15 @@ const SETTINGS_KEY: &str = "settings";
 
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
-    pub db: Db,
+    /// Users, nodes, rules, settings: always the local SQLite store.
+    pub meta: Db,
+    /// Metrics, pings, traffic and SSH history; see [`AppState::mon`].
+    pub mon_db: Arc<MonDb>,
+    /// Where the monitoring store lives.
+    pub storage: RwLock<StorageCfg>,
+    /// The monitoring store comes from `VESPERA_DATABASE_URL` and cannot be changed here.
+    pub storage_locked: bool,
+    pub storage_job: crate::storage_job::Jobs,
     pub hub: Arc<Hub>,
     pub writer: Writer,
     pub settings: RwLock<Arc<Settings>>,
@@ -102,8 +115,19 @@ impl AppState {
         Ok(all.get(SETTINGS_KEY).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default())
     }
 
-    pub async fn save_settings(&self, s: Settings) -> Result<()> {
-        models::setting_set(&self.db.pool, SETTINGS_KEY, &serde_json::to_string(&s)?).await?;
+    /// The current monitoring store.
+    pub fn mon(&self) -> Db {
+        self.mon_db.get()
+    }
+
+    /// The monitoring tables live in the metadata file (installs from before beta.3).
+    pub fn mon_is_meta(&self) -> bool {
+        self.storage.read().url(&self.data_dir) == crate::db::storage::meta_url(&self.data_dir)
+    }
+
+    pub async fn save_settings(&self, mut s: Settings) -> Result<()> {
+        s.retention = s.retention.normalized();
+        models::setting_set(&self.meta.pool, SETTINGS_KEY, &serde_json::to_string(&s)?).await?;
         self.hub.set_public_traffic(s.show_traffic);
         // Visibility changes alter what /api/public/nodes returns.
         self.hub.bump_meta();
@@ -116,18 +140,18 @@ impl AppState {
     }
 
     pub async fn reload_rules(&self) -> Result<()> {
-        *self.rules.write() = Arc::new(models::rules_all(&self.db.pool).await?);
+        *self.rules.write() = Arc::new(models::rules_all(&self.meta.pool).await?);
         Ok(())
     }
 
     pub async fn reload_channels(&self) -> Result<()> {
-        *self.channels.write() = Arc::new(models::channels_all(&self.db.pool).await?);
+        *self.channels.write() = Arc::new(models::channels_all(&self.meta.pool).await?);
         Ok(())
     }
 
     /// Reload ping tasks and push the new per-node lists to connected agents.
     pub async fn reload_ping_tasks(&self) -> Result<()> {
-        *self.ping_tasks.write() = Arc::new(models::ping_tasks_all(&self.db.pool).await?);
+        *self.ping_tasks.write() = Arc::new(models::ping_tasks_all(&self.meta.pool).await?);
         for (id, tx) in self.hub.senders() {
             let _ = tx.try_send(ServerMsg::PingTasks(self.ping_tasks_for(id)));
         }

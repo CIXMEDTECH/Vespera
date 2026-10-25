@@ -40,7 +40,7 @@ pub async fn login(
             user_agent: ua.clone(),
         });
     };
-    let user = models::user_by_name(&st.db.pool, req.username.trim()).await?;
+    let user = models::user_by_name(&st.meta.pool, req.username.trim()).await?;
     // Always run a verification to keep timing similar for unknown users.
     let ok = match &user {
         Some(u) => auth::verify_password(&req.password, &u.password_hash),
@@ -52,7 +52,7 @@ pub async fn login(
     let Some(user) = user.filter(|_| ok) else {
         st.limiter.fail(&ip);
         notify(req.username.trim(), false);
-        models::audit(&st.db.pool, "login_failed", &format!("user={}", req.username.trim()), &ip).await;
+        models::audit(&st.meta.pool, "login_failed", &format!("user={}", req.username.trim()), &ip).await;
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid username or password"));
     };
     if let Some(secret) = &user.totp_secret {
@@ -64,7 +64,7 @@ pub async fn login(
         if !auth::check_totp(secret, &user.username, &req.totp) {
             st.limiter.fail(&ip);
             notify(&user.username, false);
-            models::audit(&st.db.pool, "login_failed", &format!("user={} (bad totp)", user.username), &ip).await;
+            models::audit(&st.meta.pool, "login_failed", &format!("user={} (bad totp)", user.username), &ip).await;
             return Ok(
                 (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid code", "need_totp": true}))).into_response()
             );
@@ -75,7 +75,7 @@ pub async fn login(
     let t = now();
     notify(&user.username, true);
     models::session_insert(
-        &st.db.pool,
+        &st.meta.pool,
         &Session {
             token_hash: auth::sha256_hex(&token),
             user_id: user.id,
@@ -87,20 +87,20 @@ pub async fn login(
         },
     )
     .await?;
-    models::audit(&st.db.pool, "login", &format!("user={}", user.username), &ip).await;
+    models::audit(&st.meta.pool, "login", &format!("user={}", user.username), &ip).await;
     let cookie = auth::session_cookie(&token, auth::is_https(&headers));
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok": true, "username": user.username}))).into_response())
 }
 
 pub async fn logout(State(st): State<St>, headers: HeaderMap) -> ApiResult<Response> {
     if let Some(token) = auth::cookie_token(&headers) {
-        models::session_delete(&st.db.pool, &auth::sha256_hex(&token)).await?;
+        models::session_delete(&st.meta.pool, &auth::sha256_hex(&token)).await?;
     }
     Ok(([(header::SET_COOKIE, auth::clear_cookie())], Json(json!({"ok": true}))).into_response())
 }
 
 pub async fn me(State(st): State<St>, user: AdminUser) -> ApiResult<Json<serde_json::Value>> {
-    let u = models::user_get(&st.db.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
+    let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
     Ok(Json(json!({"id": u.id, "username": u.username, "totp_enabled": u.totp_secret.is_some()})))
 }
 
@@ -118,18 +118,18 @@ pub async fn change_password(
     ClientIp(ip): ClientIp,
     Json(req): Json<PasswordReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let u = models::user_get(&st.db.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
+    let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
     if !auth::verify_password(&req.old_password, &u.password_hash) {
         return Err(ApiError::bad_request("current password is incorrect"));
     }
     auth::validate_password(&req.new_password)?;
-    models::user_set_password(&st.db.pool, u.id, &auth::hash_password(&req.new_password)?).await?;
+    models::user_set_password(&st.meta.pool, u.id, &auth::hash_password(&req.new_password)?).await?;
     if let Some(name) = req.username.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && *n != u.username) {
-        sqlx::query("UPDATE users SET username=$1 WHERE id=$2").bind(&name).bind(u.id).execute(&st.db.pool).await?;
+        sqlx::query("UPDATE users SET username=$1 WHERE id=$2").bind(&name).bind(u.id).execute(&st.meta.pool).await?;
     }
     // Sign out every other session.
-    models::sessions_delete_user(&st.db.pool, u.id, Some(&user.token_hash)).await?;
-    models::audit(&st.db.pool, "password_changed", &format!("user={}", u.username), &ip).await;
+    models::sessions_delete_user(&st.meta.pool, u.id, Some(&user.token_hash)).await?;
+    models::audit(&st.meta.pool, "password_changed", &format!("user={}", u.username), &ip).await;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -159,9 +159,9 @@ pub async fn totp_enable(
     if !auth::check_totp(&secret, &user.username, &req.code) {
         return Err(ApiError::bad_request("invalid code"));
     }
-    models::user_set_totp(&st.db.pool, user.id, Some(&secret)).await?;
+    models::user_set_totp(&st.meta.pool, user.id, Some(&secret)).await?;
     st.pending_totp.lock().remove(&user.id);
-    models::audit(&st.db.pool, "2fa_enabled", &format!("user={}", user.username), &ip).await;
+    models::audit(&st.meta.pool, "2fa_enabled", &format!("user={}", user.username), &ip).await;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -171,11 +171,11 @@ pub async fn totp_disable(
     ClientIp(ip): ClientIp,
     Json(req): Json<CodeReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let u = models::user_get(&st.db.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
+    let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
     if !auth::verify_password(&req.password, &u.password_hash) {
         return Err(ApiError::bad_request("password is incorrect"));
     }
-    models::user_set_totp(&st.db.pool, user.id, None).await?;
-    models::audit(&st.db.pool, "2fa_disabled", &format!("user={}", user.username), &ip).await;
+    models::user_set_totp(&st.meta.pool, user.id, None).await?;
+    models::audit(&st.meta.pool, "2fa_disabled", &format!("user={}", user.username), &ip).await;
     Ok(Json(json!({"ok": true})))
 }

@@ -44,6 +44,32 @@ curl -sf "$BASE/api/public/nodes/$UUID/metrics?range=24h" >/dev/null || fail "hi
 curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "fails api"
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 
+# First-run wizard: pending on a fresh install, done after submitting it.
+get() { curl -sf -b "$COOKIES" "$BASE$1"; }
+[ "$(get /api/admin/setup | json "d['done']")" = False ] || fail "setup should be pending"
+post /api/admin/setup '{"retention":{"metrics_1m":3},"site_name":"Smoke","panel_url":"","private_site":false}' >/dev/null || fail "setup"
+[ "$(get /api/admin/setup | json "d['done']")" = True ] || fail "setup not marked done"
+[ "$(get /api/admin/settings | json "d['retention']['metrics_1m']")" = 3 ] || fail "retention not saved"
+
+# Monitoring store: migrate to another SQLite file and keep the history.
+if [ -z "${VESPERA_DATABASE_URL:-}" ]; then
+  post /api/admin/storage/switch '{"storage":{"kind":"sqlite","path":"moved.db"},"mode":"migrate"}' >/dev/null || fail "storage switch"
+  for _ in $(seq 1 50); do
+    STATE=$(get /api/admin/storage/status | json "d['state']")
+    [ "$STATE" = running ] || break
+    sleep 0.2
+  done
+  [ "$STATE" = done ] || fail "storage migration: $(get /api/admin/storage/status)"
+  [ -f "$WORK/data/moved.db" ] || fail "moved.db not created"
+  E2=$(get /api/admin/ssh/events | json "len(d['items'])")
+  [ "$E2" -ge "$E" ] || fail "ssh events after migration: $E2 < $E"
+  sleep 1.5
+  E3=$(get /api/admin/ssh/events | json "len(d['items'])")
+  [ "$E3" -gt "$E2" ] || fail "no new ssh events written after migration"
+else
+  [ "$(get /api/admin/storage | json "d['locked']")" = True ] || fail "storage should be locked by VESPERA_DATABASE_URL"
+fi
+
 # Private site: guests are locked out, admins are not.
 put_settings() {
   curl -sf -b "$COOKIES" "$BASE/api/admin/settings" | python3 -c "import json,sys; d=json.load(sys.stdin); d.update($1); print(json.dumps(d))" \

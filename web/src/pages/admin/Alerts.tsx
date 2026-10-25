@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { NavLink, Route, Routes } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Mail, MessageCircle, Pencil, Plus, Send, Trash2, Webhook } from "lucide-react";
+import { motion } from "motion/react";
+import { BellRing, KeyRound, Mail, MessageCircle, Pencil, Plus, Send, Trash2, Webhook } from "lucide-react";
 import { api, type AdminNode, type Channel, type Rule } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -17,10 +19,12 @@ import {
   Switch,
   Textarea,
   errorText,
+  useConfirm,
   useToast,
 } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 import { NodePicker } from "./PingTasks";
+import Ssh from "./Ssh";
 
 const KIND_ICON = { telegram: MessageCircle, webhook: Webhook, smtp: Mail };
 
@@ -49,10 +53,55 @@ const RULE_VARS: Record<Rule["kind"], string> = {
 /** Rule kinds that are not tied to a node. */
 const GLOBAL_KINDS: Rule["kind"][] = ["admin_login"];
 
+/** Notifications: alert rules and channels, plus the SSH login history they report on. */
 export default function Alerts() {
+  const { t } = useI18n();
+  const tabs = [
+    { to: "/admin/alerts", label: t("Rules & channels"), icon: BellRing, end: true },
+    { to: "/admin/alerts/ssh", label: t("SSH logins"), icon: KeyRound },
+  ];
+  return (
+    <>
+      <PageHeader title={t("Notifications")} />
+      <nav className="mb-5 flex gap-1 border-b border-line">
+        {tabs.map((tab) => (
+          <NavLink
+            key={tab.to}
+            to={tab.to}
+            end={tab.end}
+            className={({ isActive }) =>
+              `relative inline-flex h-9 items-center gap-1.5 px-3 text-sm transition-colors ${isActive ? "font-medium text-fg" : "text-muted hover:text-fg"}`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <tab.icon className="size-4" />
+                {tab.label}
+                {isActive && (
+                  <motion.span
+                    layoutId="alerts-tab"
+                    className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent"
+                    transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                  />
+                )}
+              </>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+      <Routes>
+        <Route index element={<AlertRules />} />
+        <Route path="ssh" element={<Ssh />} />
+      </Routes>
+    </>
+  );
+}
+
+function AlertRules() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.get<Channel[]>("/api/admin/channels") });
   const rules = useQuery({ queryKey: ["rules"], queryFn: () => api.get<Rule[]>("/api/admin/rules") });
   const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
@@ -72,7 +121,7 @@ export default function Alerts() {
     }
   };
   const del = async (path: string, key: string) => {
-    if (!confirm(t("Are you sure?"))) return;
+    if (!(await confirm({ title: t("Are you sure?"), confirmText: t("Delete"), danger: true }))) return;
     try {
       await api.del(path);
       qc.invalidateQueries({ queryKey: [key] });
@@ -87,7 +136,6 @@ export default function Alerts() {
 
   return (
     <>
-      <PageHeader title={t("Alerts")} />
       <Card>
         <CardHeader
           title={t("Notification channels")}

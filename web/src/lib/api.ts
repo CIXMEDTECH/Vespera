@@ -47,6 +47,8 @@ export interface SiteInfo {
   logo_version: number;
   geoip_attribution: boolean;
   theme: string;
+  /** Days of metric history kept. */
+  history_days: number;
 }
 
 export interface PublicNode {
@@ -259,6 +261,48 @@ export interface Settings {
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
   active_theme: string;
+  retention: Retention;
+}
+
+/** Days each kind of data is kept. */
+export interface Retention {
+  metrics_1m: number;
+  metrics_15m: number;
+  metrics_1h: number;
+  ping_raw: number;
+  ping_hourly: number;
+  ssh: number;
+  traffic: number;
+  audit: number;
+}
+
+export type StorageCfg = { kind: "sqlite"; path: string } | { kind: "postgres"; url: string };
+
+export interface StorageJob {
+  state: "idle" | "running" | "done" | "failed";
+  table: string;
+  copied: number;
+  total: number;
+  error: string | null;
+  started_at: number;
+  finished_at: number;
+}
+
+export interface StorageInfo {
+  /** Current monitoring store (PostgreSQL password hidden). */
+  storage: StorageCfg;
+  /** Set by VESPERA_DATABASE_URL; read-only in the UI. */
+  locked: boolean;
+  kind: "sqlite" | "postgres";
+  job: StorageJob;
+}
+
+export interface SetupInfo extends StorageInfo {
+  done: boolean;
+  retention: Retention;
+  site_name: string;
+  panel_url: string;
+  private_site: boolean;
 }
 
 export interface Me {

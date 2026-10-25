@@ -17,6 +17,7 @@ import {
   Textarea,
   cx,
   errorText,
+  useConfirm,
   useToast,
 } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
@@ -30,6 +31,7 @@ export default function ThemesPage() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const list = useQuery({ queryKey: ["themes"], queryFn: () => api.get<ThemeList>("/api/admin/themes") });
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -62,7 +64,7 @@ export default function ThemesPage() {
     }
   };
   const remove = async (m: ThemeManifest) => {
-    if (!confirm(`${t("Are you sure?")}\n${m.name}`)) return;
+    if (!(await confirm({ title: t("Delete theme"), body: m.name, confirmText: t("Delete"), danger: true }))) return;
     try {
       await api.del(`/api/admin/themes/${m.short}`);
       refresh();

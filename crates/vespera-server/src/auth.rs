@@ -133,11 +133,11 @@ pub fn clear_cookie() -> String {
 pub async fn session_user(st: &St, headers: &HeaderMap, ip: &str) -> Option<AdminUser> {
     let token = cookie_token(headers)?;
     let hash = sha256_hex(&token);
-    let session = models::session_get(&st.db.pool, &hash).await.ok()??;
-    let user = models::user_get(&st.db.pool, session.user_id).await.ok()??;
+    let session = models::session_get(&st.meta.pool, &hash).await.ok()??;
+    let user = models::user_get(&st.meta.pool, session.user_id).await.ok()??;
     let t = now();
     if t - session.last_seen > 300 {
-        let _ = models::session_touch(&st.db.pool, &hash, ip, t + SESSION_TTL_SECS).await;
+        let _ = models::session_touch(&st.meta.pool, &hash, ip, t + SESSION_TTL_SECS).await;
     }
     Some(AdminUser { id: user.id, username: user.username, token_hash: hash })
 }

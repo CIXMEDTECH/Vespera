@@ -6,7 +6,6 @@ import { dateTime } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { Badge, Button, Card, CardHeader, Empty, Select, Spinner, Tabs } from "../../components/ui";
 import { RegionFlag } from "../../components/RegionFlag";
-import { PageHeader } from "./AdminLayout";
 
 export default function Ssh() {
   const { t } = useI18n();
@@ -34,19 +33,16 @@ export default function Ssh() {
 
   return (
     <>
-      <PageHeader
-        title={t("SSH logins")}
-        right={
-          <Select value={node} onChange={(e) => setNode(e.target.value)} className="h-8 w-48 text-xs">
-            <option value="">{t("All nodes")}</option>
-            {nodes.data?.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.name}
-              </option>
-            ))}
-          </Select>
-        }
-      />
+      <div className="mb-4 ml-auto w-48">
+        <Select value={node} onChange={(e) => setNode(e.target.value)} className="h-8 text-xs">
+          <option value="">{t("All nodes")}</option>
+          {nodes.data?.map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.name}
+            </option>
+          ))}
+        </Select>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

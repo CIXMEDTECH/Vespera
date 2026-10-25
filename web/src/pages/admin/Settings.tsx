@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
 import { api, type AgentReleaseInfo, type GeoStatus, type Settings } from "../../lib/api";
 import { ago, bytes, date, dateTime, duration } from "../../lib/format";
@@ -22,12 +23,14 @@ import {
   useToast,
 } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
+import { RetentionEditor, StorageSection } from "./StorageForms";
 
 interface SystemInfo {
   version: string;
   git_sha: string;
   db_kind: string;
   db_size: number;
+  meta_size: number;
   nodes: number;
   online: number;
   uptime_s: number;
@@ -63,6 +66,18 @@ export default function SettingsPage() {
   useEffect(() => {
     if (settings.data) setD(settings.data);
   }, [settings.data]);
+  // ⌘S / Ctrl+S saves when there are changes.
+  const saveRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveRef.current?.();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (!d)
     return (
@@ -89,6 +104,7 @@ export default function SettingsPage() {
       setBusy(false);
     }
   };
+  saveRef.current = dirty && !busy ? save : null;
   const vacuum = async () => {
     setVacuuming(true);
     try {
@@ -185,6 +201,17 @@ export default function SettingsPage() {
             </div>
           </Section>
 
+          <Section title={t("Data storage")} sub={t("Where CPU, memory, traffic, latency and SSH history are stored.")}>
+            <StorageSection />
+          </Section>
+
+          <Card>
+            <CardHeader title={t("Data retention")} sub={t("Older data is removed automatically. Longer retention needs more disk space.")} />
+            <div className="p-5">
+              <RetentionEditor value={d.retention} onChange={(r) => set("retention", r)} />
+            </div>
+          </Card>
+
           <AgentUpdates d={d} set={set} />
           <GeoIpSection d={d} set={set} />
         </div>
@@ -195,7 +222,7 @@ export default function SettingsPage() {
             {system.data && (
               <dl className="num space-y-2.5 p-5 text-sm">
                 <Row k={t("Version")} v={`${system.data.version} (${system.data.git_sha})`} />
-                <Row k={t("Database")} v={system.data.db_kind} />
+                <Row k={t("Monitoring database")} v={system.data.db_kind === "postgres" ? "PostgreSQL" : "SQLite"} />
                 <Row k={t("Database size")} v={bytes(system.data.db_size)} />
                 <Row k={t("Nodes")} v={`${system.data.online} / ${system.data.nodes}`} />
                 <Row k={t("Panel uptime")} v={duration(system.data.uptime_s)} />
@@ -224,6 +251,30 @@ export default function SettingsPage() {
           </tbody>
         </table>
       </Card>
+      <AnimatePresence>
+        {dirty && (
+          <motion.div
+            initial={{ y: 80, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 80, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 lg:pl-56"
+          >
+            <div className="flex items-center gap-3 rounded-xl border border-line bg-panel/95 py-2 pr-2 pl-4 shadow-xl backdrop-blur">
+              <span className="text-sm text-muted">{t("You have unsaved changes")}</span>
+              <Button size="sm" variant="ghost" onClick={() => settings.data && setD(settings.data)}>
+                {t("Discard")}
+              </Button>
+              <Button size="sm" variant="primary" loading={busy} onClick={save}>
+                {t("Save")}
+                <kbd className="ml-1 hidden rounded border border-accent-fg/30 px-1 font-sans text-[10px] opacity-80 sm:inline">
+                  {navigator.platform.toLowerCase().includes("mac") ? "⌘S" : "Ctrl+S"}
+                </kbd>
+              </Button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

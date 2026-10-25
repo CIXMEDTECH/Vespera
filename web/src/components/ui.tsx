@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -11,6 +12,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
+import { AnimatePresence, animate, motion } from "motion/react";
 import { Check, Copy, Loader2, X } from "lucide-react";
 import { copyText } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
@@ -31,7 +33,7 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md"; loading?: boolean }) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent whitespace-nowrap";
+    "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-[color,background-color,border-color,transform,filter] duration-150 active:scale-[0.97] select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent whitespace-nowrap";
   const sizes = { sm: "h-7 px-2.5 text-xs", md: "h-9 px-3.5 text-sm" };
   const variants: Record<Variant, string> = {
     primary: "bg-accent text-accent-fg hover:brightness-105 active:brightness-95",
@@ -51,7 +53,7 @@ export function IconButton({ className, ...rest }: ButtonHTMLAttributes<HTMLButt
   return (
     <button
       className={cx(
-        "inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
+        "inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color,transform] duration-150 active:scale-90 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
         className,
       )}
       {...rest}
@@ -145,12 +147,59 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
   );
 }
 
-export function StatusDot({ online }: { online: boolean }) {
+export type NodeState = "online" | "offline" | "waiting" | "syncing";
+
+export function StatusDot({ online, state }: { online?: boolean; state?: NodeState }) {
+  const s: NodeState = state ?? (online ? "online" : "offline");
+  const color = { online: "bg-ok", offline: "bg-faint", waiting: "bg-warn", syncing: "bg-info" }[s];
   return (
     <span className="relative inline-flex size-2 shrink-0">
-      {online && <span className="absolute inline-flex size-full animate-ping rounded-full bg-ok opacity-40" />}
-      <span className={cx("relative inline-flex size-2 rounded-full", online ? "bg-ok" : "bg-faint")} />
+      {s !== "offline" && (
+        <span className={cx("absolute inline-flex size-full animate-ping rounded-full opacity-40", color)} />
+      )}
+      <span className={cx("relative inline-flex size-2 rounded-full transition-colors duration-500", color)} />
     </span>
+  );
+}
+
+/** Placeholder block shown while content loads. */
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cx("animate-pulse rounded-md bg-panel-2", className)} />;
+}
+
+/** Number that tweens to new values instead of jumping. */
+export function AnimatedNumber({ value, format }: { value: number; format: (v: number) => string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const last = useRef(value);
+  const fmt = useRef(format);
+  fmt.current = format;
+  useEffect(() => {
+    const from = last.current;
+    last.current = value;
+    if (from === value || !ref.current) return;
+    const ctl = animate(from, value, {
+      duration: 0.6,
+      ease: "easeOut",
+      onUpdate: (v) => {
+        if (ref.current) ref.current.textContent = fmt.current(v);
+      },
+    });
+    return () => ctl.stop();
+  }, [value]);
+  return <span ref={ref}>{format(value)}</span>;
+}
+
+/** Fades and lifts page content in when it mounts. */
+export function PageIn({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <motion.div
+      className={className}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: "easeOut" }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -179,23 +228,23 @@ export function Empty({ title, children, icon }: { title: ReactNode; children?: 
   );
 }
 
-export function Modal({
-  open,
-  onClose,
-  title,
-  children,
-  footer,
-  wide,
-}: {
+interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
-}) {
+}
+
+export function Modal(props: ModalProps) {
+  return <AnimatePresence>{props.open && <ModalBody {...props} />}</AnimatePresence>;
+}
+
+const isSmall = () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches;
+
+function ModalBody({ onClose, title, children, footer, wide }: ModalProps) {
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
@@ -203,14 +252,27 @@ export function Modal({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
-  }, [open, onClose]);
-  if (!open) return null;
+  }, [onClose]);
+  // Bottom sheet on phones, centered dialog on larger screens.
+  const [small] = useState(isSmall);
+  const hidden = small ? { y: "100%" } : { opacity: 0, scale: 0.96, y: 8 };
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
-      <div
+      <motion.div
+        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+        onClick={onClose}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.18 }}
+      />
+      <motion.div
         role="dialog"
         aria-modal="true"
+        initial={hidden}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={hidden}
+        transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.8 }}
         className={cx(
           "relative flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-line bg-panel shadow-2xl sm:rounded-2xl",
           wide ? "sm:max-w-2xl" : "sm:max-w-lg",
@@ -224,7 +286,7 @@ export function Modal({
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
-      </div>
+      </motion.div>
     </div>
   );
 }
@@ -240,6 +302,7 @@ export function Tabs<T extends string>({
   items: { value: T; label: ReactNode }[];
   className?: string;
 }) {
+  const id = useId();
   return (
     <div className={cx("inline-flex rounded-lg border border-line bg-panel p-0.5", className)}>
       {items.map((it) => (
@@ -247,11 +310,18 @@ export function Tabs<T extends string>({
           key={it.value}
           onClick={() => onChange(it.value)}
           className={cx(
-            "h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-            value === it.value ? "bg-panel-2 text-fg shadow-sm ring-1 ring-line" : "text-muted hover:text-fg",
+            "relative h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+            value === it.value ? "text-fg" : "text-muted hover:text-fg",
           )}
         >
-          {it.label}
+          {value === it.value && (
+            <motion.span
+              layoutId={`tab-${id}`}
+              className="absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line"
+              transition={{ type: "spring", stiffness: 500, damping: 40 }}
+            />
+          )}
+          <span className="relative">{it.label}</span>
         </button>
       ))}
     </div>
@@ -309,20 +379,80 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastCtx.Provider value={push}>
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex flex-col items-end gap-2">
-        {items.map((it) => (
-          <div
-            key={it.id}
-            className={cx(
-              "pointer-events-auto rounded-lg border px-3.5 py-2 text-sm shadow-lg",
-              it.tone === "ok" ? "border-line bg-panel text-fg" : "border-bad/30 bg-panel text-bad",
-            )}
-          >
-            {it.text}
-          </div>
-        ))}
+        <AnimatePresence initial={false}>
+          {items.map((it) => (
+            <motion.div
+              key={it.id}
+              layout
+              initial={{ opacity: 0, x: 24, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 24, transition: { duration: 0.15 } }}
+              transition={{ type: "spring", stiffness: 500, damping: 36 }}
+              className={cx(
+                "pointer-events-auto inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm shadow-lg",
+                it.tone === "ok" ? "border-line bg-panel text-fg" : "border-bad/30 bg-panel text-bad",
+              )}
+            >
+              {it.tone === "ok" ? <Check className="size-3.5 text-ok" /> : <X className="size-3.5" />}
+              {it.text}
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </ToastCtx.Provider>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Confirm dialog
+// ---------------------------------------------------------------------------
+
+interface ConfirmOpts {
+  title: ReactNode;
+  body?: ReactNode;
+  confirmText?: ReactNode;
+  danger?: boolean;
+}
+
+const ConfirmCtx = createContext<(o: ConfirmOpts) => Promise<boolean>>(async () => false);
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  const [req, setReq] = useState<(ConfirmOpts & { resolve: (v: boolean) => void }) | null>(null);
+  const ask = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => setReq({ ...o, resolve })), []);
+  // Keep the last request on screen while the dialog animates out.
+  const last = useRef(req);
+  if (req) last.current = req;
+  const shown = req ?? last.current;
+  const done = (v: boolean) => {
+    req?.resolve(v);
+    setReq(null);
+  };
+  return (
+    <ConfirmCtx.Provider value={ask}>
+      {children}
+      <Modal
+        open={!!req}
+        onClose={() => done(false)}
+        title={shown?.title ?? ""}
+        footer={
+          <>
+            <Button onClick={() => done(false)}>{t("Cancel")}</Button>
+            <Button variant={shown?.danger ? "danger" : "primary"} onClick={() => done(true)} autoFocus>
+              {shown?.confirmText ?? t("Confirm")}
+            </Button>
+          </>
+        }
+      >
+        <div className="text-sm text-muted">{shown?.body ?? t("Are you sure?")}</div>
+      </Modal>
+    </ConfirmCtx.Provider>
+  );
+}
+
+/** Promise-based replacement for `window.confirm`. */
+export function useConfirm() {
+  return useContext(ConfirmCtx);
 }
 
 export function useToast() {

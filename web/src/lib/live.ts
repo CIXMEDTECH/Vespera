@@ -33,6 +33,8 @@ interface Frame {
   full: boolean;
   ts: number;
   meta: number;
+  /** Panel start time (unix seconds), full frames only. */
+  started?: number;
   nodes: Record<string, LiveNode>;
 }
 
@@ -43,8 +45,23 @@ export interface History {
   tx: number[];
 }
 
+/**
+ * `connecting`: first connection, no data yet. `live`: receiving frames.
+ * `reconnecting`: lost the connection; last known data is kept.
+ */
+export type Phase = "connecting" | "live" | "reconnecting";
+
 export interface LiveState {
   connected: boolean;
+  phase: Phase;
+  /** A full snapshot has been received at least once. */
+  synced: boolean;
+  /** Failed reconnect attempts in a row. */
+  attempt: number;
+  /** When the next reconnect attempt happens (ms epoch), while reconnecting. */
+  retryAt: number;
+  /** Panel start time (unix seconds), 0 until known. */
+  started: number;
   ts: number;
   meta: number;
   nodes: Record<string, LiveNode>;
@@ -52,9 +69,33 @@ export interface LiveState {
 }
 
 const HISTORY = 60;
+/** After a panel restart, agents get this long to reconnect before showing as offline. */
+const WARMUP_S = 90;
+
+export type NodeStatus = "online" | "offline" | "waiting" | "syncing";
+
+/** Display status for a node, which avoids flashing "offline" while data is still arriving. */
+export function nodeStatus(s: LiveState, uuid: string, now = Date.now() / 1000): NodeStatus {
+  if (!s.synced) return "syncing";
+  const n = s.nodes[uuid];
+  if (n?.online) return "online";
+  if (s.started && now - s.started < WARMUP_S && (!n || n.since <= s.started + 1)) return "waiting";
+  return "offline";
+}
 
 class LiveStore {
-  private state: LiveState = { connected: false, ts: 0, meta: 0, nodes: {}, history: {} };
+  private state: LiveState = {
+    connected: false,
+    phase: "connecting",
+    synced: false,
+    attempt: 0,
+    retryAt: 0,
+    started: 0,
+    ts: 0,
+    meta: 0,
+    nodes: {},
+    history: {},
+  };
   private listeners = new Set<() => void>();
   private ws: WebSocket | null = null;
   private retry = 1000;
@@ -84,7 +125,14 @@ class LiveStore {
     this.ws?.close();
   }
 
-  private start() {
+  /** Skip the back-off wait and reconnect now. */
+  retryNow() {
+    if (this.ws) return;
+    this.connect();
+  }
+
+  /** Open the connection early, before any component subscribes. */
+  start() {
     if (this.started) return;
     this.started = true;
     this.connect();
@@ -105,7 +153,7 @@ class LiveStore {
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 1000;
-      this.set({ connected: true });
+      this.set({ connected: true, phase: "live", attempt: 0, retryAt: 0 });
     };
     ws.onmessage = (ev) => {
       let f: Frame;
@@ -127,14 +175,27 @@ class LiveStore {
         };
       }
       const metaChanged = this.state.meta !== 0 && f.meta !== this.state.meta;
-      this.set({ nodes, history, ts: f.ts, meta: f.meta });
+      this.set({
+        nodes,
+        history,
+        ts: f.ts,
+        meta: f.meta,
+        synced: this.state.synced || f.full,
+        started: f.started ?? this.state.started,
+      });
       if (metaChanged) this.metaListeners.forEach((l) => l());
     };
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
-      this.set({ connected: false });
+      const delay = document.visibilityState === "visible" ? this.retry : 30000;
+      this.set({
+        connected: false,
+        phase: this.state.synced ? "reconnecting" : "connecting",
+        attempt: this.state.attempt + 1,
+        retryAt: Date.now() + delay,
+      });
       this.retry = Math.min(this.retry * 2, 15000);
-      this.timer = window.setTimeout(() => this.connect(), document.visibilityState === "visible" ? this.retry : 30000);
+      this.timer = window.setTimeout(() => this.connect(), delay);
     };
   }
 }

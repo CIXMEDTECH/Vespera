@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type AdminNode, type PingTask } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { Badge, Button, Card, Empty, Field, IconButton, Input, Modal, Select, Spinner, Switch, errorText, useToast } from "../../components/ui";
+import { Badge, Button, Card, Empty, Field, IconButton, Input, Modal, Select, Spinner, Switch, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
 export function NodePicker({ nodes, value, onChange }: { nodes: AdminNode[]; value: number[]; onChange: (v: number[]) => void }) {
@@ -30,12 +30,13 @@ export default function PingTasks() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const tasks = useQuery({ queryKey: ["ping-tasks"], queryFn: () => api.get<PingTask[]>("/api/admin/ping-tasks") });
   const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
   const [editing, setEditing] = useState<PingTask | "new" | null>(null);
 
   const remove = async (task: PingTask) => {
-    if (!confirm(`${t("Are you sure?")}\n${task.name}`)) return;
+    if (!(await confirm({ title: t("Delete ping task"), body: task.name, confirmText: t("Delete"), danger: true }))) return;
     try {
       await api.del(`/api/admin/ping-tasks/${task.id}`);
       qc.invalidateQueries({ queryKey: ["ping-tasks"] });

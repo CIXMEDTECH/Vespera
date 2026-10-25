@@ -185,6 +185,8 @@ pub struct Hub {
     meta_seq: AtomicU64,
     /// Whether guests see cycle traffic in live frames (`show_traffic`).
     public_traffic: std::sync::atomic::AtomicBool,
+    /// When the panel started (unix seconds); nodes not seen since are still reconnecting.
+    started: i64,
     pub frames: broadcast::Sender<Arc<Frame>>,
 }
 
@@ -227,6 +229,9 @@ struct LiveFrame<'a> {
     full: bool,
     ts: i64,
     meta: u64,
+    /// Panel start time, in full frames only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started: Option<i64>,
     nodes: HashMap<&'a str, LiveNode>,
 }
 
@@ -271,6 +276,7 @@ impl Hub {
             conn_seq: AtomicU64::new(1),
             meta_seq: AtomicU64::new(1),
             public_traffic: std::sync::atomic::AtomicBool::new(true),
+            started: now_secs(),
             frames,
         };
         for n in nodes {
@@ -563,8 +569,10 @@ impl Hub {
             }
             admin.insert(uuid, live_node(l, true));
         }
+        let started = full.then_some(self.started);
         let enc = |nodes| {
-            let s = serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, nodes }).unwrap_or_default();
+            let s =
+                serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, started, nodes }).unwrap_or_default();
             Utf8Bytes::from(s)
         };
         Frame { public: enc(public), admin: enc(admin) }
