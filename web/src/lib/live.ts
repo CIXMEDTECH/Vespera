@@ -26,6 +26,8 @@ export interface LiveNode {
   /** Absent when cycle traffic is hidden from guests. */
   cycle_rx?: number;
   cycle_tx?: number;
+  /** When the current traffic period started (unix seconds). */
+  period_at?: number;
 }
 
 interface Frame {

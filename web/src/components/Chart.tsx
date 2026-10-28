@@ -2,6 +2,9 @@ import { useEffect, useRef } from "react";
 import uPlot, { type AlignedData, type Options } from "uplot";
 import "uplot/dist/uPlot.min.css";
 
+/** Colors for latency tasks, in task order. */
+export const PALETTE = ["#f0a92e", "#5b8def", "#34c486", "#e5636b", "#a77bf3", "#2fb9c9", "#d9739e", "#8fb339"];
+
 export interface SeriesDef {
   label: string;
   color: string;

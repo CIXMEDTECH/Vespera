@@ -93,14 +93,65 @@ impl MinuteAcc {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct TrafficState {
+    /// `rx`/`tx`/`boot` hold the counters of a known boot.
     has_base: bool,
     rx: u64,
     tx: u64,
     boot: i64,
+    /// Everything counted so far, and its value at the start of the current period.
+    acc: (i64, i64),
+    base: (i64, i64),
+    period_at: i64,
     pending: Vec<(i64, i64, i64)>,
     dirty: bool,
+}
+
+impl TrafficState {
+    fn start_period(&mut self, at: i64) {
+        self.base = self.acc;
+        self.period_at = at;
+        self.dirty = true;
+    }
+
+    fn period(&self) -> (i64, i64) {
+        ((self.acc.0 - self.base.0).max(0), (self.acc.1 - self.base.1).max(0))
+    }
+
+    /// Account one report's since-boot interface counters.
+    fn record(&mut self, now: i64, uptime: u64, rx: u64, tx: u64, persist: bool) {
+        let boot = now - uptime as i64;
+        // Counters of the same boot: count the difference and log it per day. A new
+        // boot (or the first report, whose history is unknown): count the counters
+        // as they are, and unless persisting, start over like the system did.
+        let (drx, dtx, daily) = if self.has_base && (boot - self.boot).abs() < 300 {
+            (rx.saturating_sub(self.rx), tx.saturating_sub(self.tx), true)
+        } else {
+            let first = !self.has_base;
+            if !persist || self.period_at == 0 {
+                self.start_period(boot);
+            }
+            self.has_base = true;
+            (rx, tx, !first)
+        };
+        self.acc.0 += drx as i64;
+        self.acc.1 += dtx as i64;
+        if daily && (drx > 0 || dtx > 0) {
+            let day = traffic::day_of(now);
+            match self.pending.iter_mut().find(|p| p.0 == day) {
+                Some(p) => {
+                    p.1 += drx as i64;
+                    p.2 += dtx as i64;
+                }
+                None => self.pending.push((day, drx as i64, dtx as i64)),
+            }
+        }
+        self.rx = rx;
+        self.tx = tx;
+        self.boot = boot;
+        self.dirty = true;
+    }
 }
 
 pub struct Live {
@@ -111,10 +162,6 @@ pub struct Live {
     pub last: Option<Report>,
     pub last_at: i64,
     pub ring: VecDeque<Sample>,
-    /// Traffic in the current billing cycle (rx, tx), flushed part.
-    pub cycle: (i64, i64),
-    /// Traffic received since the last flush (rx, tx).
-    pub cycle_pending: (i64, i64),
     /// Optional protocol features announced by the connected agent.
     pub features: Vec<String>,
     /// Last self-update order / result for this node.
@@ -134,6 +181,9 @@ impl Live {
             rx: node.traffic_rx_base.max(0) as u64,
             tx: node.traffic_tx_base.max(0) as u64,
             boot: node.traffic_boot,
+            acc: (node.traffic_acc_rx, node.traffic_acc_tx),
+            base: (node.traffic_base_rx, node.traffic_base_tx),
+            period_at: node.traffic_period_at,
             ..Default::default()
         };
         Self {
@@ -144,8 +194,6 @@ impl Live {
             last: None,
             last_at: 0,
             ring: VecDeque::new(),
-            cycle: (0, 0),
-            cycle_pending: (0, 0),
             features: Vec::new(),
             upgrade: None,
             region: None,
@@ -156,8 +204,14 @@ impl Live {
         }
     }
 
+    /// Traffic (rx, tx) in the current period.
     pub fn cycle_traffic(&self) -> (i64, i64) {
-        (self.cycle.0 + self.cycle_pending.0, self.cycle.1 + self.cycle_pending.1)
+        self.traffic.period()
+    }
+
+    /// When the current period started (unix seconds; 0 before the first report).
+    pub fn period_at(&self) -> i64 {
+        self.traffic.period_at
     }
 }
 
@@ -220,6 +274,9 @@ struct LiveNode {
     cycle_rx: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cycle_tx: Option<i64>,
+    /// When the current traffic period started (unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    period_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -260,6 +317,7 @@ fn live_node(l: &Live, traffic: bool) -> LiveNode {
         }),
         cycle_rx: traffic.then_some(cycle_rx),
         cycle_tx: traffic.then_some(cycle_tx),
+        period_at: traffic.then_some(l.traffic.period_at).filter(|t| *t > 0),
     }
 }
 
@@ -306,6 +364,23 @@ impl Hub {
         tokens.insert(node.token.clone(), node.id);
         match nodes.get_mut(&node.id) {
             Some(l) => {
+                let old = &l.node;
+                let t = &mut l.traffic;
+                if (old.traffic_reset.as_str(), old.traffic_reset_day, old.traffic_reset_days)
+                    != (node.traffic_reset.as_str(), node.traffic_reset_day, node.traffic_reset_days)
+                    && t.period_at != 0
+                {
+                    let reset =
+                        traffic::Reset::parse(&node.traffic_reset, node.traffic_reset_day, node.traffic_reset_days);
+                    t.period_at = reset.adopt_start(t.period_at, now_secs());
+                    t.dirty = true;
+                }
+                // Stopping persistence: follow the system counters of the current boot again.
+                if old.traffic_persist != 0 && node.traffic_persist == 0 && t.has_base {
+                    t.base = (t.acc.0 - t.rx as i64, t.acc.1 - t.tx as i64);
+                    t.period_at = t.period_at.max(t.boot);
+                    t.dirty = true;
+                }
                 l.node = node;
                 l.dirty = true;
             }
@@ -469,34 +544,8 @@ impl Hub {
         }
 
         // Traffic accounting from the since-boot counters.
-        let boot = now - r.uptime as i64;
-        let t = &mut l.traffic;
-        if !t.has_base {
-            t.has_base = true;
-        } else {
-            let same_boot = (boot - t.boot).abs() < 300;
-            let (drx, dtx) = if same_boot {
-                (r.net_rx_total.saturating_sub(t.rx), r.net_tx_total.saturating_sub(t.tx))
-            } else {
-                (r.net_rx_total, r.net_tx_total)
-            };
-            if drx > 0 || dtx > 0 {
-                let day = traffic::day_of(now);
-                match t.pending.iter_mut().find(|p| p.0 == day) {
-                    Some(p) => {
-                        p.1 += drx as i64;
-                        p.2 += dtx as i64;
-                    }
-                    None => t.pending.push((day, drx as i64, dtx as i64)),
-                }
-                l.cycle_pending.0 += drx as i64;
-                l.cycle_pending.1 += dtx as i64;
-            }
-        }
-        t.rx = r.net_rx_total;
-        t.tx = r.net_tx_total;
-        t.boot = boot;
-        t.dirty = true;
+        let persist = l.node.traffic_persist != 0;
+        l.traffic.record(now, r.uptime, r.net_rx_total, r.net_tx_total, persist);
 
         l.last = Some(r);
         l.last_at = now;
@@ -520,29 +569,62 @@ impl Hub {
             for (day, rx, tx) in l.traffic.pending.drain(..) {
                 deltas.push(TrafficDelta { node_id: *id, day, rx, tx });
             }
-            // Move pending cycle traffic into the flushed part; it is about to be in the DB.
-            l.cycle.0 += l.cycle_pending.0;
-            l.cycle.1 += l.cycle_pending.1;
-            l.cycle_pending = (0, 0);
             if l.traffic.dirty {
                 l.traffic.dirty = false;
+                let t = &l.traffic;
                 bases.push(Baseline {
                     node_id: *id,
-                    rx: l.traffic.rx as i64,
-                    tx: l.traffic.tx as i64,
-                    boot: l.traffic.boot,
-                    last_seen: l.last_at,
+                    rx: t.rx as i64,
+                    tx: t.tx as i64,
+                    boot: if t.has_base { t.boot } else { 0 },
+                    last_seen: (l.last_at > 0).then_some(l.last_at),
+                    acc: t.acc,
+                    base: t.base,
+                    period_at: t.period_at,
                 });
             }
         }
         (rows, deltas, bases)
     }
 
-    /// Replace the flushed cycle traffic with values recomputed from the database.
-    pub fn set_cycle(&self, id: i64, rx: i64, tx: i64) {
-        if let Some(l) = self.nodes.write().get_mut(&id) {
-            l.cycle = (rx, tx);
+    /// Start a new traffic period for a node now, or at a scheduled reset time.
+    pub fn reset_traffic(&self, id: i64, at: i64) -> bool {
+        let mut nodes = self.nodes.write();
+        let Some(l) = nodes.get_mut(&id) else { return false };
+        l.traffic.start_period(at);
+        l.dirty = true;
+        true
+    }
+
+    /// Make the current period show `rx`/`tx`, e.g. to match the provider's figure.
+    pub fn calibrate_traffic(&self, id: i64, rx: i64, tx: i64) -> bool {
+        let mut nodes = self.nodes.write();
+        let Some(l) = nodes.get_mut(&id) else { return false };
+        let t = &mut l.traffic;
+        t.base = (t.acc.0 - rx.max(0), t.acc.1 - tx.max(0));
+        t.dirty = true;
+        l.dirty = true;
+        true
+    }
+
+    /// Start new periods for nodes whose reset schedule has come around.
+    pub fn roll_periods(&self, now: i64) -> Vec<i64> {
+        let mut rolled = Vec::new();
+        let mut nodes = self.nodes.write();
+        for (id, l) in nodes.iter_mut() {
+            let n = &l.node;
+            let reset = traffic::Reset::parse(&n.traffic_reset, n.traffic_reset_day, n.traffic_reset_days);
+            // Nothing to reset before the first report has started a period.
+            if l.traffic.period_at == 0 {
+                continue;
+            }
+            if let Some(at) = reset.next_start(l.traffic.period_at, now) {
+                l.traffic.start_period(at);
+                l.dirty = true;
+                rolled.push(*id);
+            }
         }
+        rolled
     }
 
     pub fn ring(&self, id: i64) -> Vec<Sample> {
@@ -589,5 +671,50 @@ impl Hub {
         }
         let f = self.frame(false);
         let _ = self.frames.send(Arc::new(f));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1 << 30;
+
+    #[test]
+    fn first_report_counts_since_boot_traffic() {
+        let mut t = TrafficState::default();
+        t.record(10_000, 3_600, 5 * GB, 2 * GB, false);
+        assert_eq!(t.period(), (5 * GB as i64, 2 * GB as i64), "matches the system counters");
+        assert!(t.pending.is_empty(), "history of unknown days is not logged per day");
+        assert_eq!(t.period_at, 10_000 - 3_600);
+
+        t.record(10_060, 3_660, 5 * GB + 100, 2 * GB + 50, false);
+        assert_eq!(t.period(), (5 * GB as i64 + 100, 2 * GB as i64 + 50));
+        assert_eq!(t.pending.iter().map(|p| (p.1, p.2)).collect::<Vec<_>>(), vec![(100, 50)]);
+    }
+
+    #[test]
+    fn reboot_follows_system_unless_persisting() {
+        for persist in [false, true] {
+            let mut t = TrafficState::default();
+            t.record(10_000, 3_600, 1000, 500, persist);
+            t.record(10_060, 3_660, 1100, 600, persist);
+            // Rebooted: uptime and counters start over.
+            t.record(20_000, 30, 40, 20, persist);
+            let expect = if persist { (1140, 620) } else { (40, 20) };
+            assert_eq!(t.period(), expect, "persist={persist}");
+            assert_eq!(t.acc, (1140, 620), "the accumulator never goes backwards");
+        }
+    }
+
+    #[test]
+    fn reset_and_calibrate() {
+        let mut t = TrafficState::default();
+        t.record(10_000, 3_600, 1000, 500, true);
+        t.start_period(10_500);
+        assert_eq!(t.period(), (0, 0));
+        t.record(10_560, 4_160, 1300, 700, true);
+        assert_eq!(t.period(), (300, 200));
+        assert_eq!(t.period_at, 10_500);
     }
 }

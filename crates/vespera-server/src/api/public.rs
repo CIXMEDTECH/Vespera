@@ -26,7 +26,11 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "show_traffic": s.show_traffic,
         "default_view": s.default_view,
         "logo_version": crate::static_files::logo_version(&st),
-        "geoip_attribution": st.geoip.is_dbip(),
+        "geoip_attribution": !st.geoip.credits().is_empty(),
+        "geoip_credits": st.geoip.credits().iter().map(|(name, url)| json!({"name": name, "url": url})).collect::<Vec<_>>(),
+        "home_cards": s.home_cards,
+        "offline_position": s.offline_position,
+        "card_ping_chart": s.card_ping_chart,
         "theme": s.active_theme,
         "history_days": s.retention.metrics_1m.max(s.retention.metrics_15m).max(s.retention.metrics_1h),
     }))
@@ -82,6 +86,9 @@ pub struct PublicNode {
     pub traffic_limit_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub traffic_reset_day: Option<i64>,
+    /// `none`, `monthly` or `days`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_reset: Option<String>,
     pub has_ipv4: bool,
     pub has_ipv6: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +144,7 @@ pub fn public_node(n: &Node, l: Option<&Live>, vis: Visibility) -> PublicNode {
         traffic_limit: traf.then_some(n.traffic_limit),
         traffic_limit_type: traf.then(|| n.traffic_limit_type.clone()),
         traffic_reset_day: traf.then_some(n.traffic_reset_day),
+        traffic_reset: traf.then(|| n.traffic_reset.clone()),
         has_ipv4: n.ipv4.is_some(),
         has_ipv6: n.ipv6.is_some(),
         ipv4: n.ipv4.clone().filter(|_| vis.ip),

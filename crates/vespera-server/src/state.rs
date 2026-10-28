@@ -41,8 +41,22 @@ pub struct Settings {
     pub show_traffic: bool,
     /// Home page layout when the visitor has no saved preference: `cards` or `table`.
     pub default_view: String,
-    /// Look up countries for node and SSH source IPs (offline database).
+    /// Look up countries for node and SSH source IPs.
     pub geoip_enabled: bool,
+    /// `dbip`, `maxmind` (offline databases) or `ipapi`, `geojs`, `ipinfo` (online services).
+    pub geoip_provider: String,
+    /// With an online service, answer from the offline database until it replies or when it fails.
+    pub geoip_fallback: bool,
+    pub geoip_maxmind_account: String,
+    pub geoip_maxmind_key: String,
+    pub geoip_ipapi_key: String,
+    pub geoip_ipinfo_token: String,
+    /// Summary items shown on the home page by default.
+    pub home_cards: Vec<String>,
+    /// Where offline nodes go on the home page: `last`, `first` or `keep`.
+    pub offline_position: String,
+    /// Show a latency chart button on home page cards.
+    pub card_ping_chart: bool,
     /// Push agent releases to nodes automatically.
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
@@ -69,6 +83,15 @@ impl Default for Settings {
             show_traffic: true,
             default_view: "cards".into(),
             geoip_enabled: true,
+            geoip_provider: "dbip".into(),
+            geoip_fallback: true,
+            geoip_maxmind_account: String::new(),
+            geoip_maxmind_key: String::new(),
+            geoip_ipapi_key: String::new(),
+            geoip_ipinfo_token: String::new(),
+            home_cards: HOME_CARDS.iter().map(|s| s.to_string()).collect(),
+            offline_position: "last".into(),
+            card_ping_chart: true,
             agent_auto_update: true,
             agent_channel: "beta".into(),
             active_theme: "default".into(),
@@ -78,6 +101,36 @@ impl Default for Settings {
 }
 
 const SETTINGS_KEY: &str = "settings";
+
+/// Every summary item the home page knows.
+pub const HOME_CARDS: &[&str] = &["time", "online", "regions", "traffic", "speed"];
+
+impl Settings {
+    /// A copy safe to send to the browser: stored secrets are replaced by a mask.
+    pub fn masked(&self) -> Self {
+        let mut s = self.clone();
+        for v in [&mut s.geoip_maxmind_key, &mut s.geoip_ipapi_key, &mut s.geoip_ipinfo_token] {
+            if !v.is_empty() {
+                *v = crate::geoip::SECRET_MASK.into();
+            }
+        }
+        s
+    }
+
+    /// Keep stored secrets the browser sent back masked.
+    pub fn unmask(&mut self, old: &Settings) {
+        let pairs = [
+            (&mut self.geoip_maxmind_key, &old.geoip_maxmind_key),
+            (&mut self.geoip_ipapi_key, &old.geoip_ipapi_key),
+            (&mut self.geoip_ipinfo_token, &old.geoip_ipinfo_token),
+        ];
+        for (new, old) in pairs {
+            if new == crate::geoip::SECRET_MASK {
+                *new = old.clone();
+            }
+        }
+    }
+}
 
 pub struct AppState {
     pub data_dir: std::path::PathBuf,

@@ -80,29 +80,3 @@ export function levelColor(p: number): string {
   if (p >= 70) return "var(--warn)";
   return "var(--ok)";
 }
-
-export function osIcon(os: string): string {
-  const o = os.toLowerCase();
-  for (const [k, v] of [
-    ["ubuntu", "Ubuntu"],
-    ["debian", "Debian"],
-    ["centos", "CentOS"],
-    ["rocky", "Rocky"],
-    ["alma", "Alma"],
-    ["red hat", "RHEL"],
-    ["fedora", "Fedora"],
-    ["alpine", "Alpine"],
-    ["arch", "Arch"],
-    ["openwrt", "OpenWrt"],
-    ["proxmox", "Proxmox"],
-    ["opensuse", "openSUSE"],
-    ["amazon", "Amazon"],
-    ["oracle", "Oracle"],
-    ["gentoo", "Gentoo"],
-    ["nixos", "NixOS"],
-    ["macos", "macOS"],
-  ] as const) {
-    if (o.includes(k)) return v;
-  }
-  return os.split(" ")[0] || "Linux";
-}

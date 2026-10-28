@@ -154,6 +154,8 @@ async fn import_legacy(cfg: &Config, url: &str) -> Result<()> {
         let n = transfer::copy_table(&src, &dst, t, |_| {}).await.with_context(|| t.name)?;
         tracing::info!(table = t.name, rows = n, "imported");
     }
+    // The copied baselines predate migration v4; re-seed traffic like any upgrade.
+    sqlx::query("UPDATE nodes SET traffic_boot = 0").execute(&dst.pool).await?;
     models::setting_set(&dst.pool, SETUP_DONE_KEY, "1").await?;
     let storage = serde_json::to_string(&StorageCfg::Postgres { url: url.to_string() })?;
     models::setting_set(&dst.pool, STORAGE_KEY, &storage).await?;
@@ -230,12 +232,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // Simulate a beta.2 database: metadata schema plus monitoring tables and an admin.
-        let old = Db::connect_meta(&meta_url(&dir)).await.unwrap();
+        let old = Db::open(&meta_url(&dir)).await.unwrap();
+        super::super::migrate::run_meta_upto(&old, 2).await.unwrap();
         super::super::migrate::run_mon(&old).await.unwrap();
         sqlx::query("DROP TABLE mon_schema_version").execute(&old.pool).await.unwrap();
         sqlx::query("DELETE FROM settings").execute(&old.pool).await.unwrap();
-        sqlx::query("DELETE FROM schema_version WHERE version > 2").execute(&old.pool).await.unwrap();
         models::user_insert(&old.pool, "admin", "x").await.unwrap();
+        sqlx::query("INSERT INTO nodes (uuid, token, name, traffic_boot, created_at) VALUES ('u', 't', 'n', 123, 0)")
+            .execute(&old.pool)
+            .await
+            .unwrap();
         old.pool.close().await;
 
         let cfg = Config {
@@ -251,6 +257,8 @@ mod tests {
         assert!(!s.locked);
         assert!(s.meta.has_table("metrics").await.unwrap());
         assert!(setup_done(&s.meta).await.unwrap(), "existing installs skip the wizard");
+        let n = &models::nodes_all(&s.meta.pool).await.unwrap()[0];
+        assert_eq!((n.traffic_boot, n.traffic_reset.as_str()), (0, "none"), "traffic re-seeds after upgrading");
         drop(s);
         // Reopening is idempotent.
         let s = open(&cfg).await.unwrap();

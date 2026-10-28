@@ -39,6 +39,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/nodes/{id}/token", post(admin::node_reset_token))
         .route("/api/admin/nodes/{id}/install", get(admin::node_install))
         .route("/api/admin/nodes/{id}/traffic", get(admin::node_traffic))
+        .route("/api/admin/nodes/{id}/traffic/reset", post(admin::node_traffic_reset))
+        .route("/api/admin/nodes/{id}/traffic/calibrate", post(admin::node_traffic_calibrate))
         .route("/api/admin/ping-tasks", get(admin::ping_list).post(admin::ping_create))
         .route("/api/admin/ping-tasks/{id}", put(admin::ping_update).delete(admin::ping_delete))
         .route("/api/admin/channels", get(admin::channels_list).post(admin::channel_create))
@@ -57,6 +59,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/storage/test", post(admin::storage_test))
         .route("/api/admin/storage/switch", post(admin::storage_switch))
         .route("/api/admin/storage/status", get(admin::storage_status))
+        .route("/api/admin/storage/stats", get(admin::storage_stats))
+        .route("/api/admin/storage/pg/create-database", post(admin::storage_create_pg))
         .route("/api/admin/setup", get(admin::setup_get).post(admin::setup_post))
         .route("/api/admin/audit", get(admin::audit))
         .route(
@@ -70,6 +74,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/branding/logo", post(admin::logo_upload).delete(admin::logo_delete))
         .route("/api/admin/geoip", get(admin::geoip_status))
         .route("/api/admin/geoip/update", post(admin::geoip_update))
+        .route("/api/admin/geoip/test", post(admin::geoip_test))
+        .route("/api/admin/geoip/cache", delete(admin::geoip_clear_cache))
         .layer(CompressionLayer::new());
 
     Router::new()

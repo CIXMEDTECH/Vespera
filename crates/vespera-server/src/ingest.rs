@@ -15,7 +15,7 @@ use crate::alert::AlertEvent;
 use crate::auth::client_ip;
 use crate::db::models;
 use crate::db::writer::WriteOp;
-use crate::hub::{UpgradeStatus, traffic};
+use crate::hub::UpgradeStatus;
 use crate::state::St;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
@@ -207,13 +207,15 @@ async fn handle(
     Ok(())
 }
 
-/// Every 15s persist minute rows / traffic, and every minute recompute cycle traffic.
+/// Every 15s start due traffic periods and persist minute rows / traffic.
 pub fn spawn_flusher(st: St) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(15));
-        let mut n: u64 = 0;
         loop {
             tick.tick().await;
+            for id in st.hub.roll_periods(crate::db::now()) {
+                tracing::info!(node_id = id, "traffic period reset");
+            }
             let (rows, deltas, bases) = st.hub.take_flush();
             if !rows.is_empty() {
                 st.writer.send(WriteOp::Metrics(rows));
@@ -224,30 +226,6 @@ pub fn spawn_flusher(st: St) {
             if !bases.is_empty() {
                 st.writer.send(WriteOp::Baselines(bases));
             }
-            if n.is_multiple_of(4) {
-                st.writer.barrier().await;
-                if let Err(e) = refresh_cycles(&st).await {
-                    tracing::warn!("cycle traffic refresh failed: {e:#}");
-                }
-            }
-            n += 1;
         }
     });
-}
-
-async fn refresh_cycles(st: &St) -> anyhow::Result<()> {
-    let by_day: Vec<(i64, i64)> = st.hub.with(|m| m.iter().map(|(id, l)| (*id, l.node.traffic_reset_day)).collect());
-    let mut starts: Vec<i64> = by_day.iter().map(|(_, d)| traffic::cycle_start_now(*d)).collect();
-    starts.sort_unstable();
-    starts.dedup();
-    let mut sums = std::collections::HashMap::new();
-    for start in starts {
-        sums.insert(start, models::traffic_since(&st.mon().pool, start).await?);
-    }
-    for (id, day) in by_day {
-        let start = traffic::cycle_start_now(day);
-        let (rx, tx) = sums.get(&start).and_then(|m| m.get(&id)).copied().unwrap_or((0, 0));
-        st.hub.set_cycle(id, rx, tx);
-    }
-    Ok(())
 }

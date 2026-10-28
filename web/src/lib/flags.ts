@@ -1,7 +1,7 @@
-/** Regional-indicator emoji for an ISO 3166 country code, e.g. "JP" -> 🇯🇵. */
-export function flag(code: string | null | undefined): string {
-  if (!code || !/^[a-z]{2}$/i.test(code)) return "";
-  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+/** URL of the flag image for an ISO 3166 country code (see the flags plugin in vite.config.ts). */
+export function flagUrl(code: string | null | undefined): string | null {
+  if (!code || !/^[a-z]{2}$/i.test(code)) return null;
+  return `/flags/${code.toUpperCase()}.svg`;
 }
 
 /** Localized country name, falling back to the code. */

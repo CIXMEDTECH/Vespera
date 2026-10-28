@@ -123,6 +123,25 @@ INSERT INTO settings (key, value)
 SELECT 'setup_done', '1'
 WHERE EXISTS (SELECT 1 FROM users) AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'setup_done')
 "#,
+    // v4: traffic counted from the system's interface counters, reset only when
+    // configured. Clearing traffic_boot makes the next report re-seed every node
+    // from its since-boot counters. Also a cache for online GeoIP lookups.
+    r#"
+ALTER TABLE nodes ADD COLUMN traffic_reset TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE nodes ADD COLUMN traffic_reset_days BIGINT NOT NULL DEFAULT 30;
+ALTER TABLE nodes ADD COLUMN traffic_persist BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN traffic_acc_rx BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN traffic_acc_tx BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN traffic_base_rx BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN traffic_base_tx BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN traffic_period_at BIGINT NOT NULL DEFAULT 0;
+UPDATE nodes SET traffic_boot = 0;
+CREATE TABLE geoip_cache (
+    ip TEXT PRIMARY KEY,
+    info TEXT NOT NULL,
+    ts BIGINT NOT NULL
+)
+"#,
 ];
 
 const MON_MIGRATIONS: &[&str] = &[
@@ -200,6 +219,12 @@ CREATE TABLE IF NOT EXISTS store_identity (id TEXT NOT NULL)
 
 pub async fn run_meta(db: &Db) -> Result<()> {
     run(db, "schema_version", META_MIGRATIONS).await
+}
+
+/// The metadata schema of an older release, for upgrade tests.
+#[cfg(test)]
+pub async fn run_meta_upto(db: &Db, version: usize) -> Result<()> {
+    run(db, "schema_version", &META_MIGRATIONS[..version]).await
 }
 
 pub async fn run_mon(db: &Db) -> Result<()> {

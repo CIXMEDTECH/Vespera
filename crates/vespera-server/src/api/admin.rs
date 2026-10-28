@@ -61,8 +61,12 @@ pub struct AdminNode {
     traffic_limit: i64,
     traffic_limit_type: String,
     traffic_reset_day: i64,
+    traffic_reset: String,
+    traffic_reset_days: i64,
+    traffic_persist: bool,
     cycle_rx: i64,
     cycle_tx: i64,
+    period_at: i64,
     region: Option<String>,
     /// The connected agent accepts upgrade orders.
     can_upgrade: bool,
@@ -108,8 +112,12 @@ fn admin_node(n: &Node, l: Option<&Live>, latest: Option<&str>) -> AdminNode {
         traffic_limit: n.traffic_limit,
         traffic_limit_type: n.traffic_limit_type.clone(),
         traffic_reset_day: n.traffic_reset_day,
+        traffic_reset: n.traffic_reset.clone(),
+        traffic_reset_days: n.traffic_reset_days,
+        traffic_persist: n.traffic_persist != 0,
         cycle_rx: cycle.0,
         cycle_tx: cycle.1,
+        period_at: l.map(|l| l.period_at()).unwrap_or(n.traffic_period_at),
         region: l.and_then(|l| l.region.clone()),
         can_upgrade: l.is_some_and(|l| l.features.iter().any(|f| f == vespera_proto::FEATURE_UPGRADE)),
         upgrade_available: latest.is_some_and(|v| crate::agent_release::is_newer(v, &n.agent_version)),
@@ -309,16 +317,60 @@ pub async fn node_traffic(
     let days = if q.days <= 0 { 31 } else { q.days.min(800) };
     let since = traffic::day_of(now() - days * 86400);
     let rows = models::traffic_daily(&st.mon().pool, id, since).await?;
-    let cycle_start = traffic::cycle_start_now(node.traffic_reset_day);
-    let (rx, tx) = st.hub.with(|m| m.get(&id).map(|l| l.cycle_traffic()).unwrap_or_default());
+    let ((rx, tx), period_at) =
+        st.hub.with(|m| m.get(&id).map(|l| (l.cycle_traffic(), l.period_at())).unwrap_or_default());
     Ok(Json(json!({
         "days": rows.iter().map(|(d, rx, tx)| json!({"day": d, "rx": rx, "tx": tx})).collect::<Vec<_>>(),
-        "cycle_start": cycle_start,
+        "cycle_start": traffic::day_of(period_at),
+        "period_at": period_at,
         "cycle_rx": rx,
         "cycle_tx": tx,
         "used": traffic::used(&node.traffic_limit_type, rx, tx),
         "limit": node.traffic_limit,
     })))
+}
+
+#[derive(Deserialize)]
+pub struct CalibrateBody {
+    rx: i64,
+    tx: i64,
+    /// Optional new start of the current period (unix seconds).
+    #[serde(default)]
+    period_at: Option<i64>,
+}
+
+/// Start a new traffic period for a node now.
+pub async fn node_traffic_reset(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<i64>,
+) -> JsonResult {
+    let node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
+    st.hub.reset_traffic(id, now());
+    models::audit(&st.meta.pool, "traffic_reset", &node.name, &ip).await;
+    ok()
+}
+
+/// Set the current period's traffic, e.g. to match the provider's control panel.
+pub async fn node_traffic_calibrate(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<i64>,
+    Json(b): Json<CalibrateBody>,
+) -> JsonResult {
+    let node = st.hub.node(id).ok_or_else(ApiError::not_found)?;
+    if b.rx < 0 || b.tx < 0 || b.period_at.is_some_and(|t| t <= 0 || t > now()) {
+        return Err(ApiError::bad_request("invalid traffic values"));
+    }
+    if let Some(at) = b.period_at {
+        st.hub.reset_traffic(id, at);
+    }
+    st.hub.calibrate_traffic(id, b.rx, b.tx);
+    let msg = format!("{}: rx={} tx={}", node.name, crate::alert::fmt_bytes(b.rx), crate::alert::fmt_bytes(b.tx));
+    models::audit(&st.meta.pool, "traffic_calibrated", &msg, &ip).await;
+    ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -642,7 +694,7 @@ pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQ
 // ---------------------------------------------------------------------------
 
 pub async fn settings_get(State(st): State<St>, _u: AdminUser) -> Json<Settings> {
-    Json((*st.settings()).clone())
+    Json(st.settings().masked())
 }
 
 pub async fn settings_put(
@@ -651,11 +703,12 @@ pub async fn settings_put(
     ClientIp(ip): ClientIp,
     Json(mut s): Json<Settings>,
 ) -> JsonResult {
-    normalize_settings(&mut s)?;
     let old = st.settings();
+    s.unmask(&old);
+    normalize_settings(&mut s)?;
     // The active theme is managed through the theme endpoints.
     s.active_theme = old.active_theme.clone();
-    let geoip_changed = old.geoip_enabled != s.geoip_enabled;
+    let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
     let channel_changed = old.agent_channel != s.agent_channel;
     st.save_settings(s).await?;
     if geoip_changed {
@@ -700,6 +753,15 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if s.agent_channel != "stable" {
         s.agent_channel = "beta".into();
     }
+    if !["dbip", "maxmind", "ipapi", "geojs", "ipinfo"].contains(&s.geoip_provider.as_str()) {
+        s.geoip_provider = "dbip".into();
+    }
+    let known = crate::state::HOME_CARDS;
+    s.home_cards.retain(|c| known.contains(&c.as_str()));
+    s.home_cards.dedup();
+    if !["first", "keep"].contains(&s.offline_position.as_str()) {
+        s.offline_position = "last".into();
+    }
     s.retention = s.retention.normalized();
     Ok(())
 }
@@ -733,7 +795,26 @@ fn storage_error(e: anyhow::Error) -> ApiError {
 }
 
 pub async fn storage_get(State(st): State<St>, _u: AdminUser) -> Json<Value> {
-    Json(storage_view(&st))
+    let mut v = storage_view(&st);
+    v["history"] = json!(crate::storage_job::history(&st).await);
+    Json(v)
+}
+
+/// Sizes and row counts of both stores (counting can take a moment on big tables).
+pub async fn storage_stats(State(st): State<St>, _u: AdminUser) -> JsonResult {
+    let mon = st.mon();
+    let mut tables = Vec::new();
+    for t in crate::db::transfer::MON_TABLES {
+        tables.push(json!({"name": t.name, "rows": crate::db::transfer::count(&mon, t.name).await?}));
+    }
+    Ok(Json(json!({
+        "meta_path": st.data_dir.join("vespera.db").display().to_string(),
+        "meta_size": st.meta.size().await,
+        "mon_kind": kind_name(mon.kind),
+        "mon_size": if st.mon_is_meta() { 0 } else { mon.size().await },
+        "mon_is_meta": st.mon_is_meta(),
+        "tables": tables,
+    })))
 }
 
 pub async fn storage_status(State(st): State<St>, _u: AdminUser) -> Json<crate::storage_job::JobStatus> {
@@ -745,9 +826,30 @@ pub struct StorageTestReq {
     storage: StorageCfg,
 }
 
+/// Always 200: `{ok: true, kind}` or `{ok: false, code, error}`.
 pub async fn storage_test(State(st): State<St>, _u: AdminUser, Json(req): Json<StorageTestReq>) -> JsonResult {
-    let kind = crate::storage_job::test(&req.storage, &st).await.map_err(storage_error)?;
-    Ok(Json(json!({"ok": true, "kind": kind})))
+    Ok(Json(match crate::storage_job::test(&req.storage, &st).await {
+        Ok(kind) => json!({"ok": true, "kind": kind}),
+        Err(e) => json!({"ok": false, "code": crate::storage_job::classify(&e), "error": format!("{e:#}")}),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct CreateDbReq {
+    url: String,
+}
+
+pub async fn storage_create_pg(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<CreateDbReq>,
+) -> JsonResult {
+    let created = crate::storage_job::create_pg_database(&req.url).await.map_err(storage_error)?;
+    if created {
+        models::audit(&st.meta.pool, "pg_database_created", &storage::redact_url(&req.url), &ip).await;
+    }
+    Ok(Json(json!({"ok": true, "created": created})))
 }
 
 #[derive(Deserialize)]
@@ -946,6 +1048,43 @@ pub async fn nodes_upgrade_all(State(st): State<St>, _u: AdminUser, ClientIp(ip)
 
 pub async fn geoip_status(State(st): State<St>, _u: AdminUser) -> Json<crate::geoip::GeoStatus> {
     Json(st.geoip.status())
+}
+
+#[derive(Deserialize)]
+pub struct GeoTestReq {
+    ip: String,
+    /// Test this source instead of the saved one.
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    ipapi_key: Option<String>,
+    #[serde(default)]
+    ipinfo_token: Option<String>,
+}
+
+pub async fn geoip_test(
+    State(st): State<St>,
+    _u: AdminUser,
+    Json(req): Json<GeoTestReq>,
+) -> Json<crate::geoip::TestResult> {
+    let mut cfg = crate::geoip::Config::from_settings(&st.settings());
+    if let Some(p) = req.provider {
+        cfg.provider = p;
+    }
+    let mask = crate::geoip::SECRET_MASK;
+    if let Some(k) = req.ipapi_key.filter(|k| k != mask) {
+        cfg.ipapi_key = k.trim().to_string();
+    }
+    if let Some(k) = req.ipinfo_token.filter(|k| k != mask) {
+        cfg.ipinfo_token = k.trim().to_string();
+    }
+    Json(crate::geoip::test(&st, &req.ip, &cfg).await)
+}
+
+pub async fn geoip_clear_cache(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<crate::geoip::GeoStatus>> {
+    crate::geoip::clear_cache(&st).await?;
+    crate::geoip::refresh_regions(&st);
+    Ok(Json(st.geoip.status()))
 }
 
 pub async fn geoip_update(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<crate::geoip::GeoStatus>> {

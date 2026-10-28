@@ -31,6 +31,127 @@ pub struct JobStatus {
     pub error: Option<String>,
     pub started_at: i64,
     pub finished_at: i64,
+    /// `migrate` or `fresh`.
+    pub mode: &'static str,
+    /// Redacted descriptions of the old and new store.
+    pub from: String,
+    pub to: String,
+}
+
+/// Settings key holding the most recent storage changes (newest first).
+pub const HISTORY_KEY: &str = "storage_history";
+const HISTORY_LEN: usize = 10;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub mode: String,
+    pub from: String,
+    pub to: String,
+    pub ok: bool,
+    pub rows: u64,
+    pub error: Option<String>,
+}
+
+pub async fn history(st: &St) -> Vec<HistoryEntry> {
+    let all = models::settings_all(&st.meta.pool).await.unwrap_or_default();
+    all.get(HISTORY_KEY).and_then(|v| serde_json::from_str(v).ok()).unwrap_or_default()
+}
+
+async fn push_history(st: &St, e: HistoryEntry) -> Result<()> {
+    let mut h = history(st).await;
+    h.insert(0, e);
+    h.truncate(HISTORY_LEN);
+    models::setting_set(&st.meta.pool, HISTORY_KEY, &serde_json::to_string(&h)?).await
+}
+
+/// Human-readable store location with the password hidden.
+pub fn describe(s: &StorageCfg) -> String {
+    match s {
+        StorageCfg::Sqlite { path } => format!("SQLite {path}"),
+        StorageCfg::Postgres { url } => format!("PostgreSQL {}", storage::redact_url(url)),
+    }
+}
+
+/// Why a connection test failed, for targeted hints in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestError {
+    Invalid,
+    Unreachable,
+    Tls,
+    Auth,
+    DbMissing,
+    Permission,
+    Other,
+}
+
+pub fn classify(e: &anyhow::Error) -> TestError {
+    for cause in e.chain() {
+        if let Some(err) = cause.downcast_ref::<sqlx::Error>() {
+            return match err {
+                sqlx::Error::Database(d) => match d.code().as_deref() {
+                    Some("28P01" | "28000") => TestError::Auth,
+                    Some("3D000") => TestError::DbMissing,
+                    Some("42501") => TestError::Permission,
+                    _ => TestError::Other,
+                },
+                sqlx::Error::Tls(_) => TestError::Tls,
+                sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut => TestError::Unreachable,
+                sqlx::Error::Configuration(_) => TestError::Invalid,
+                _ => TestError::Other,
+            };
+        }
+    }
+    let msg = format!("{e:#}");
+    if msg.contains("timed out") {
+        TestError::Unreachable
+    } else if msg.starts_with("expected postgres://") || msg.contains("is required") || msg.contains("must not") {
+        TestError::Invalid
+    } else {
+        TestError::Other
+    }
+}
+
+/// Create the database named in a PostgreSQL URL, connecting with the same
+/// credentials to the server's maintenance database. Returns false when it already existed.
+pub async fn create_pg_database(url: &str) -> Result<bool> {
+    use sqlx::Connection;
+    let mut u = reqwest::Url::parse(url.trim()).context("invalid URL")?;
+    anyhow::ensure!(matches!(u.scheme(), "postgres" | "postgresql"), "expected postgres://user:pass@host:5432/db");
+    let name = u.path().trim_start_matches('/').to_string();
+    anyhow::ensure!(
+        !name.is_empty()
+            && name.len() <= 63
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && !name.starts_with(|c: char| c.is_ascii_digit()),
+        "database name may only contain letters, digits, _ and -"
+    );
+    sqlx::any::install_default_drivers();
+    let mut last = None;
+    for maint in ["postgres", "template1"] {
+        u.set_path(&format!("/{maint}"));
+        let connect = sqlx::AnyConnection::connect(u.as_str());
+        let mut conn = match tokio::time::timeout(std::time::Duration::from_secs(8), connect).await {
+            Err(_) => anyhow::bail!("timed out connecting"),
+            Ok(Err(e)) => {
+                last = Some(e);
+                continue;
+            }
+            Ok(Ok(c)) => c,
+        };
+        let exists: i64 = sqlx::query_scalar("SELECT CAST(COUNT(*) AS BIGINT) FROM pg_database WHERE datname = $1")
+            .bind(&name)
+            .fetch_one(&mut conn)
+            .await?;
+        if exists == 0 {
+            sqlx::query(&format!("CREATE DATABASE \"{name}\"")).execute(&mut conn).await?;
+        }
+        let _ = conn.close().await;
+        return Ok(exists == 0);
+    }
+    Err(last.map(anyhow::Error::from).unwrap_or_else(|| anyhow::anyhow!("cannot connect")))
 }
 
 #[derive(Default)]
@@ -109,7 +230,14 @@ async fn begin(st: &St, target: &StorageCfg, mode: Mode, wipe: bool) -> Result<D
     {
         let mut s = st.storage_job.status.lock();
         anyhow::ensure!(s.state != "running", "a migration is already running");
-        *s = JobStatus { state: "running", started_at: now(), ..Default::default() };
+        *s = JobStatus {
+            state: "running",
+            started_at: now(),
+            mode: if mode == Mode::Migrate { "migrate" } else { "fresh" },
+            from: describe(&st.storage.read()),
+            to: describe(target),
+            ..Default::default()
+        };
     }
     let r = prepare(st, target, mode, wipe).await;
     if let Err(e) = &r {
@@ -121,10 +249,26 @@ async fn begin(st: &St, target: &StorageCfg, mode: Mode, wipe: bool) -> Result<D
                 *s = JobStatus::default();
             } else {
                 s.state = "failed";
-                s.error = Some(msg);
+                s.error = Some(msg.clone());
                 s.finished_at = now();
             }
         });
+        if !needs_confirm {
+            let s = st.storage_job.status();
+            let entry = HistoryEntry {
+                started_at: s.started_at,
+                finished_at: s.finished_at,
+                mode: s.mode.into(),
+                from: s.from,
+                to: s.to,
+                ok: false,
+                rows: 0,
+                error: Some(msg),
+            };
+            if let Err(e) = push_history(st, entry).await {
+                tracing::warn!("saving storage history: {e:#}");
+            }
+        }
     }
     r
 }
@@ -170,10 +314,7 @@ async fn finish(st: &St, target: StorageCfg, new: Db, mode: Mode) -> Result<()> 
     storage::save(&st.meta, &target).await?;
     st.mon_db.set(new);
     *st.storage.write() = target.clone();
-    let what = match &target {
-        StorageCfg::Sqlite { path } => format!("sqlite {path}"),
-        StorageCfg::Postgres { url } => format!("postgres {}", storage::redact_url(url)),
-    };
+    let what = describe(&target);
     let how = if mode == Mode::Migrate { "migrated" } else { "switched" };
     models::audit(&st.meta.pool, "storage_changed", &format!("{how} to {what}"), "").await;
     tracing::info!("monitoring store {how} to {what}");
@@ -185,9 +326,48 @@ fn end(st: &St, r: Result<()>) {
         tracing::error!("monitoring store change failed: {e:#}");
         format!("{e:#}")
     });
+    let mut done = JobStatus::default();
     st.storage_job.update(|s| {
         s.state = if error.is_some() { "failed" } else { "done" };
         s.error = error;
         s.finished_at = now();
+        done = s.clone();
     });
+    let st = st.clone();
+    tokio::spawn(async move {
+        let entry = HistoryEntry {
+            started_at: done.started_at,
+            finished_at: done.finished_at,
+            mode: done.mode.into(),
+            from: done.from,
+            to: done.to,
+            ok: done.error.is_none(),
+            rows: done.copied,
+            error: done.error,
+        };
+        if let Err(e) = push_history(&st, entry).await {
+            tracing::warn!("saving storage history: {e:#}");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn create_database_rejects_bad_names() {
+        for url in ["mysql://h/db", "postgres://u:p@h:5432/", "postgres://u:p@h/a;drop", "postgres://u:p@h/1db"] {
+            assert!(create_pg_database(url).await.is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn classifies_errors() {
+        assert_eq!(classify(&anyhow::anyhow!("timed out connecting")), TestError::Unreachable);
+        let io = sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        assert_eq!(classify(&anyhow::Error::from(io).context("connect")), TestError::Unreachable);
+        let bad = StorageCfg::Postgres { url: "mysql://x".into() }.validate().unwrap_err();
+        assert_eq!(classify(&bad), TestError::Invalid);
+    }
 }

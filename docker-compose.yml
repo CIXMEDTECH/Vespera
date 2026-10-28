@@ -10,3 +10,25 @@ services:
     # environment:
     #   TZ: Asia/Shanghai                  # 流量按天统计、告警时间使用的时区
     #   VESPERA_ADMIN_PASSWORD: change-me  # 仅首次启动生效；不设置则随机生成并打印在日志里
+    #   VESPERA_DATABASE_URL: postgres://vespera:change-me@postgres:5432/vespera?sslmode=disable  # 固定监控库，界面里不能再改
+    # depends_on:                          # 使用下面的 postgres 服务时取消注释
+    #   postgres:
+    #     condition: service_healthy
+
+  # 可选：把监控数据放到 PostgreSQL。更简单的做法是在“设置 → 系统 → 数据库”里点“迁移到 PostgreSQL”，
+  # 在“Docker 一键部署”里复制面板生成的配置（带随机密码）。详见 docs/DATABASE.md。
+  # postgres:
+  #   image: postgres:17-alpine
+  #   container_name: vespera-postgres
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: vespera
+  #     POSTGRES_PASSWORD: change-me
+  #     POSTGRES_DB: vespera
+  #   volumes:
+  #     - ./postgres:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U vespera"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpCircle, Loader2, Pencil, Plus, Terminal, Trash2 } from "lucide-react";
-import { api, type AdminNode, type AgentReleaseInfo } from "../../lib/api";
-import { bytes, date, duration, osIcon, trafficUsed } from "../../lib/format";
+import { ArrowDown, ArrowUp, ArrowUpCircle, Check, Loader2, Pencil, Plus, RotateCcw, Terminal, Trash2 } from "lucide-react";
+import { api, type AdminNode, type AgentReleaseInfo, type TrafficReset } from "../../lib/api";
+import { bytes, date, duration, trafficUsed } from "../../lib/format";
+import { osLabel } from "../../lib/os";
+import { OsLogo } from "../../components/OsLogo";
 import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { live, useLive } from "../../lib/live";
@@ -160,7 +162,10 @@ export default function Nodes() {
                     <td className="hidden px-3 text-xs md:table-cell">
                       {n.os ? (
                         <>
-                          <div>{osIcon(n.os)}</div>
+                          <div className="inline-flex items-center gap-1.5">
+                            <OsLogo os={n.os} className="size-3.5" />
+                            {osLabel(n.os)}
+                          </div>
                           <div className="flex items-center gap-1.5 text-faint">
                             {n.agent_version}
                             {n.upgrade_available &&
@@ -229,7 +234,10 @@ function UpgradeLine({ u }: { u: NonNullable<AdminNode["upgrade"]> }) {
       </div>
     );
   return u.ok ? (
-    <div className="mt-0.5 text-[11px] text-ok">✓ {u.version}</div>
+    <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-ok">
+      <Check className="size-3" />
+      {u.version}
+    </div>
   ) : (
     <div className="mt-0.5 max-w-[220px] truncate text-[11px] text-bad" title={u.message}>
       {t("Upgrade failed")}: {u.message}
@@ -252,7 +260,10 @@ interface Draft {
   auto_renew: boolean;
   traffic_limit_gb: number;
   traffic_limit_type: string;
+  traffic_reset: TrafficReset;
   traffic_reset_day: number;
+  traffic_reset_days: number;
+  traffic_persist: boolean;
 }
 
 function toDraft(n: AdminNode | null): Draft {
@@ -271,7 +282,10 @@ function toDraft(n: AdminNode | null): Draft {
     auto_renew: n?.auto_renew ?? false,
     traffic_limit_gb: n ? Math.round((n.traffic_limit / GB) * 100) / 100 : 0,
     traffic_limit_type: n?.traffic_limit_type ?? "sum",
+    traffic_reset: n?.traffic_reset ?? "none",
     traffic_reset_day: n?.traffic_reset_day ?? 1,
+    traffic_reset_days: n?.traffic_reset_days ?? 30,
+    traffic_persist: n?.traffic_persist ?? false,
   };
 }
 
@@ -300,7 +314,10 @@ function NodeEditor({ node, onClose, onSaved }: { node: AdminNode | null; onClos
       auto_renew: d.auto_renew,
       traffic_limit: Math.round((Number(d.traffic_limit_gb) || 0) * GB),
       traffic_limit_type: d.traffic_limit_type,
+      traffic_reset: d.traffic_reset,
       traffic_reset_day: Number(d.traffic_reset_day) || 1,
+      traffic_reset_days: Number(d.traffic_reset_days) || 30,
+      traffic_persist: d.traffic_persist,
     };
     try {
       const saved = node ? await api.put<AdminNode>(`/api/admin/nodes/${node.id}`, body) : await api.post<AdminNode>("/api/admin/nodes", body);
@@ -391,25 +408,140 @@ function NodeEditor({ node, onClose, onSaved }: { node: AdminNode | null; onClos
         </div>
       )}
       {tab === "traffic" && (
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <Field label={t("Limit (GB, 0 = unlimited)")}>
-            <Input type="number" min={0} value={d.traffic_limit_gb} onChange={(e) => set("traffic_limit_gb", Number(e.target.value))} />
-          </Field>
-          <Field label={t("Reset day")}>
-            <Input type="number" min={1} max={31} value={d.traffic_reset_day} onChange={(e) => set("traffic_reset_day", Number(e.target.value))} />
-          </Field>
-          <Field label={t("Traffic accounting")} className="sm:col-span-2">
-            <Select value={d.traffic_limit_type} onChange={(e) => set("traffic_limit_type", e.target.value)}>
-              <option value="sum">{t("Upload + download")}</option>
-              <option value="max">{t("Max of up/down")}</option>
-              <option value="min">{t("Min of up/down")}</option>
-              <option value="up">{t("Upload only")}</option>
-              <option value="down">{t("Download only")}</option>
-            </Select>
-          </Field>
+        <div className="space-y-4">
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Field label={t("Reset schedule")} className="sm:col-span-2">
+              <Select value={d.traffic_reset} onChange={(e) => set("traffic_reset", e.target.value as TrafficReset)}>
+                <option value="none">{t("Never (default)")}</option>
+                <option value="monthly">{t("On a day of every month")}</option>
+                <option value="days">{t("Every N days")}</option>
+              </Select>
+            </Field>
+            {d.traffic_reset === "monthly" && (
+              <Field label={t("Reset day")} hint={t("Days past the end of a month reset on its last day.")}>
+                <Input type="number" min={1} max={31} value={d.traffic_reset_day} onChange={(e) => set("traffic_reset_day", Number(e.target.value))} />
+              </Field>
+            )}
+            {d.traffic_reset === "days" && (
+              <Field label={t("Period (days)")} hint={t("Counted from the start of the current period.")}>
+                <Input type="number" min={1} max={3650} value={d.traffic_reset_days} onChange={(e) => set("traffic_reset_days", Number(e.target.value))} />
+              </Field>
+            )}
+            <div className="space-y-1.5 sm:col-span-2">
+              <Switch checked={d.traffic_persist} onChange={(v) => set("traffic_persist", v)} label={t("Keep counting across reboots")} />
+              <p className="text-xs text-faint">
+                {t("Off: the figure matches the system's network interface counters and starts over when the server reboots. On: traffic keeps adding up until the next reset.")}
+              </p>
+            </div>
+            <Field label={t("Limit (GB, 0 = unlimited)")}>
+              <Input type="number" min={0} value={d.traffic_limit_gb} onChange={(e) => set("traffic_limit_gb", Number(e.target.value))} />
+            </Field>
+            <Field label={t("Traffic accounting")}>
+              <Select value={d.traffic_limit_type} onChange={(e) => set("traffic_limit_type", e.target.value)}>
+                <option value="sum">{t("Upload + download")}</option>
+                <option value="max">{t("Max of up/down")}</option>
+                <option value="min">{t("Min of up/down")}</option>
+                <option value="up">{t("Upload only")}</option>
+                <option value="down">{t("Download only")}</option>
+              </Select>
+            </Field>
+          </div>
+          {node && <TrafficTools node={node} />}
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Current period figures with manual reset and calibration. */
+function TrafficTools({ node }: { node: AdminNode }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [calibrating, setCalibrating] = useState(false);
+  const [rx, setRx] = useState(() => String(Math.round((node.cycle_rx / GB) * 100) / 100));
+  const [tx, setTx] = useState(() => String(Math.round((node.cycle_tx / GB) * 100) / 100));
+  const [since, setSince] = useState(() => (node.period_at ? date(node.period_at) : ""));
+  const [busy, setBusy] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["admin-nodes"] });
+  const reset = async () => {
+    const ok = await confirm({
+      title: t("Reset traffic now?"),
+      body: t("The current period ends and counting starts again from zero."),
+      confirmText: t("Reset now"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.post(`/api/admin/nodes/${node.id}/traffic/reset`);
+      toast(t("Traffic reset"));
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  const calibrate = async () => {
+    setBusy(true);
+    try {
+      const at = since ? Math.floor(new Date(`${since}T00:00:00`).getTime() / 1000) : undefined;
+      await api.post(`/api/admin/nodes/${node.id}/traffic/calibrate`, {
+        rx: Math.round((Number(rx) || 0) * GB),
+        tx: Math.round((Number(tx) || 0) * GB),
+        period_at: at && at !== node.period_at ? at : undefined,
+      });
+      toast(t("Saved"));
+      setCalibrating(false);
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-lg border border-line bg-panel-2 p-3.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-muted">{t("Current period")}</span>
+        <span className="num inline-flex items-center gap-1">
+          <ArrowUp className="size-3 text-info" />
+          {bytes(node.cycle_tx)}
+        </span>
+        <span className="num inline-flex items-center gap-1">
+          <ArrowDown className="size-3 text-ok" />
+          {bytes(node.cycle_rx)}
+        </span>
+        {node.period_at > 0 && <span className="text-faint">{t("Since {date}", { date: date(node.period_at) })}</span>}
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => setCalibrating(!calibrating)}>
+          {t("Calibrate")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={reset}>
+          <RotateCcw className="size-3.5" />
+          {t("Reset now")}
+        </Button>
+      </div>
+      {calibrating && (
+        <div className="mt-3 space-y-2.5 border-t border-line pt-3">
+          <p className="text-faint">{t("Enter the figures from your provider's control panel. Saved immediately, separately from the form.")}</p>
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <Field label={t("Upload (GB)")}>
+              <Input type="number" min={0} step="0.01" value={tx} onChange={(e) => setTx(e.target.value)} />
+            </Field>
+            <Field label={t("Download (GB)")}>
+              <Input type="number" min={0} step="0.01" value={rx} onChange={(e) => setRx(e.target.value)} />
+            </Field>
+            <Field label={t("Period started")}>
+              <Input type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+            </Field>
+          </div>
+          <Button size="sm" variant="primary" loading={busy} onClick={calibrate}>
+            {t("Apply")}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 

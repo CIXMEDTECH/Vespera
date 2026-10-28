@@ -32,7 +32,25 @@ struct Args {
     /// Emit a fake SSH login every N seconds per agent (0 = never)
     #[arg(long, default_value_t = 0)]
     ssh_every: u64,
+    /// Vary OS names and public IPs per agent and start with non-zero
+    /// since-boot traffic counters, for trying out the web UI
+    #[arg(long)]
+    varied: bool,
 }
+
+/// (OS string, public IPv4) pairs used with `--varied`.
+const VARIED: &[(&str, &str)] = &[
+    ("Debian GNU/Linux 12 (bookworm)", "45.32.0.1"),
+    ("Ubuntu 24.04.1 LTS", "133.242.0.1"),
+    ("Alpine Linux v3.20", "1.1.1.1"),
+    ("Rocky Linux 9.4 (Blue Onyx)", "85.214.0.1"),
+    ("Arch Linux", "139.162.0.1"),
+    ("CentOS Stream 9", "103.152.0.1"),
+    ("Proxmox VE 8.2", "51.15.0.1"),
+    ("OpenWrt 23.05.3", "203.80.96.1"),
+    ("Fedora Linux 40 (Server Edition)", "8.8.8.8"),
+    ("AlmaLinux 9.4", "185.199.108.1"),
+];
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
@@ -91,19 +109,20 @@ async fn agent(args: &Args, i: usize, sent: &AtomicU64) -> Result<()> {
         cpu_name: "Bench CPU".into(),
         cpu_cores: 4,
         arch: "x86_64".into(),
-        os: "BenchOS".into(),
+        os: if args.varied { VARIED[i % VARIED.len()].0.into() } else { "BenchOS".into() },
         kernel: "6.0".into(),
         virtualization: "kvm".into(),
         mem_total: 8 * GIB,
         swap_total: GIB,
         disk_total: 100 * GIB,
-        ipv4: Some(format!("198.51.100.{}", i % 250 + 1)),
+        ipv4: Some(if args.varied { VARIED[i % VARIED.len()].1.into() } else { format!("198.51.100.{}", i % 250 + 1) }),
         ipv6: None,
         boot_time: now_ms() / 1000 - 86400,
     })))
     .await?;
     let mut tick = tokio::time::interval(Duration::from_secs_f64(args.interval));
-    let (mut rx_total, mut tx_total) = (0u64, 0u64);
+    let base = if args.varied { (i as u64 + 1) * 37 * GIB } else { 0 };
+    let (mut rx_total, mut tx_total) = (base, base / 3);
     let started = Instant::now();
     let mut last_ssh = Instant::now();
     loop {

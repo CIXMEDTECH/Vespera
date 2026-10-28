@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/cidmex/Vespera-Agent)。
 
-> 当前为 **beta** 版本（`0.1.0-beta.3`），接口和数据结构可能还会调整。
+> 当前为 **beta** 版本（`0.1.0-beta.4`），接口和数据结构可能还会调整。
 
 ## 特性
 
@@ -12,13 +12,13 @@
 - **延迟监测**：支持 ICMP、TCP、HTTP 三种探测。探测由各 Agent 在本地调度，面板只在任务变更时下发任务列表。
 - **告警通知**：节点离线/恢复、负载阈值、到期提醒、流量超额、SSH 登录、SSH 暴力破解、后台登录，以及流量日报/周报/月报。可推送到 Telegram、Webhook 或 SMTP 邮件，消息模板可以自定义。
 - **Agent 自动更新**：面板每小时检查一次 GitHub Releases，发现新版本后推送给各 Agent（默认开启，也可以在后台手动升级）。Agent 校验 SHA256 后替换自身并重启。
-- **GeoIP**：使用离线的 DB-IP 国家库（自动下载，每月更新），节点显示国旗，SSH 和后台登录的来源 IP 显示归属地，IP 不会发给任何第三方。
+- **GeoIP**：默认使用离线的 DB-IP 国家库（自动下载，每月更新），也可以改用 MaxMind GeoLite2，或者 ip-api.com、geojs.io、ipinfo.io 等在线服务。节点显示国旗，SSH 和后台登录的来源 IP 显示归属地。默认不会把 IP 发给第三方，只有选择在线服务时才会发送。设置页可以手动输入 IP 测试查询结果。
 - **主题与前台自定义**：可以上传 zip 主题包替换前台页面（见 [主题开发](docs/THEME.md)），也可以自定义主题色、站点图标、`<head>`/`<body>` 代码和默认布局；访客能看到哪些字段（价格、流量、IP）可以单独控制。还可以开启“私有站点”，整站需要登录才能访问。
-- **流量与计费**：按月统计流量，支持自定义重置日和 5 种计算方式；可记录价格、计费周期、到期时间和自动续期。
+- **流量与计费**：流量直接取自系统网卡计数器，默认不重置，与 `ip -s link` 看到的数值一致；可以按节点设置每月某日或每 N 天重置、重启后继续累计（持久化）、手动重置和按服务商数值校准，支持 5 种计算方式。可记录价格、计费周期、到期时间和自动续期。
 - **公开状态页**：首页无需登录即可访问，单个节点可设为隐藏；SSH 记录只有管理员能看到，IP 默认也只对管理员可见。
 - **安全**：密码用 argon2id 存储；支持 TOTP 两步验证；登录失败会限流；有审计日志；跨站请求会被拦截。
 - **部署简单**：单个静态二进制，前端已内嵌，Docker 镜像约 10 MB。首次登录后有设置向导，可以选择监控数据库和数据保留时间。
-- **存储分离**：用户、节点、规则等元信息固定存放在本地 SQLite；监控数据可以选内置 SQLite 或 PostgreSQL，并能在设置里在线迁移。
+- **存储分离**：用户、节点、规则等元信息固定存放在本地 SQLite；监控数据可以选内置 SQLite 或 PostgreSQL，并能在设置里在线迁移。接入 PostgreSQL 时，面板可以从表单生成连接串、生成 Docker 部署配置并一键建库，见 [数据库](docs/DATABASE.md)。
 
 ### 性能设计
 
@@ -53,12 +53,14 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 
 | 标签 | 含义 |
 |---|---|
-| `beta` | 最新的 beta 版本（beta 期间请使用这个） |
-| `0.1.0-beta.3` | 固定到某个具体版本 |
-| `rc` | 最新的候选版本（发布 rc 后才有） |
+| `beta` | 最新发布的版本，包括 beta、rc 和正式版。beta 期间请使用这个 |
+| `0.1.0-beta.4` | 固定到某个具体版本，每次发版都会有 |
+| `rc` | 最新的 rc 或正式版（发布 rc 后才有） |
 | `latest`、`0.1` | 最新正式版（第一个正式版发布后才有） |
 | `edge` | main 分支的最新构建，可能不稳定 |
 | `sha-<commit>` | main 分支上某次提交的构建 |
+
+`beta` 和 `rc` 也会跟随更新的正式版，所以一直使用 `beta` 不会停在旧版本上。
 
 镜像同时提供 `linux/amd64` 和 `linux/arm64` 两种架构。
 
@@ -110,7 +112,7 @@ status.example.com {
 }
 ```
 
-面板只信任来自内网或本机地址的 `X-Real-IP` / `X-Forwarded-For`。在 **设置 → 面板地址** 里填好对外访问的 URL，生成的 Agent 安装命令就会使用这个地址。
+面板只信任来自内网或本机地址的 `X-Real-IP` / `X-Forwarded-For`。在 **设置 → 系统 → 站点 → 面板地址** 里填好对外访问的 URL，生成的 Agent 安装命令就会使用这个地址。
 
 ## SSH 登录监控
 
@@ -123,7 +125,7 @@ status.example.com {
 
 - **版本检查**：面板每小时请求一次 `api.github.com/repos/cidmex/Vespera-Agent/releases`，按渠道挑选最新版本。`beta` 渠道包含预发布版本，`stable` 渠道只看正式版。
 - **推送升级**：开启自动更新时，面板会把升级指令推送给版本较旧的 Agent；也可以在节点列表里点“升级”或“全部升级”。
-- **加速下载**：二进制下载会走“设置 → 下载加速前缀”。校验和优先直接从 GitHub 获取，因此加速镜像无法同时篡改二进制和校验和。
+- **加速下载**：二进制下载会走“设置 → 系统 → Agent → 下载加速前缀”。校验和优先直接从 GitHub 获取，因此加速镜像无法同时篡改二进制和校验和。
 - **Agent 端**：Agent 校验 SHA256 后原子替换自身，并用原来的参数重新启动。启动时加上 `--disable-auto-update`，Agent 就会拒绝面板的升级指令。
 - **beta.1 的旧安装**：beta.1 的 systemd 服务把安装目录设成了只读，没法自我升级。重新运行一次安装命令即可，节点 Token 和配置会保留。
 
@@ -131,7 +133,9 @@ status.example.com {
 
 - **数据来源**：首次启动时，面板会自动下载 [DB-IP](https://db-ip.com) 的免费国家库（约 4 MB，CC BY 4.0 许可），保存到 `data/geoip/`，此后每 30 天更新一次。前台页脚会按许可要求显示署名。
 - **改用 MaxMind**：把 GeoLite2-Country 文件放到 `data/geoip/custom.mmdb`，面板会优先使用它。
-- **关闭**：在“设置 → GeoIP”里可以关闭这项功能。
+- **关闭**：在“设置 → 系统 → GeoIP”里可以关闭这项功能。
+- **其他数据源**：同一页面可以改用 MaxMind GeoLite2（填写免费账户 ID 和 License Key 后自动下载），或者 ip-api.com、geojs.io、ipinfo.io 在线服务。在线服务会收到被查询的 IP，结果在本地缓存 7 天；默认在在线服务出结果之前和查询失败时回退到 DB-IP 离线库。
+- **测试**：页面底部可以输入任意 IP，直接查看所选数据源返回的国家、城市、ASN 和原始响应，未保存的配置也能测试。
 
 ## 数据存储
 
@@ -140,16 +144,21 @@ status.example.com {
 - **元信息库**：用户、会话、节点、延迟任务、通知渠道、告警规则、设置和审计日志。固定为数据目录下的 SQLite 文件 `vespera.db`。
 - **监控库**：分钟/小时聚合指标、延迟记录、每日流量和 SSH 记录。默认是数据目录下的 `metrics.db`，也可以选 PostgreSQL。
 
-在 **设置 → 数据存储** 里可以更换监控库。选“迁移”会把全部历史复制到新库，复制期间暂停写入，新数据先缓存在内存里，切换后补写，不会丢失；选“直接使用新库”则不复制，旧数据留在原来的库里。
+在 **设置 → 系统 → 数据库** 里可以查看两个库的大小和各表行数，把监控库迁移到 PostgreSQL 或 SQLite，并查看迁移记录。接入 PostgreSQL 的三种方式（表单生成连接串、Docker 一键部署、直接粘贴）、常见错误和旧版本升级说明见 [docs/DATABASE.md](docs/DATABASE.md)。
 
-**从 beta.2 升级**
+## 流量统计
 
-- 使用 SQLite 的安装：监控数据继续留在原来的 `vespera.db` 里，不需要任何操作。想拆分出来，可以在设置里迁移到 `metrics.db`。
-- 使用 PostgreSQL 的安装（设置了 `VESPERA_DATABASE_URL`）：首次启动 beta.3 时，面板会把用户、节点、规则等元信息复制到本地 `vespera.db`，监控数据继续留在 PostgreSQL。请确认数据目录已经挂载持久卷。
+- **数据来源**：Agent 读取系统网卡计数器（`/proc/net/dev`，默认排除 `lo`、`docker`、`veth` 等虚拟网卡，可以用安装参数 `--nic-include` / `--nic-exclude` 调整）。安装 Agent 之前、本次开机以来的流量也会计入。
+- **默认不重置**：显示值与系统计数一致，服务器重启后系统计数归零，显示值也随之归零。
+- **持久化**：在节点的“流量”设置里开启“重启后继续累计”，重启后数值接着累加，面板重启也不会丢失。
+- **重置周期**：可以设为每月某日或每 N 天；也可以随时手动重置，或者按服务商后台的数值校准当前周期。
+- 每日流量单独记录，用于流量日报/周报/月报和历史图表，不受重置影响。
+
+**从 beta.3 升级**：所有节点改为“不重置”，升级后的第一次上报会以系统网卡计数作为起点。需要按月重置的节点请在节点设置里重新选择。
 
 ## 数据保留
 
-保留时间可以在设置向导或 **设置 → 数据保留** 里修改，有“轻量 / 标准 / 长期”三个预设，也可以逐项自定义。下表是“标准”预设，也是默认值：
+保留时间可以在设置向导或 **设置 → 系统 → 数据库** 里修改，有“轻量 / 标准 / 长期”三个预设，也可以逐项自定义。下表是“标准”预设，也是默认值：
 
 | 数据 | 保留时长 |
 |---|---|
@@ -180,11 +189,13 @@ cargo run -p vespera-bench --release -- -e ws://127.0.0.1:25880 --tokens <token1
 # 冒烟测试（设置 VESPERA_DATABASE_URL 可以测试 PostgreSQL）
 cargo build --workspace && bash scripts/smoke.sh
 
-# 发版：确认 Cargo.toml 和 web/package.json 的版本号一致后打 tag 推送，Actions 会构建镜像并创建 Release
+# 发版：改好 Cargo.toml 和 web/package.json 的版本号合并到 main 即可自动发版；也可以手动打 tag 推送
 bash scripts/release.sh
 ```
 
 也可以在 GitHub Actions 里手动运行 “Docker image” 工作流并勾选 `release`，效果相同。
+
+第三方素材：国旗图标来自 [country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons)（MIT，许可证随构建产物附在 `flags/LICENSE.txt`），操作系统图标来自 [Simple Icons](https://simpleicons.org)（CC0）。
 
 目录结构：
 
@@ -194,16 +205,19 @@ crates/vespera-server   面板：axum + sqlx(Any) + 内嵌前端
 crates/vespera-bench    Agent 模拟器
 web/                    React + Vite + Tailwind + uPlot
 docs/THEME.md           主题开发文档
+docs/DATABASE.md        数据库与 PostgreSQL 接入
 examples/theme-minimal  最小示例主题
 ```
 
 ## 版本与发布
 
-版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.2`。
+版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.4`。
 
-1. 修改 `Cargo.toml` 里的版本号并提交。
-2. 打标签并推送：`git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1`。
-3. GitHub Actions 会校验标签与 `Cargo.toml` 的版本号是否一致，构建双架构镜像推送到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 等后缀的会标记为预发布。
+1. 同时修改 `Cargo.toml` 和 `web/package.json` 里的版本号。
+2. 合并到 main。Docker 工作流发现这个版本还没有 `v<版本号>` 标签时，会自动打标签、构建双架构镜像推送到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 后缀的标记为预发布。
+3. 也可以手动打标签推送（`bash scripts/release.sh`），或者在 Actions 里手动运行 “Docker image” 并勾选 `release`。
+
+镜像标签的规则见上面的“镜像标签”一节，具体计算在 `scripts/channel-tags.py` 里。
 
 修改 `crates/vespera-proto` 后，需要在 Agent 仓库运行 `scripts/sync-proto.sh` 同步。协议的兼容规则写在 `vespera-proto/src/lib.rs` 开头，要点如下：
 

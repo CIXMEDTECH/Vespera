@@ -22,7 +22,7 @@ export function Logo({ className }: { className?: string }) {
 export function SiteFooter() {
   const site = useSite();
   return (
-    <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-8 text-[11px] text-faint">
+    <footer className="mx-auto flex max-w-[88rem] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-8 text-[11px] text-faint">
       <span>
         Powered by{" "}
         <a href="https://github.com/cidmex/Vespera" target="_blank" rel="noopener" className="hover:text-muted">
@@ -30,11 +30,11 @@ export function SiteFooter() {
         </a>{" "}
         {site.data?.version}
       </span>
-      {site.data?.geoip_attribution && (
-        <a href="https://db-ip.com" target="_blank" rel="noopener" className="hover:text-muted">
-          IP Geolocation by DB-IP
+      {(site.data?.geoip_credits ?? []).map((c) => (
+        <a key={c.name} href={c.url} target="_blank" rel="noopener" className="hover:text-muted">
+          IP Geolocation by {c.name}
         </a>
-      )}
+      ))}
     </footer>
   );
 }
@@ -139,7 +139,7 @@ export function TopBar() {
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
       <ConnectingBar />
-      <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
         <Link to="/" className="flex min-w-0 items-center gap-2.5">
           <Logo />
           <span className="truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>

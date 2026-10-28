@@ -50,7 +50,11 @@ pub struct Baseline {
     pub rx: i64,
     pub tx: i64,
     pub boot: i64,
-    pub last_seen: i64,
+    /// `None` keeps the stored value (the node has not reported since the panel started).
+    pub last_seen: Option<i64>,
+    pub acc: (i64, i64),
+    pub base: (i64, i64),
+    pub period_at: i64,
 }
 
 pub enum WriteOp {
@@ -165,12 +169,18 @@ async fn flush_baselines(pool: &AnyPool, baselines: &[Baseline]) -> Result<()> {
     let mut tx = pool.begin().await?;
     for b in baselines {
         sqlx::query(
-            "UPDATE nodes SET traffic_rx_base=$1, traffic_tx_base=$2, traffic_boot=$3, last_seen=$4 WHERE id=$5",
+            "UPDATE nodes SET traffic_rx_base=$1, traffic_tx_base=$2, traffic_boot=$3, last_seen=COALESCE($4, last_seen), traffic_acc_rx=$5, \
+             traffic_acc_tx=$6, traffic_base_rx=$7, traffic_base_tx=$8, traffic_period_at=$9 WHERE id=$10",
         )
         .bind(b.rx)
         .bind(b.tx)
         .bind(b.boot)
         .bind(b.last_seen)
+        .bind(b.acc.0)
+        .bind(b.acc.1)
+        .bind(b.base.0)
+        .bind(b.base.1)
+        .bind(b.period_at)
         .bind(b.node_id)
         .execute(&mut *tx)
         .await?;

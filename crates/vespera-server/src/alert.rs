@@ -105,6 +105,15 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
             tokio::select! {
                 ev = rx.recv() => {
                     let Some(ev) = ev else { return };
+                    // Online GeoIP services answer asynchronously; give them a moment.
+                    let ip = match &ev {
+                        AlertEvent::SshLogin(_, x) => Some(x.ip.clone()),
+                        AlertEvent::AdminLogin { ip, .. } => Some(ip.clone()),
+                        _ => None,
+                    };
+                    if let Some(ip) = ip {
+                        e.st.geoip.warm(&e.st.http, &ip, Duration::from_secs(2)).await;
+                    }
                     e.on_event(ev);
                 }
                 _ = fast.tick() => e.tick_fast(),
@@ -117,6 +126,10 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
 
 fn fmt_time(ts: i64) -> String {
     Local.timestamp_opt(ts, 0).single().map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()
+}
+
+fn fmt_date(ts: i64) -> String {
+    Local.timestamp_opt(ts, 0).single().map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
 fn fmt_duration(secs: i64) -> String {
@@ -584,7 +597,8 @@ impl Engine {
     async fn tick_slow(&mut self) {
         let t = now();
         let rules = self.rules();
-        let nodes: Vec<_> = self.st.hub.with(|m| m.values().map(|l| (l.node.clone(), l.cycle_traffic())).collect());
+        let nodes: Vec<_> =
+            self.st.hub.with(|m| m.values().map(|l| (l.node.clone(), (l.cycle_traffic(), l.period_at()))).collect());
 
         // Auto-renew expired nodes.
         for (n, _) in &nodes {
@@ -649,16 +663,16 @@ impl Engine {
                 }
                 "traffic" => {
                     let percent = rule.f64("percent", 80.0).clamp(1.0, 1000.0);
-                    for (n, (rx, tx)) in &nodes {
+                    for (n, ((rx, tx), period_at)) in &nodes {
                         if !rule.applies(n.id) || n.traffic_limit <= 0 {
                             continue;
                         }
                         let used = traffic::used(&n.traffic_limit_type, *rx, *tx);
                         let pct = used as f64 / n.traffic_limit as f64 * 100.0;
-                        let cycle = traffic::cycle_start_now(n.traffic_reset_day);
                         let st = self.state.entry((row.id, n.id)).or_default();
-                        if st.marker != cycle {
-                            st.marker = cycle;
+                        // Re-arm when a new period starts.
+                        if st.marker != *period_at {
+                            st.marker = *period_at;
                             st.active = false;
                         }
                         if pct < percent || st.active {
@@ -674,7 +688,7 @@ impl Engine {
                                 ("used", fmt_bytes(used)),
                                 ("limit", fmt_bytes(n.traffic_limit)),
                                 ("percent", format!("{pct:.1}%")),
-                                ("cycle_start", cycle.to_string()),
+                                ("cycle_start", fmt_date(*period_at)),
                             ],
                             json!({"used": used, "limit": n.traffic_limit, "percent": pct}),
                         );

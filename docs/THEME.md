@@ -67,7 +67,7 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`theme` |
+| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`geoip_credits`（需要署名的 IP 数据源，`[{name, url}]`）、`home_cards`、`offline_position`、`card_ping_chart`、`theme` |
 | `GET /api/public/theme` | 当前主题的 `short`、`version`，以及合并了默认值之后的 `config` |
 | `GET /api/public/nodes` | 节点列表：名称、分组、标签、系统信息、`region`（国家代码）、计费和流量字段（受设置控制，可能不返回）、`ipv4`/`ipv6`（仅在开启“访客可见 IP”时返回） |
 | `GET /api/public/nodes/{uuid}/metrics?range=live\|1h\|6h\|24h\|7d\|30d\|1y` | 历史数据，列式格式：`ts[]`、`cpu[]`、`mem[]`、`net_rx[]` 等 |
@@ -94,13 +94,14 @@ index.html           必需，入口；所有未命中文件的路径都会回�
         "disk": 1, "disk_total": 2, "rx": 1000, "tx": 2000, "rx_total": 1, "tx_total": 2,
         "load": [0.1, 0.2, 0.3], "tcp": 10, "udp": 2, "procs": 100, "uptime": 3600
       },
-      "cycle_rx": 1, "cycle_tx": 2
+      "cycle_rx": 1, "cycle_tx": 2, "period_at": 1700000000
     }
   }
 }
 ```
 
 - 网络速率 `rx`、`tx` 的单位是字节/秒。
-- `cycle_rx`、`cycle_tx` 是本计费周期的流量；关闭“访客可见流量”后不会出现。
+- `cycle_rx`、`cycle_tx` 是当前统计周期的流量，`period_at` 是周期开始的时间（Unix 秒）；关闭“访客可见流量”后这三个字段都不会出现。节点默认不重置流量，此时周期从本次开机算起；开启持久化后，从面板第一次收到上报时的那次开机算起。节点的重置方式见 `/api/public/nodes` 里的 `traffic_reset`（`none`、`monthly`、`days`）。
+- `rx_total`、`tx_total` 是系统网卡计数器的原始值，服务器重启后归零。
 - `meta` 一变化，说明节点资料（名称、排序、系统信息等）有更新，应重新请求 `/api/public/nodes`。
 - 节点离线时没有 `r` 字段。

@@ -27,8 +27,36 @@ function precompress(): Plugin {
   };
 }
 
+/** Country flags (country-flag-icons, MIT) served as /flags/XX.svg and loaded only when shown. */
+function flags(): Plugin {
+  const dir = "node_modules/country-flag-icons/3x2";
+  return {
+    name: "vespera-flags",
+    configureServer(server) {
+      server.middlewares.use("/flags", (req, res, next) => {
+        const m = /^\/([A-Z]{2})\.svg$/.exec(req.url ?? "");
+        if (!m) return next();
+        try {
+          res.setHeader("content-type", "image/svg+xml");
+          res.end(readFileSync(join(dir, `${m[1]}.svg`)));
+        } catch {
+          res.statusCode = 404;
+          res.end();
+        }
+      });
+    },
+    generateBundle() {
+      for (const f of readdirSync(dir)) {
+        if (/^[A-Z]{2}\.svg$/.test(f)) this.emitFile({ type: "asset", fileName: `flags/${f}`, source: readFileSync(join(dir, f)) });
+      }
+      // MIT: the license travels with the files.
+      this.emitFile({ type: "asset", fileName: "flags/LICENSE.txt", source: readFileSync("node_modules/country-flag-icons/LICENSE") });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress()],
+  plugins: [react(), tailwindcss(), flags(), precompress()],
   server: {
     proxy: {
       "/api": { target: "http://127.0.0.1:25880", ws: true },

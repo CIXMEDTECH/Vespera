@@ -1,17 +1,20 @@
 name: Docker image
 
-# Tags:
-#   v0.1.0-beta.1  -> :0.1.0-beta.1  :beta            (+ GitHub pre-release)
-#   v0.1.0-rc.1    -> :0.1.0-rc.1    :rc              (+ GitHub pre-release)
-#   v0.1.0         -> :0.1.0  :0.1   :latest          (+ GitHub release)
-#   push to main   -> :edge   :sha-<short>
-# Moving tags (:beta, :rc, :0.1, :latest) only move when the release is the
-# highest version of its channel, so re-running an old release never moves them back.
-# :latest only ever points at a stable release.
+# Image tags:
+#   :0.1.0-beta.4, :0.1.0-rc.1, :0.1.0   every release, fixed to that version
+#   :beta     newest release of any kind (beta, rc or stable)
+#   :rc       newest rc or stable release
+#   :latest   newest stable release (exists once the first stable release is out)
+#   :0.1      newest stable 0.1.x release
+#   :edge     newest build of main;  :sha-<short>  a build of one main commit
+# A moving tag only moves when the release is the newest of what it follows, so
+# re-running an old release never moves it back.
 #
-# Releasing: push a v* tag (scripts/release.sh), or run this workflow by hand
-# with "release" ticked, which tags the Cargo.toml version first.
-# The tag must equal [workspace.package] version in Cargo.toml (without the leading "v").
+# Releasing: bump [workspace.package] version in Cargo.toml (and web/package.json)
+# and merge to main. A push to main whose version has no v<version> tag yet tags
+# it and publishes the release in the same run. Pushing a v* tag yourself
+# (scripts/release.sh) or running this workflow by hand with "release" ticked
+# works too. The tag always equals the Cargo.toml version, without the leading "v".
 
 on:
   push:
@@ -55,11 +58,13 @@ jobs:
               echo "::error::tag v$TAG does not match Cargo.toml version $VERSION"
               exit 1
             fi
-          elif [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.release }}" = true ]; then
+          elif { [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.release }}" = true ]; } \
+            || { [ "$GITHUB_REF" = refs/heads/main ] && ! git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; }; then
             if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
               echo "::error::tag v$VERSION already exists; bump the version in Cargo.toml first"
               exit 1
             fi
+            echo "Releasing v$VERSION (no tag for this version yet)"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "v$VERSION" -m "v$VERSION"
@@ -73,40 +78,24 @@ jobs:
             PRERELEASE=false
             CHANNEL=latest
           fi
-          # Moving tags follow the highest version of their own channel (stable, beta, rc),
-          # by semver precedence.
-          HIGHEST=$(git tag -l 'v*' | python3 -c '
-          import re, sys
-          channel = sys.argv[1]
-          def parse(v):
-              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$", v.strip())
-              if not m:
-                  return None
-              pre = m.group(4)
-              if (pre.split(".")[0] if pre else "latest") != channel:
-                  return None
-              core = tuple(int(x) for x in m.group(1, 2, 3))
-              ids = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in (pre or "").split(".") if p)
-              return core + ids
-          tags = [t for t in sys.stdin.read().split() if parse(t) is not None]
-          print(max(tags, key=parse).lstrip("v") if tags else "")
-          ' "$CHANNEL")
-          IS_HIGHEST=false
-          if [ "$IS_TAG" = true ] && [ "$HIGHEST" = "$VERSION" ]; then
-            IS_HIGHEST=true
+          # Each moving tag follows the newest release that is at least as stable as
+          # it asks for (scripts/channel-tags.py); print the ones this version gets.
+          MOVING=""
+          if [ "$IS_TAG" = true ]; then
+            MOVING=$(git tag -l 'v*' | python3 scripts/channel-tags.py "$VERSION" | paste -sd, -)
           fi
           {
             echo "version=$VERSION"
             echo "version_minor=$(echo "$VERSION" | cut -d. -f1,2)"
             echo "is_tag=$IS_TAG"
-            echo "is_highest=$IS_HIGHEST"
+            echo "moving=$MOVING"
             echo "prerelease=$PRERELEASE"
             echo "channel=$CHANNEL"
             echo "sha=${GITHUB_SHA::7}"
             echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vespera"
           } >> "$GITHUB_OUTPUT"
-          echo "Version $VERSION (tag=$IS_TAG highest=$IS_HIGHEST prerelease=$PRERELEASE channel=$CHANNEL)"
+          echo "Version $VERSION (tag=$IS_TAG prerelease=$PRERELEASE moving tags: ${MOVING:-none})"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -123,8 +112,10 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ steps.v.outputs.version }},enable=${{ steps.v.outputs.is_tag }}
-            type=raw,value=${{ steps.v.outputs.channel }},enable=${{ steps.v.outputs.is_highest }}
-            type=raw,value=${{ steps.v.outputs.version_minor }},enable=${{ steps.v.outputs.is_highest == 'true' && steps.v.outputs.prerelease == 'false' }}
+            type=raw,value=beta,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',beta,') }}
+            type=raw,value=rc,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',rc,') }}
+            type=raw,value=latest,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',latest,') }}
+            type=raw,value=${{ steps.v.outputs.version_minor }},enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',minor,') }}
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/main' }}
           labels: |
@@ -155,4 +146,4 @@ jobs:
             ```bash
             docker pull ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
             ```
-            Or use `${{ steps.v.outputs.image }}:${{ steps.v.outputs.channel }}` in `docker-compose.yml`.
+            Or follow a channel in `docker-compose.yml`: `${{ steps.v.outputs.image }}:${{ steps.v.outputs.prerelease == 'true' && steps.v.outputs.channel || 'latest' }}`.

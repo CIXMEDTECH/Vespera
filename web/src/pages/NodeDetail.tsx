@@ -3,11 +3,13 @@ import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { api, type MetricSeries, type PingResponse } from "../lib/api";
-import { bytes, date, duration, osIcon, pct, speed, trafficUsed } from "../lib/format";
+import { bytes, date, duration, pct, speed, trafficUsed } from "../lib/format";
+import { osLabel } from "../lib/os";
+import { OsLogo } from "../components/OsLogo";
 import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { nodeStatus, useLive } from "../lib/live";
-import { TimeChart } from "../components/Chart";
+import { PALETTE, TimeChart } from "../components/Chart";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
 import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs } from "../components/ui";
@@ -15,8 +17,6 @@ import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs 
 type Range = "live" | "1h" | "6h" | "24h" | "7d" | "30d";
 
 const RANGE_DAYS: Record<Range, number> = { live: 0, "1h": 0, "6h": 0, "24h": 1, "7d": 7, "30d": 30 };
-
-const PALETTE = ["#f0a92e", "#5b8def", "#34c486", "#e5636b", "#a77bf3", "#2fb9c9", "#d9739e", "#8fb339"];
 
 export default function NodeDetail() {
   const { uuid = "" } = useParams();
@@ -87,9 +87,12 @@ export default function NodeDetail() {
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <StatusDot state={status} />
-          <RegionFlag code={node.region} withCode />
+          <RegionFlag code={node.region} size="md" withCode fallback />
           <h1 className="text-xl font-semibold tracking-tight">{node.name}</h1>
-          <Badge>{osIcon(node.os)}</Badge>
+          <Badge>
+            <OsLogo os={node.os} className="size-3" />
+            {osLabel(node.os)}
+          </Badge>
           {node.group && <Badge tone="info">{node.group}</Badge>}
           {node.tags.map((tag) => (
             <Badge key={tag} tone="accent">

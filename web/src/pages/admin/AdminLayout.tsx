@@ -1,7 +1,8 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, Bell, ExternalLink, LogOut, Palette, Server, Settings as Cog, UserRound } from "lucide-react";
+import { ChevronRight, ExternalLink, LogOut, Menu, X } from "lucide-react";
 import { api, type SetupInfo } from "../../lib/api";
 import { useMe, useSite } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -11,15 +12,20 @@ import { IconButton, Spinner, cx } from "../../components/ui";
 import Nodes from "./Nodes";
 import PingTasks from "./PingTasks";
 import Alerts from "./Alerts";
-import SettingsPage from "./Settings";
 import Setup from "./Setup";
 import AccountPage from "./Account";
 import ThemesPage from "./Themes";
+import AuditPage from "./Audit";
+import AboutPage from "./About";
+import SiteSettings from "./settings/Site";
+import AppearanceSettings from "./settings/Appearance";
+import AgentSettings from "./settings/Agent";
+import DatabaseSettings from "./settings/Database";
+import GeoIpSettings from "./settings/GeoIp";
+import { MENU, matches, type MenuItem } from "./menu";
 
 export default function AdminLayout() {
-  const { t } = useI18n();
   const me = useMe();
-  const site = useSite();
   const nav = useNavigate();
   const qc = useQueryClient();
   const loc = useLocation();
@@ -46,79 +52,20 @@ export default function AdminLayout() {
     nav("/");
   };
 
-  const items = [
-    { to: "/admin", label: t("Nodes"), icon: Server, end: true },
-    { to: "/admin/ping", label: t("Ping tasks"), icon: Activity },
-    { to: "/admin/alerts", label: t("Notifications"), icon: Bell },
-    { to: "/admin/themes", label: t("Themes"), icon: Palette },
-    { to: "/admin/settings", label: t("Settings"), icon: Cog },
-    { to: "/admin/account", label: t("Account"), icon: UserRound },
-  ];
-
   return (
     <div className="min-h-screen lg:flex">
-      <aside className="sticky top-0 z-30 border-b border-line bg-panel lg:h-screen lg:w-56 lg:shrink-0 lg:border-r lg:border-b-0">
-        <div className="flex h-14 items-center gap-2.5 px-4">
-          <Logo />
-          <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
-          <div className="ml-auto flex items-center lg:hidden">
-            <ThemeLangButtons />
-            <IconButton onClick={logout} title={t("Logout")}>
-              <LogOut className="size-4" />
-            </IconButton>
-          </div>
-        </div>
-        <nav className="flex gap-1 overflow-x-auto px-3 pb-2 lg:flex-col lg:px-3 lg:pb-0">
-          {items.map((it) => (
-            <NavLink
-              key={it.to}
-              to={it.to}
-              end={it.end}
-              className={({ isActive }) =>
-                cx(
-                  "relative flex h-9 shrink-0 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
-                  isActive ? "font-medium text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId="admin-nav"
-                      className="absolute inset-0 rounded-md bg-panel-2 ring-1 ring-line"
-                      transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                    />
-                  )}
-                  <it.icon className="relative size-4" />
-                  <span className="relative">{it.label}</span>
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="absolute right-0 bottom-0 left-0 hidden border-t border-line p-3 lg:block">
-          <a href="/" className="flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg">
-            <ExternalLink className="size-3.5" />
-            {t("View site")}
-          </a>
-          <div className="mt-1 flex items-center gap-1">
-            <span className="truncate px-2 text-xs text-faint">{me.data.username}</span>
-            <div className="ml-auto flex">
-              <ThemeLangButtons />
-              <IconButton onClick={logout} title={t("Logout")}>
-                <LogOut className="size-4" />
-              </IconButton>
-            </div>
-          </div>
-        </div>
+      <aside className="sticky top-0 z-30 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel lg:flex">
+        <SidebarBrand />
+        <SideNav />
+        <SidebarFooter username={me.data.username} onLogout={logout} />
       </aside>
+      <MobileBar username={me.data.username} onLogout={logout} />
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               // Sub-pages of a section (e.g. /admin/alerts/ssh) animate on their own.
-              key={loc.pathname.split("/")[2] ?? ""}
+              key={loc.pathname.split("/").slice(2, loc.pathname.startsWith("/admin/settings") ? 4 : 3).join("/")}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
@@ -130,8 +77,15 @@ export default function AdminLayout() {
                 <Route path="ssh" element={<Navigate to="/admin/alerts/ssh" replace />} />
                 <Route path="alerts/*" element={<Alerts />} />
                 <Route path="themes" element={<ThemesPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="account" element={<AccountPage />} />
+                <Route path="settings" element={<Navigate to="/admin/settings/site" replace />} />
+                <Route path="settings/site" element={<SiteSettings />} />
+                <Route path="settings/appearance" element={<AppearanceSettings />} />
+                <Route path="settings/agent" element={<AgentSettings />} />
+                <Route path="settings/database" element={<DatabaseSettings />} />
+                <Route path="settings/geoip" element={<GeoIpSettings />} />
+                <Route path="account/*" element={<AccountPage />} />
+                <Route path="audit" element={<AuditPage />} />
+                <Route path="about" element={<AboutPage />} />
                 <Route path="*" element={<Navigate to="/admin" replace />} />
               </Routes>
             </motion.div>
@@ -139,6 +93,194 @@ export default function AdminLayout() {
         </div>
       </main>
     </div>
+  );
+}
+
+function SidebarBrand() {
+  const site = useSite();
+  return (
+    <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
+      <Logo />
+      <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
+    </div>
+  );
+}
+
+function SidebarFooter({ username, onLogout }: { username: string; onLogout: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="shrink-0 border-t border-line p-3">
+      <a href="/" className="flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg">
+        <ExternalLink className="size-3.5" />
+        {t("View site")}
+      </a>
+      <div className="mt-1 flex items-center gap-1">
+        <span className="truncate px-2 text-xs text-faint">{username}</span>
+        <div className="ml-auto flex">
+          <ThemeLangButtons />
+          <IconButton onClick={onLogout} title={t("Logout")}>
+            <LogOut className="size-4" />
+          </IconButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Two-level navigation; a group opens while one of its pages is shown. */
+function SideNav({ onNavigate }: { onNavigate?: () => void }) {
+  const loc = useLocation();
+  const top = MENU.filter((m) => !m.bottom);
+  const bottom = MENU.filter((m) => m.bottom);
+  return (
+    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
+      <div className="space-y-0.5">
+        {top.map((m) => (m.children ? <NavGroup key={m.label} item={m} path={loc.pathname} onNavigate={onNavigate} /> : <NavItem key={m.to} item={m} onNavigate={onNavigate} />))}
+      </div>
+      <div className="mt-auto space-y-0.5 pt-3">
+        {bottom.map((m) => (
+          <NavItem key={m.to} item={m} onNavigate={onNavigate} />
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolean; onNavigate?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <NavLink
+      to={item.to}
+      end={item.end}
+      onClick={onNavigate}
+      className={({ isActive }) =>
+        cx(
+          "relative flex h-9 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
+          nested && "h-8 pl-9 text-[13px]",
+          isActive ? "font-medium text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
+        )
+      }
+    >
+      {({ isActive }) => (
+        <>
+          {isActive && (
+            <motion.span
+              layoutId="admin-nav"
+              className="absolute inset-0 rounded-md bg-panel-2 ring-1 ring-line"
+              transition={{ type: "spring", stiffness: 500, damping: 40 }}
+            />
+          )}
+          {!nested && <item.icon className="relative size-4" />}
+          <span className="relative">{t(item.label)}</span>
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+function NavGroup({ item, path, onNavigate }: { item: MenuItem; path: string; onNavigate?: () => void }) {
+  const { t } = useI18n();
+  const active = matches(item, path);
+  const [open, setOpen] = useState(active);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className={cx(
+          "flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
+          active ? "text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
+        )}
+      >
+        <item.icon className="size-4" />
+        <span className={cx(active && "font-medium")}>{t(item.label)}</span>
+        <motion.span animate={{ rotate: open ? 90 : 0 }} transition={{ duration: 0.15 }} className="ml-auto inline-flex text-faint">
+          <ChevronRight className="size-3.5" />
+        </motion.span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="relative overflow-hidden"
+          >
+            <span className="absolute top-1 bottom-1 left-[1.3rem] w-px bg-line" />
+            <div className="space-y-0.5 py-0.5">
+              {item.children!.map((c) => (
+                <NavItem key={c.to} item={c} nested onNavigate={onNavigate} />
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** Top bar with a drawer for the navigation below the `lg` breakpoint. */
+function MobileBar({ username, onLogout }: { username: string; onLogout: () => void }) {
+  const { t } = useI18n();
+  const site = useSite();
+  const loc = useLocation();
+  const [open, setOpen] = useState(false);
+  const current = MENU.flatMap((m) => m.children ?? [m]).find((m) => matches(m, loc.pathname));
+  useEffect(() => {
+    document.body.style.overflow = open ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open]);
+  return (
+    <>
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-panel/90 px-3 backdrop-blur lg:hidden">
+        <IconButton onClick={() => setOpen(true)} title={t("Menu")}>
+          <Menu className="size-5" />
+        </IconButton>
+        <Logo className="size-6" />
+        <span className="min-w-0 truncate text-sm font-semibold">{current ? t(current.label) : (site.data?.site_name ?? "Vespera")}</span>
+        <div className="ml-auto flex items-center">
+          <ThemeLangButtons />
+        </div>
+      </header>
+      <AnimatePresence>
+        {open && (
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <motion.div
+              className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+              onClick={() => setOpen(false)}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+            />
+            <motion.aside
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ type: "spring", stiffness: 420, damping: 40 }}
+              className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-panel shadow-2xl"
+            >
+              <div className="flex items-center pr-2">
+                <div className="min-w-0 flex-1">
+                  <SidebarBrand />
+                </div>
+                <IconButton onClick={() => setOpen(false)} title={t("Close")}>
+                  <X className="size-4" />
+                </IconButton>
+              </div>
+              <SideNav onNavigate={() => setOpen(false)} />
+              <SidebarFooter username={username} onLogout={onLogout} />
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 

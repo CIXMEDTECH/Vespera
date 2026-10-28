@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
+import { Route, Routes } from "react-router";
 import { ShieldCheck } from "lucide-react";
 import { api } from "../../lib/api";
 import { ago, dateTime } from "../../lib/format";
@@ -21,14 +22,29 @@ interface SessionRow {
 export default function AccountPage() {
   const { t } = useI18n();
   return (
-    <>
-      <PageHeader title={t("Account")} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <PasswordCard />
-        <TotpCard />
-      </div>
-      <SessionsCard />
-    </>
+    <Routes>
+      <Route
+        index
+        element={
+          <>
+            <PageHeader title={t("Account")} />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <PasswordCard />
+              <TotpCard />
+            </div>
+          </>
+        }
+      />
+      <Route
+        path="sessions"
+        element={
+          <>
+            <PageHeader title={t("Sessions")} sub={t("Devices signed in to this account.")} />
+            <SessionsCard />
+          </>
+        }
+      />
+    </Routes>
   );
 }
 
@@ -183,7 +199,7 @@ function SessionsCard() {
     qc.invalidateQueries({ queryKey: ["sessions"] });
   };
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHeader title={t("Sessions")} />
       <div className="divide-y divide-line">
         {(sessions.data ?? []).map((s) => (

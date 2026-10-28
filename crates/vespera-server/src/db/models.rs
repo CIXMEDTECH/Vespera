@@ -51,6 +51,18 @@ pub struct Node {
     pub traffic_boot: i64,
     pub last_seen: Option<i64>,
     pub created_at: i64,
+    /// `none`, `monthly` (on `traffic_reset_day`) or `days` (every `traffic_reset_days`).
+    pub traffic_reset: String,
+    pub traffic_reset_days: i64,
+    /// Keep counting across reboots instead of following the system counters.
+    pub traffic_persist: i64,
+    /// Everything counted so far; never decreases.
+    pub traffic_acc_rx: i64,
+    pub traffic_acc_tx: i64,
+    /// `traffic_acc_*` at the start of the current period.
+    pub traffic_base_rx: i64,
+    pub traffic_base_tx: i64,
+    pub traffic_period_at: i64,
 }
 
 impl Node {
@@ -77,7 +89,10 @@ pub struct NodeEdit {
     pub auto_renew: bool,
     pub traffic_limit: i64,
     pub traffic_limit_type: String,
+    pub traffic_reset: String,
     pub traffic_reset_day: i64,
+    pub traffic_reset_days: i64,
+    pub traffic_persist: bool,
 }
 
 impl NodeEdit {
@@ -91,7 +106,11 @@ impl NodeEdit {
         if !["sum", "max", "min", "up", "down"].contains(&self.traffic_limit_type.as_str()) {
             self.traffic_limit_type = "sum".into();
         }
+        if !["none", "monthly", "days"].contains(&self.traffic_reset.as_str()) {
+            self.traffic_reset = "none".into();
+        }
         self.traffic_reset_day = self.traffic_reset_day.clamp(1, 31);
+        self.traffic_reset_days = if self.traffic_reset_days <= 0 { 30 } else { self.traffic_reset_days.min(3650) };
         self.traffic_limit = self.traffic_limit.max(0);
     }
 }
@@ -107,8 +126,9 @@ pub async fn node_get(pool: &AnyPool, id: i64) -> Result<Option<Node>> {
 pub async fn node_insert(pool: &AnyPool, e: &NodeEdit, uuid: &str, token: &str) -> Result<Node> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO nodes (uuid, token, name, group_name, tags, weight, hidden, remark, public_remark, price, currency, \
-         billing_cycle, expired_at, auto_renew, traffic_limit, traffic_limit_type, traffic_reset_day, created_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id",
+         billing_cycle, expired_at, auto_renew, traffic_limit, traffic_limit_type, traffic_reset_day, created_at, \
+         traffic_reset, traffic_reset_days, traffic_persist, traffic_period_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id",
     )
     .bind(uuid)
     .bind(token)
@@ -128,6 +148,10 @@ pub async fn node_insert(pool: &AnyPool, e: &NodeEdit, uuid: &str, token: &str) 
     .bind(&e.traffic_limit_type)
     .bind(e.traffic_reset_day)
     .bind(now())
+    .bind(&e.traffic_reset)
+    .bind(e.traffic_reset_days)
+    .bind(e.traffic_persist as i64)
+    .bind(now())
     .fetch_one(pool)
     .await?;
     Ok(node_get(pool, id).await?.expect("inserted node"))
@@ -137,7 +161,7 @@ pub async fn node_update(pool: &AnyPool, id: i64, e: &NodeEdit) -> Result<bool> 
     let r = sqlx::query(
         "UPDATE nodes SET name=$1, group_name=$2, tags=$3, weight=$4, hidden=$5, remark=$6, public_remark=$7, price=$8, \
          currency=$9, billing_cycle=$10, expired_at=$11, auto_renew=$12, traffic_limit=$13, traffic_limit_type=$14, \
-         traffic_reset_day=$15 WHERE id=$16",
+         traffic_reset_day=$15, traffic_reset=$16, traffic_reset_days=$17, traffic_persist=$18 WHERE id=$19",
     )
     .bind(&e.name)
     .bind(&e.group_name)
@@ -154,6 +178,9 @@ pub async fn node_update(pool: &AnyPool, id: i64, e: &NodeEdit) -> Result<bool> 
     .bind(e.traffic_limit)
     .bind(&e.traffic_limit_type)
     .bind(e.traffic_reset_day)
+    .bind(&e.traffic_reset)
+    .bind(e.traffic_reset_days)
+    .bind(e.traffic_persist as i64)
     .bind(id)
     .execute(pool)
     .await?;
@@ -700,17 +727,6 @@ pub async fn audit_list(pool: &AnyPool, limit: i64) -> Result<Vec<AuditRow>> {
 // ---------------------------------------------------------------------------
 // traffic
 // ---------------------------------------------------------------------------
-
-/// Sum of traffic since `since_day` (yyyymmdd) per node.
-pub async fn traffic_since(pool: &AnyPool, since_day: i64) -> Result<HashMap<i64, (i64, i64)>> {
-    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT node_id, CAST(SUM(rx) AS BIGINT), CAST(SUM(tx) AS BIGINT) FROM traffic_daily WHERE day >= $1 GROUP BY node_id",
-    )
-    .bind(since_day)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().map(|(n, rx, tx)| (n, (rx, tx))).collect())
-}
 
 /// Traffic per node between two `yyyymmdd` days, inclusive.
 pub async fn traffic_between(pool: &AnyPool, from_day: i64, to_day: i64) -> Result<HashMap<i64, (i64, i64)>> {

@@ -46,6 +46,12 @@ export interface SiteInfo {
   default_view: "cards" | "table";
   logo_version: number;
   geoip_attribution: boolean;
+  /** Data sources the footer must credit. */
+  geoip_credits: { name: string; url: string }[];
+  /** Summary items shown on the home page by default. */
+  home_cards: HomeCard[];
+  offline_position: "last" | "first" | "keep";
+  card_ping_chart: boolean;
   theme: string;
   /** Days of metric history kept. */
   history_days: number;
@@ -79,6 +85,7 @@ export interface PublicNode {
   traffic_limit?: number;
   traffic_limit_type?: string;
   traffic_reset_day?: number;
+  traffic_reset?: TrafficReset;
   has_ipv4: boolean;
   has_ipv6: boolean;
   ipv4?: string;
@@ -118,8 +125,14 @@ export interface AdminNode {
   traffic_limit: number;
   traffic_limit_type: string;
   traffic_reset_day: number;
+  traffic_reset: TrafficReset;
+  traffic_reset_days: number;
+  traffic_persist: boolean;
+  /** Traffic in the current period. */
   cycle_rx: number;
   cycle_tx: number;
+  /** When the current period started (unix seconds; 0 before the first report). */
+  period_at: number;
   region: string | null;
   can_upgrade: boolean;
   upgrade_available: boolean;
@@ -139,13 +152,42 @@ export interface AgentReleaseInfo {
   repo: string;
 }
 
+export type HomeCard = "time" | "online" | "regions" | "traffic" | "speed";
+export const HOME_CARDS: HomeCard[] = ["time", "online", "regions", "traffic", "speed"];
+
+export type TrafficReset = "none" | "monthly" | "days";
+
+export type GeoProvider = "dbip" | "maxmind" | "ipapi" | "geojs" | "ipinfo";
+
 export interface GeoStatus {
   enabled: boolean;
+  provider: GeoProvider;
   loaded: boolean;
+  /** Offline database in use. */
   source: string;
   database_type: string;
   build_epoch: number;
+  cached: number;
   error: string | null;
+}
+
+export interface GeoInfo {
+  country: string | null;
+  country_name: string | null;
+  region: string | null;
+  city: string | null;
+  asn: string | null;
+  org: string | null;
+  source: string;
+}
+
+export interface GeoTestResult {
+  ok: boolean;
+  info: GeoInfo | null;
+  raw: unknown;
+  ms: number;
+  error: string | null;
+  not_public: boolean;
 }
 
 export interface ThemeConfigItem {
@@ -258,6 +300,16 @@ export interface Settings {
   show_traffic: boolean;
   default_view: "cards" | "table";
   geoip_enabled: boolean;
+  geoip_provider: GeoProvider;
+  geoip_fallback: boolean;
+  geoip_maxmind_account: string;
+  /** Stored secrets come back masked; sending the mask keeps them. */
+  geoip_maxmind_key: string;
+  geoip_ipapi_key: string;
+  geoip_ipinfo_token: string;
+  home_cards: HomeCard[];
+  offline_position: "last" | "first" | "keep";
+  card_ping_chart: boolean;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
   active_theme: string;
@@ -286,7 +338,35 @@ export interface StorageJob {
   error: string | null;
   started_at: number;
   finished_at: number;
+  mode: "migrate" | "fresh" | "";
+  from: string;
+  to: string;
 }
+
+export interface StorageHistoryEntry {
+  started_at: number;
+  finished_at: number;
+  mode: "migrate" | "fresh";
+  from: string;
+  to: string;
+  ok: boolean;
+  rows: number;
+  error: string | null;
+}
+
+export interface StorageStats {
+  meta_path: string;
+  meta_size: number;
+  mon_kind: "sqlite" | "postgres";
+  mon_size: number;
+  /** Monitoring tables live in the metadata file (pre-beta.3 installs). */
+  mon_is_meta: boolean;
+  tables: { name: string; rows: number }[];
+}
+
+export type StorageTestCode = "invalid" | "unreachable" | "tls" | "auth" | "db_missing" | "permission" | "other";
+
+export type StorageTestResult = { ok: true; kind: string } | { ok: false; code: StorageTestCode; error: string };
 
 export interface StorageInfo {
   /** Current monitoring store (PostgreSQL password hidden). */
@@ -295,6 +375,8 @@ export interface StorageInfo {
   locked: boolean;
   kind: "sqlite" | "postgres";
   job: StorageJob;
+  /** Most recent changes, newest first (absent from the setup endpoint). */
+  history?: StorageHistoryEntry[];
 }
 
 export interface SetupInfo extends StorageInfo {

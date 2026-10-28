@@ -1,7 +1,7 @@
 {
   "name": "vespera-web",
   "private": true,
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,12 +10,14 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.80.0",
+    "country-flag-icons": "^1.5.19",
     "lucide-react": "^0.511.0",
     "motion": "^12.43.0",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router": "^7.6.0",
+    "simple-icons": "^15.22.0",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
