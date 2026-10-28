@@ -58,7 +58,7 @@ export function Clock() {
   const locale = lang === "zh" ? "zh-CN" : "en";
   return (
     <div className="text-right">
-      <div className="num text-2xl font-semibold tracking-tight sm:text-3xl">
+      <div className="num text-xl font-semibold tracking-tight sm:text-2xl">
         {now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
       </div>
       <div className="mt-0.5 text-xs text-muted">
@@ -86,7 +86,7 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
         ) : (
           dash
         )}
-        <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-panel-2">
+        <div className="mt-2 h-1 overflow-hidden rounded-full bg-panel-2">
           <div
             className="h-full rounded-full bg-ok transition-[width] duration-700"
             style={{ width: `${data.total ? (data.online / data.total) * 100 : 0}%` }}
@@ -97,7 +97,7 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
     regions: (
       <Tile key="regions" icon={<Globe2 className="size-4" />} label={t("Regions")}>
         {data.regions.length}
-        <div className="mt-2 flex h-4 items-center gap-1 overflow-hidden">
+        <div className="mt-1.5 flex h-4 items-center gap-1 overflow-hidden">
           {data.regions.slice(0, 8).map((r) => (
             <RegionFlag key={r} code={r} />
           ))}
@@ -130,19 +130,19 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
 
 function Tile({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
   return (
-    <div className="bg-panel px-4 py-4 sm:px-5 sm:py-5">
+    <div className="bg-panel px-4 py-3 sm:px-5 sm:py-3.5">
       <div className="flex items-center gap-2 text-xs text-muted">
         <span className="inline-flex size-6 items-center justify-center rounded-md bg-accent/10 text-accent">{icon}</span>
         {label}
       </div>
-      <div className="num mt-3 text-2xl leading-none font-semibold tracking-tight">{children}</div>
+      <div className="num mt-2 text-2xl leading-none font-semibold tracking-tight">{children}</div>
     </div>
   );
 }
 
 function UpDown({ up, down, format }: { up: number; down: number; format: (v: number) => string }) {
   return (
-    <div className="flex flex-col gap-1.5 text-lg sm:text-xl">
+    <div className="flex flex-col gap-1 text-lg">
       <span className="inline-flex items-center gap-1.5">
         <ArrowUp className="size-4 text-info" />
         <AnimatedNumber value={up} format={format} />

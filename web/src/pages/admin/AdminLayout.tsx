@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, ExternalLink, LogOut, Menu, X } from "lucide-react";
+import { ChevronRight, LogOut, Menu, X } from "lucide-react";
 import { api, type SetupInfo } from "../../lib/api";
 import { useMe, useSite } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -97,12 +97,13 @@ export default function AdminLayout() {
 }
 
 function SidebarBrand() {
+  const { t } = useI18n();
   const site = useSite();
   return (
-    <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
+    <a href="/" title={t("View site")} className="flex h-14 shrink-0 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
       <Logo />
       <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
-    </div>
+    </a>
   );
 }
 
@@ -110,11 +111,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
   const { t } = useI18n();
   return (
     <div className="shrink-0 border-t border-line p-3">
-      <a href="/" className="flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg">
-        <ExternalLink className="size-3.5" />
-        {t("View site")}
-      </a>
-      <div className="mt-1 flex items-center gap-1">
+      <div className="flex items-center gap-1">
         <span className="truncate px-2 text-xs text-faint">{username}</span>
         <div className="ml-auto flex">
           <ThemeLangButtons />
@@ -243,7 +240,9 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
         <IconButton onClick={() => setOpen(true)} title={t("Menu")}>
           <Menu className="size-5" />
         </IconButton>
-        <Logo className="size-6" />
+        <a href="/" title={t("View site")} className="shrink-0">
+          <Logo className="size-6" />
+        </a>
         <span className="min-w-0 truncate text-sm font-semibold">{current ? t(current.label) : (site.data?.site_name ?? "Vespera")}</span>
         <div className="ml-auto flex items-center">
           <ThemeLangButtons />

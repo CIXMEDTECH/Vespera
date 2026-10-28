@@ -22,7 +22,7 @@ export function Logo({ className }: { className?: string }) {
 export function SiteFooter() {
   const site = useSite();
   return (
-    <footer className="mx-auto flex max-w-[88rem] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-8 text-[11px] text-faint">
+    <footer className="mx-auto flex max-w-[88rem] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-6 text-[11px] text-faint">
       <span>
         Powered by{" "}
         <a href="https://github.com/cidmex/Vespera" target="_blank" rel="noopener" className="hover:text-muted">

@@ -1,5 +1,6 @@
-//! Online IP lookup services. Each sends the queried IP to a third party, so
-//! they are only used when chosen in the settings.
+//! Online IP lookup services, for sources that publish no database. Each sends
+//! the queried IP to a third party, so they are only used when chosen in the
+//! settings.
 
 use std::time::Duration;
 
@@ -12,7 +13,6 @@ use super::GeoInfo;
 pub enum Provider {
     IpApi,
     GeoJs,
-    IpInfo,
 }
 
 impl Provider {
@@ -20,7 +20,6 @@ impl Provider {
         match s {
             "ipapi" => Some(Self::IpApi),
             "geojs" => Some(Self::GeoJs),
-            "ipinfo" => Some(Self::IpInfo),
             _ => None,
         }
     }
@@ -29,7 +28,6 @@ impl Provider {
         match self {
             Self::IpApi => "ipapi",
             Self::GeoJs => "geojs",
-            Self::IpInfo => "ipinfo",
         }
     }
 
@@ -38,7 +36,6 @@ impl Provider {
         match (self, keyed) {
             // Free ip-api.com allows 45 requests per minute.
             (Self::IpApi, false) => Duration::from_millis(1500),
-            (Self::IpInfo, false) => Duration::from_millis(1000),
             _ => Duration::from_millis(250),
         }
     }
@@ -49,8 +46,6 @@ impl Provider {
             Self::IpApi if key.is_empty() => format!("http://ip-api.com/json/{ip}?fields={FIELDS}"),
             Self::IpApi => format!("https://pro.ip-api.com/json/{ip}?fields={FIELDS}&key={key}"),
             Self::GeoJs => format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
-            Self::IpInfo if key.is_empty() => format!("https://ipinfo.io/{ip}/json"),
-            Self::IpInfo => format!("https://api.ipinfo.io/lite/{ip}?token={key}"),
         }
     }
 
@@ -98,24 +93,6 @@ impl Provider {
                 org: str_of(v, &["organization_name", "organization"]),
                 source: self.id().into(),
             },
-            Self::IpInfo => {
-                if v.get("bogon").and_then(Value::as_bool) == Some(true) {
-                    anyhow::bail!("ipinfo.io: not a public address");
-                }
-                let (asn, org) = split_as(v["org"].as_str().unwrap_or_default());
-                // The lite API names the country `country_code`; the free API puts the code in `country`.
-                let country = code(v["country_code"].as_str()).or_else(|| code(v["country"].as_str()));
-                let name = v["country_code"].is_string().then(|| str_of(v, &["country"])).flatten();
-                GeoInfo {
-                    country,
-                    country_name: name,
-                    region: str_of(v, &["region"]),
-                    city: str_of(v, &["city"]),
-                    asn: str_of(v, &["asn"]).or(asn),
-                    org: str_of(v, &["as_name"]).or(org),
-                    source: self.id().into(),
-                }
-            }
         };
         // Anycast and some cloud ranges have no country; keep the network details anyway.
         Ok(info)
@@ -168,19 +145,5 @@ mod tests {
         let anycast = json!({"asn": 13335, "ip": "2606:4700:4700::1111", "organization_name": "Cloudflare, Inc."});
         let g = Provider::GeoJs.parse_response(&anycast).unwrap();
         assert_eq!((g.country, g.org.as_deref()), (None, Some("Cloudflare, Inc.")));
-    }
-
-    #[test]
-    fn ipinfo_both_apis() {
-        let free = json!({"ip": "1.1.1.1", "city": "Brisbane", "region": "Queensland", "country": "AU",
-            "org": "AS13335 Cloudflare, Inc."});
-        let g = Provider::IpInfo.parse_response(&free).unwrap();
-        assert_eq!((g.country.as_deref(), g.country_name.as_deref()), (Some("AU"), None));
-        assert_eq!(g.org.as_deref(), Some("Cloudflare, Inc."));
-        let lite = json!({"ip": "1.1.1.1", "asn": "AS13335", "as_name": "Cloudflare, Inc.",
-            "country_code": "AU", "country": "Australia"});
-        let g = Provider::IpInfo.parse_response(&lite).unwrap();
-        assert_eq!((g.country.as_deref(), g.country_name.as_deref()), (Some("AU"), Some("Australia")));
-        assert!(Provider::IpInfo.parse_response(&json!({"ip": "10.0.0.1", "bogon": true})).is_err());
     }
 }

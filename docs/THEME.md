@@ -67,7 +67,7 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`geoip_credits`（需要署名的 IP 数据源，`[{name, url}]`）、`home_cards`、`offline_position`、`card_ping_chart`、`theme` |
+| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`geoip_credits`（需要署名的 IP 数据源，`[{name, url}]`）、`home_cards`、`offline_position`、`card_ping_chart`、`card_metrics`（默认主题节点卡片显示的项目）、`theme` |
 | `GET /api/public/theme` | 当前主题的 `short`、`version`，以及合并了默认值之后的 `config` |
 | `GET /api/public/nodes` | 节点列表：名称、分组、标签、系统信息、`region`（国家代码）、计费和流量字段（受设置控制，可能不返回）、`ipv4`/`ipv6`（仅在开启“访客可见 IP”时返回） |
 | `GET /api/public/nodes/{uuid}/metrics?range=live\|1h\|6h\|24h\|7d\|30d\|1y` | 历史数据，列式格式：`ts[]`、`cpu[]`、`mem[]`、`net_rx[]` 等 |

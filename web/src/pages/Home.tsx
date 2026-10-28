@@ -80,11 +80,11 @@ export default function Home() {
   return (
     <div className="min-h-screen">
       <TopBar />
-      <main className="mx-auto max-w-[88rem] px-4 pt-8 pb-16 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[88rem] px-4 pt-5 pb-8 sm:px-6 lg:px-8">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{site.data?.site_name ?? "Vespera"}</h1>
-            {description && <p className="mt-1.5 max-w-2xl text-sm text-muted">{description}</p>}
+            <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{site.data?.site_name ?? "Vespera"}</h1>
+            {description && <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p>}
           </div>
           <div className="flex items-end gap-2">
             {cards.includes("time") && <Clock />}
@@ -92,11 +92,11 @@ export default function Home() {
           </div>
         </section>
 
-        <div className="mt-6">
+        <div className="mt-4">
           <SummaryGrid cards={cards} data={summary} />
         </div>
 
-        <div className="mt-8 flex flex-wrap items-center gap-2">
+        <div className="mt-5 flex flex-wrap items-center gap-2">
           <Tabs
             value={group}
             onChange={setGroup}
@@ -138,7 +138,7 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-3">
           {nodes.isLoading ? (
             <CardsSkeleton />
           ) : list.length === 0 ? (
@@ -151,7 +151,7 @@ export default function Home() {
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={view} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
                 {view === "cards" ? (
-                  <div className="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
+                  <div className="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-3">
                     <AnimatePresence mode="popLayout">
                       {shown.map((n, i) => (
                         <motion.div
@@ -167,6 +167,7 @@ export default function Home() {
                             live={live.nodes[n.uuid]}
                             history={live.history[n.uuid]}
                             status={nodeStatus(live, n.uuid, now)}
+                            metrics={site.data?.card_metrics}
                             onPing={site.data?.card_ping_chart === false ? undefined : () => setPing(n)}
                           />
                         </motion.div>
@@ -209,9 +210,9 @@ function arrange(nodes: PublicNode[], live: LiveState, sort: Sort, offline: "las
 
 function CardsSkeleton() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-3">
       {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="rounded-2xl border border-line bg-panel p-5">
+        <div key={i} className="rounded-2xl border border-line bg-panel p-4">
           <Skeleton className="h-5 w-2/3" />
           <Skeleton className="mt-4 h-3 w-1/2" />
           <div className="mt-5 space-y-4">

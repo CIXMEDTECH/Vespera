@@ -12,11 +12,11 @@ import { OptionCard } from "../StorageForms";
 import { Section, SettingsForm, type Setter } from "./SettingsForm";
 
 const PROVIDERS: { id: GeoProvider; name: string; online: boolean; hint: string }[] = [
-  { id: "dbip", name: "DB-IP Lite", online: false, hint: "Free offline database, downloaded automatically and refreshed monthly." },
-  { id: "maxmind", name: "MaxMind GeoLite2", online: false, hint: "Offline database downloaded with your free MaxMind account." },
+  { id: "dbip", name: "DB-IP Lite", online: false, hint: "Country database, no account needed." },
+  { id: "maxmind", name: "MaxMind GeoLite2", online: false, hint: "Country database from a public mirror; a MaxMind license key downloads it from MaxMind instead." },
+  { id: "ipinfo", name: "IPinfo Lite", online: false, hint: "Country and ASN database; needs a free ipinfo.io token." },
   { id: "ipapi", name: "ip-api.com", online: true, hint: "Free for non-commercial use, 45 lookups per minute over HTTP. A key enables HTTPS." },
   { id: "geojs", name: "geojs.io", online: true, hint: "Free over HTTPS, no key needed." },
-  { id: "ipinfo", name: "ipinfo.io", online: true, hint: "50,000 free lookups per month; a token raises the limits." },
 ];
 
 export default function GeoIpSettings() {
@@ -46,7 +46,8 @@ function ProviderSection({ d, set }: { d: Settings; set: Setter }) {
         <>
           <div className="space-y-2 sm:col-span-2">
             <div className="text-xs font-medium text-muted">{t("Offline databases")}</div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <p className="text-xs text-faint">{t("Downloaded to the panel and refreshed monthly. Lookups never leave the server.")}</p>
+            <div className="grid gap-2 sm:grid-cols-3">
               {PROVIDERS.filter((p) => !p.online).map((p) => (
                 <OptionCard
                   key={p.id}
@@ -59,8 +60,9 @@ function ProviderSection({ d, set }: { d: Settings; set: Setter }) {
                 </OptionCard>
               ))}
             </div>
-            <div className="pt-1 text-xs font-medium text-muted">{t("Online services")}</div>
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="pt-2 text-xs font-medium text-muted">{t("Online services")}</div>
+            <p className="text-xs text-faint">{t("These services publish no database, so each address is sent to them.")}</p>
+            <div className="grid gap-2 sm:grid-cols-2">
               {PROVIDERS.filter((p) => p.online).map((p) => (
                 <OptionCard
                   key={p.id}
@@ -82,10 +84,10 @@ function ProviderSection({ d, set }: { d: Settings; set: Setter }) {
           )}
           {d.geoip_provider === "maxmind" && (
             <>
-              <Field label={t("MaxMind account ID")}>
+              <Field label={t("MaxMind account ID (optional)")}>
                 <Input value={d.geoip_maxmind_account} onChange={(e) => set("geoip_maxmind_account", e.target.value)} autoComplete="off" />
               </Field>
-              <Field label={t("License key")}>
+              <Field label={t("License key (optional)")}>
                 <Input
                   type="password"
                   value={d.geoip_maxmind_key}
@@ -94,7 +96,7 @@ function ProviderSection({ d, set }: { d: Settings; set: Setter }) {
                 />
               </Field>
               <p className="text-xs text-faint sm:col-span-2">
-                {t("Create a free account at maxmind.com, then generate a license key under Manage License Keys. Or skip the key and place a file at data/geoip/custom.mmdb.")}
+                {t("Without a key the database comes from the Loyalsoldier/geoip mirror on GitHub, falling back to the download mirror prefix from the Agent settings. To download from MaxMind, create a free account at maxmind.com and generate a license key under Manage License Keys.")}
               </p>
             </>
           )}
@@ -104,9 +106,14 @@ function ProviderSection({ d, set }: { d: Settings; set: Setter }) {
             </Field>
           )}
           {d.geoip_provider === "ipinfo" && (
-            <Field label={t("Token (optional)")} hint={t("Uses the IPinfo Lite API when set.")}>
-              <Input type="password" value={d.geoip_ipinfo_token} onChange={(e) => set("geoip_ipinfo_token", e.target.value)} autoComplete="new-password" />
-            </Field>
+            <>
+              <Field label={t("IPinfo token")}>
+                <Input type="password" value={d.geoip_ipinfo_token} onChange={(e) => set("geoip_ipinfo_token", e.target.value)} autoComplete="new-password" />
+              </Field>
+              <p className="self-end pb-2 text-xs text-faint">
+                {t("Sign up for free at ipinfo.io and copy the token from the dashboard. DB-IP is used until the download succeeds.")}
+              </p>
+            </>
           )}
           {current.online && (
             <div className="space-y-1.5 sm:col-span-2">
@@ -140,7 +147,7 @@ function StatusCard({ d }: { d: Settings }) {
   };
   const g = geo.data;
   const online = PROVIDERS.find((p) => p.id === g?.provider)?.online;
-  const sourceName = (s: string) => (s === "custom" ? "custom.mmdb" : s === "maxmind" ? "MaxMind GeoLite2" : "DB-IP Lite");
+  const sourceName = (s: string) => (s === "custom" ? "custom.mmdb" : (PROVIDERS.find((p) => p.id === s)?.name ?? s));
   return (
     <Card>
       <CardHeader
@@ -184,7 +191,7 @@ function StatusCard({ d }: { d: Settings }) {
         {online && <StatusRow k={t("Cached results")} v={String(g?.cached ?? 0)} />}
       </dl>
       {g?.error && <p className="mx-5 mb-4 rounded-lg border border-bad/25 bg-bad/5 px-3 py-2 text-xs break-all text-bad">{g.error}</p>}
-      <p className="px-5 pb-4 text-xs text-faint">{t("Place a MaxMind GeoLite2-Country file at data/geoip/custom.mmdb to use it instead.")}</p>
+      <p className="px-5 pb-4 text-xs text-faint">{t("Place any country mmdb file (MaxMind or IPinfo format) at data/geoip/custom.mmdb to use it instead.")}</p>
     </Card>
   );
 }
@@ -213,7 +220,6 @@ function TestCard({ d }: { d: Settings }) {
           ip: ip.trim(),
           provider: d.geoip_provider,
           ipapi_key: d.geoip_ipapi_key,
-          ipinfo_token: d.geoip_ipinfo_token,
         }),
       );
     } catch (e) {
@@ -223,10 +229,17 @@ function TestCard({ d }: { d: Settings }) {
     }
   };
   const info = res?.info;
-  const name = PROVIDERS.find((p) => p.id === d.geoip_provider)?.name;
+  const current = PROVIDERS.find((p) => p.id === d.geoip_provider);
   return (
     <Card>
-      <CardHeader title={t("Test a lookup")} sub={t("Queries {source} directly, without the cache. Unsaved changes are used.", { source: name ?? "" })} />
+      <CardHeader
+        title={t("Test a lookup")}
+        sub={
+          current?.online
+            ? t("Queries {source} directly, without the cache. Unsaved changes are used.", { source: current.name })
+            : t("Looks the address up in the loaded {source} database.", { source: current?.name ?? "" })
+        }
+      />
       <div className="space-y-3 p-5">
         <form
           className="flex gap-2"
@@ -279,7 +292,7 @@ function TestCard({ d }: { d: Settings }) {
                         <motion.span animate={{ rotate: showRaw ? 180 : 0 }} className="inline-flex">
                           <ChevronDown className="size-3.5" />
                         </motion.span>
-                        {t("Raw response")}
+                        {current?.online ? t("Raw response") : t("Database record")}
                       </button>
                       {showRaw && (
                         <pre className="mt-2 max-h-64 overflow-auto rounded-md border border-line bg-panel p-3 font-mono text-[11px] leading-relaxed">

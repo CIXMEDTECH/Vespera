@@ -759,6 +759,8 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     let known = crate::state::HOME_CARDS;
     s.home_cards.retain(|c| known.contains(&c.as_str()));
     s.home_cards.dedup();
+    let mut seen = std::collections::HashSet::new();
+    s.card_metrics.retain(|c| crate::state::CARD_METRICS.contains(&c.as_str()) && seen.insert(c.clone()));
     if !["first", "keep"].contains(&s.offline_position.as_str()) {
         s.offline_position = "last".into();
     }
@@ -1058,8 +1060,6 @@ pub struct GeoTestReq {
     provider: Option<String>,
     #[serde(default)]
     ipapi_key: Option<String>,
-    #[serde(default)]
-    ipinfo_token: Option<String>,
 }
 
 pub async fn geoip_test(
@@ -1074,9 +1074,6 @@ pub async fn geoip_test(
     let mask = crate::geoip::SECRET_MASK;
     if let Some(k) = req.ipapi_key.filter(|k| k != mask) {
         cfg.ipapi_key = k.trim().to_string();
-    }
-    if let Some(k) = req.ipinfo_token.filter(|k| k != mask) {
-        cfg.ipinfo_token = k.trim().to_string();
     }
     Json(crate::geoip::test(&st, &req.ip, &cfg).await)
 }

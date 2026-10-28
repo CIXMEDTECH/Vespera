@@ -1,10 +1,12 @@
 //! IP -> country lookups.
 //!
-//! Offline databases are the default: the free DB-IP "IP to Country Lite"
-//! database (CC BY 4.0, downloaded and refreshed monthly), MaxMind GeoLite2
-//! (downloaded with the user's license key) or a `data/geoip/custom.mmdb`.
-//! Online services ([`online`]) can be chosen instead; they send the IP to a
-//! third party, so results are cached and looked up in the background.
+//! Lookups use an offline mmdb database, downloaded and refreshed monthly:
+//! DB-IP "IP to Country Lite" (the default, CC BY 4.0), MaxMind GeoLite2
+//! (from a public mirror, or MaxMind itself with a license key), IPinfo Lite
+//! (needs a free token) or a `data/geoip/custom.mmdb`.
+//! ip-api.com and geojs.io publish no database, so they are online services
+//! ([`online`]): they send the IP to a third party, so results are cached and
+//! looked up in the background.
 
 pub mod online;
 
@@ -28,7 +30,13 @@ use online::Provider;
 
 const DBIP_FILE: &str = "dbip-country-lite.mmdb";
 const MAXMIND_FILE: &str = "GeoLite2-Country.mmdb";
+const IPINFO_FILE: &str = "ipinfo_lite.mmdb";
 const CUSTOM_FILE: &str = "custom.mmdb";
+/// GeoLite2-Country rebuilt from MaxMind's releases, for use without a license key.
+const MAXMIND_MIRRORS: &[&str] = &[
+    "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/GeoLite2-Country.mmdb",
+    "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/GeoLite2-Country.mmdb",
+];
 const REFRESH_AFTER: Duration = Duration::from_secs(30 * 86400);
 /// How long online lookups are reused.
 const CACHE_TTL: i64 = 7 * 86400;
@@ -47,7 +55,7 @@ pub struct GeoInfo {
     pub city: Option<String>,
     pub asn: Option<String>,
     pub org: Option<String>,
-    /// `dbip`, `maxmind`, `custom`, `ipapi`, `geojs` or `ipinfo`.
+    /// `dbip`, `maxmind`, `ipinfo`, `custom`, `ipapi` or `geojs`.
     pub source: String,
 }
 
@@ -57,7 +65,7 @@ pub struct GeoStatus {
     /// The chosen source (see [`GeoInfo::source`]).
     pub provider: String,
     pub loaded: bool,
-    /// Offline database in use: `dbip`, `maxmind`, `custom` or empty.
+    /// Offline database in use: `dbip`, `maxmind`, `ipinfo`, `custom` or empty.
     pub source: String,
     pub database_type: String,
     /// Unix seconds the database was built.
@@ -99,8 +107,16 @@ impl Config {
     pub fn key_for(&self, p: Provider) -> &str {
         match p {
             Provider::IpApi => &self.ipapi_key,
-            Provider::IpInfo => &self.ipinfo_token,
             Provider::GeoJs => "",
+        }
+    }
+
+    /// The database file to download for this source; online services fall back to DB-IP.
+    fn offline_file(&self) -> (&'static str, &'static str) {
+        match self.provider.as_str() {
+            "maxmind" => (MAXMIND_FILE, "maxmind"),
+            "ipinfo" => (IPINFO_FILE, "ipinfo"),
+            _ => (DBIP_FILE, "dbip"),
         }
     }
 
@@ -127,6 +143,19 @@ struct Record<'a> {
     country: Option<Country<'a>>,
     #[serde(borrow, default)]
     registered_country: Option<Country<'a>>,
+}
+
+/// IPinfo Lite and ip-location-db store flat records.
+#[derive(Deserialize)]
+struct FlatRecord<'a> {
+    #[serde(borrow, default)]
+    country_code: Option<&'a str>,
+    #[serde(borrow, default)]
+    country: Option<&'a str>,
+    #[serde(borrow, default)]
+    asn: Option<&'a str>,
+    #[serde(borrow, default)]
+    as_name: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -185,14 +214,12 @@ impl GeoIp {
             return Vec::new();
         }
         let mut v = Vec::new();
-        if cfg.online() == Some(Provider::IpInfo) {
-            v.push(("IPinfo", "https://ipinfo.io"));
-        }
         let s = self.status.read();
         if s.loaded {
             match s.source.as_str() {
                 "dbip" => v.push(("DB-IP", "https://db-ip.com")),
                 "maxmind" => v.push(("MaxMind GeoLite2", "https://www.maxmind.com")),
+                "ipinfo" => v.push(("IPinfo", "https://ipinfo.io")),
                 _ => {}
             }
         }
@@ -241,15 +268,35 @@ impl GeoIp {
     /// Look an address up in the offline database.
     pub fn offline(&self, addr: IpAddr) -> Option<GeoInfo> {
         let reader = self.reader.read().clone()?;
-        let rec: Record = reader.lookup(addr).ok()??;
-        let c = rec.country.or(rec.registered_country)?;
-        let names = c.names.unwrap_or_default();
+        let source = self.status.read().source.clone();
+        // MaxMind-style records nest the country; IPinfo Lite's are flat.
+        if let Ok(Some(rec)) = reader.lookup::<Record>(addr)
+            && let Some(c) = rec.country.or(rec.registered_country)
+        {
+            let names = c.names.unwrap_or_default();
+            return Some(GeoInfo {
+                country: c.iso_code.map(str::to_string),
+                country_name: names.get("en").map(|s| s.to_string()),
+                source,
+                ..Default::default()
+            });
+        }
+        let rec: FlatRecord = reader.lookup(addr).ok()??;
+        let own = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         Some(GeoInfo {
-            country: c.iso_code.map(str::to_string),
-            country_name: names.get("en").map(|s| s.to_string()),
-            source: self.status.read().source.clone(),
+            country: own(rec.country_code).map(|c| c.to_uppercase()),
+            country_name: own(rec.country),
+            asn: own(rec.asn),
+            org: own(rec.as_name),
+            source,
             ..Default::default()
         })
+    }
+
+    /// The database's own record for an address, for the test page.
+    fn offline_raw(&self, addr: IpAddr) -> Option<serde_json::Value> {
+        let reader = self.reader.read().clone()?;
+        reader.lookup::<serde_json::Value>(addr).ok().flatten()
     }
 
     /// Country of a node, from its IPv4 or else IPv6 address.
@@ -286,12 +333,11 @@ impl GeoIp {
         Ok(())
     }
 
-    /// Offline files to try for this configuration, best first.
+    /// Offline files to try for this configuration, best first. DB-IP stays as
+    /// a stand-in while the chosen database cannot be downloaded.
     fn candidates(cfg: &Config) -> Vec<(&'static str, &'static str)> {
-        let mut v = vec![(CUSTOM_FILE, "custom")];
-        if cfg.provider == "maxmind" {
-            v.push((MAXMIND_FILE, "maxmind"));
-        } else {
+        let mut v = vec![(CUSTOM_FILE, "custom"), cfg.offline_file()];
+        if cfg.offline_file().0 != DBIP_FILE {
             v.push((DBIP_FILE, "dbip"));
         }
         v
@@ -322,7 +368,7 @@ impl GeoIp {
         if self.dir.join(CUSTOM_FILE).is_file() {
             return false;
         }
-        let file = if cfg.provider == "maxmind" { MAXMIND_FILE } else { DBIP_FILE };
+        let file = cfg.offline_file().0;
         let age = std::fs::metadata(self.dir.join(file))
             .and_then(|m| m.modified())
             .ok()
@@ -365,12 +411,35 @@ impl GeoIp {
         Err(last_err)
     }
 
-    /// Download GeoLite2-Country with the user's MaxMind account.
-    async fn download_maxmind(&self, http: &reqwest::Client, cfg: &Config) -> Result<()> {
-        anyhow::ensure!(
-            !cfg.maxmind_account.is_empty() && !cfg.maxmind_key.is_empty(),
-            "enter a MaxMind account ID and license key, or place a file at data/geoip/{CUSTOM_FILE}"
-        );
+    /// Download a plain mmdb file from the first URL that works.
+    async fn download_mmdb(&self, http: &reqwest::Client, file: &str, urls: &[String]) -> Result<()> {
+        let mut last_err = anyhow::anyhow!("no download attempted");
+        for url in urls {
+            let attempt = async {
+                let resp = http.get(url).timeout(Duration::from_secs(180)).send().await?;
+                let raw = resp.error_for_status()?.bytes().await?;
+                self.install(file, raw.to_vec())
+            };
+            match attempt.await {
+                Ok(()) => return Ok(()),
+                // Keep tokens out of logs and the status page.
+                Err(e) => last_err = e.context(url.split('?').next().unwrap_or_default().to_string()),
+            }
+        }
+        Err(last_err)
+    }
+
+    /// GeoLite2-Country from MaxMind with a license key, or else from a public mirror.
+    async fn download_maxmind(&self, http: &reqwest::Client, cfg: &Config, mirror: &str) -> Result<()> {
+        if cfg.maxmind_account.is_empty() || cfg.maxmind_key.is_empty() {
+            let mut urls: Vec<String> = MAXMIND_MIRRORS.iter().map(|u| u.to_string()).collect();
+            if !mirror.is_empty() {
+                urls.insert(1, format!("{mirror}{}", MAXMIND_MIRRORS[0]));
+            }
+            self.download_mmdb(http, MAXMIND_FILE, &urls).await?;
+            tracing::info!("GeoLite2 database downloaded from a mirror");
+            return self.load_file(MAXMIND_FILE, "maxmind");
+        }
         let url = "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz";
         let resp = http
             .get(url)
@@ -398,11 +467,25 @@ impl GeoIp {
         self.load_file(MAXMIND_FILE, "maxmind")
     }
 
-    async fn download(&self, http: &reqwest::Client, cfg: &Config) -> Result<()> {
-        let r = if cfg.provider == "maxmind" {
-            self.download_maxmind(http, cfg).await
-        } else {
-            self.download_dbip(http).await
+    /// IPinfo Lite (country and ASN), which needs a free token.
+    async fn download_ipinfo(&self, http: &reqwest::Client, cfg: &Config) -> Result<()> {
+        anyhow::ensure!(!cfg.ipinfo_token.is_empty(), "enter an IPinfo token to download IPinfo Lite");
+        let url = format!("https://ipinfo.io/data/ipinfo_lite.mmdb?token={}", cfg.ipinfo_token);
+        let resp = http.get(&url).timeout(Duration::from_secs(300)).send().await.context("ipinfo.io unreachable")?;
+        if matches!(resp.status().as_u16(), 401 | 403) {
+            anyhow::bail!("IPinfo rejected the token");
+        }
+        let raw = resp.error_for_status().map_err(|e| e.without_url())?.bytes().await?;
+        self.install(IPINFO_FILE, raw.to_vec())?;
+        tracing::info!("IPinfo Lite database downloaded");
+        self.load_file(IPINFO_FILE, "ipinfo")
+    }
+
+    async fn download(&self, http: &reqwest::Client, cfg: &Config, mirror: &str) -> Result<()> {
+        let r = match cfg.offline_file().1 {
+            "maxmind" => self.download_maxmind(http, cfg, mirror).await,
+            "ipinfo" => self.download_ipinfo(http, cfg).await,
+            _ => self.download_dbip(http).await,
         };
         if let Err(e) = &r {
             self.status.write().error = Some(format!("{e:#}"));
@@ -477,7 +560,7 @@ pub async fn sync(st: &St, force_download: bool) -> Result<()> {
     }
     let loaded = st.geoip.load_local(&cfg);
     let result = if force_download || !loaded || st.geoip.needs_download(&cfg) {
-        st.geoip.download(&st.http, &cfg).await
+        st.geoip.download(&st.http, &cfg, st.settings().install_mirror.trim()).await
     } else {
         Ok(())
     };
@@ -572,11 +655,10 @@ pub async fn test(st: &St, ip: &str, cfg: &Config) -> TestResult {
         Some(p) => p.lookup(&st.http, &addr.to_string(), cfg.key_for(p)).await.map(|(i, raw)| (i, Some(raw))),
         None => {
             let loaded = st.geoip.status.read().source.clone();
-            let expect = if cfg.provider == "maxmind" { "maxmind" } else { "dbip" };
-            if loaded.is_empty() || (loaded != expect && loaded != "custom") {
+            if loaded.is_empty() || (loaded != cfg.offline_file().1 && loaded != "custom") {
                 Err(anyhow::anyhow!("this database is not loaded yet; save the settings and update the database first"))
             } else {
-                st.geoip.offline(addr).context("not found in the database").map(|i| (i, None))
+                st.geoip.offline(addr).context("not found in the database").map(|i| (i, st.geoip.offline_raw(addr)))
             }
         }
     };
@@ -613,6 +695,21 @@ mod tests {
         g.cfg.write().enabled = true;
         assert_eq!(g.country("1.1.1.1"), None);
         assert_eq!(g.country("not an ip"), None);
+    }
+
+    #[test]
+    fn each_source_has_its_database() {
+        let files = |provider: &str| {
+            let cfg = Config { provider: provider.into(), ..Default::default() };
+            GeoIp::candidates(&cfg).into_iter().map(|(_, s)| s).collect::<Vec<_>>()
+        };
+        assert_eq!(files("dbip"), ["custom", "dbip"]);
+        // DB-IP stands in until the chosen database is downloaded.
+        assert_eq!(files("maxmind"), ["custom", "maxmind", "dbip"]);
+        assert_eq!(files("ipinfo"), ["custom", "ipinfo", "dbip"]);
+        // Online services fall back to DB-IP.
+        assert_eq!(files("geojs"), ["custom", "dbip"]);
+        assert_eq!(Provider::parse("ipinfo"), None);
     }
 
     #[test]

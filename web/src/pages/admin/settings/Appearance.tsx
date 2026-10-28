@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Trash2, Upload } from "lucide-react";
-import { api, HOME_CARDS, type HomeCard, type Settings } from "../../../lib/api";
+import { api, CARD_BARS, CARD_ROWS, HOME_CARDS, type CardMetric, type HomeCard, type Settings } from "../../../lib/api";
 import { useSite } from "../../../lib/hooks";
 import { useI18n } from "../../../lib/i18n";
 import { Logo } from "../../../components/TopBar";
 import { Button, Field, IconButton, Input, Select, Switch, Textarea, errorText, useToast } from "../../../components/ui";
 import { HOME_CARD_LABELS } from "../../../components/home/Summary";
-import { Section, SettingsForm } from "./SettingsForm";
+import { CARD_METRIC_LABELS } from "../../../components/home/NodeCard";
+import { Section, SettingsForm, type Setter } from "./SettingsForm";
 
 export default function AppearanceSettings() {
   const { t } = useI18n();
@@ -75,6 +76,11 @@ export default function AppearanceSettings() {
               </div>
             </Section>
 
+            <Section title={t("Node cards")} sub={t("What each card on the home page shows. A traffic quota bar is added for nodes with a limit.")}>
+              <MetricGroup title={t("Usage bars")} items={CARD_BARS} d={d} set={set} />
+              <MetricGroup title={t("Details")} items={["spark", ...CARD_ROWS]} d={d} set={set} />
+            </Section>
+
             <Section title={t("Visitors")}>
               <div className="flex flex-col items-start gap-2.5 sm:col-span-2">
                 <Switch checked={d.show_billing} onChange={(v) => set("show_billing", v)} label={t("Show price and expiry to visitors")} />
@@ -96,6 +102,21 @@ export default function AppearanceSettings() {
         );
       }}
     </SettingsForm>
+  );
+}
+
+function MetricGroup({ title, items, d, set }: { title: string; items: readonly CardMetric[]; d: Settings; set: Setter }) {
+  const { t } = useI18n();
+  const toggle = (m: CardMetric, on: boolean) => set("card_metrics", on ? [...d.card_metrics.filter((x) => x !== m), m] : d.card_metrics.filter((x) => x !== m));
+  return (
+    <div className="space-y-2.5">
+      <div className="text-xs font-medium text-muted">{title}</div>
+      <div className="flex flex-col items-start gap-2.5">
+        {items.map((m) => (
+          <Switch key={m} checked={d.card_metrics.includes(m)} onChange={(v) => toggle(m, v)} label={t(CARD_METRIC_LABELS[m])} />
+        ))}
+      </div>
+    </div>
   );
 }
 

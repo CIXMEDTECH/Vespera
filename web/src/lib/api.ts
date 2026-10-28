@@ -52,6 +52,7 @@ export interface SiteInfo {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_metrics: CardMetric[];
   theme: string;
   /** Days of metric history kept. */
   history_days: number;
@@ -154,6 +155,12 @@ export interface AgentReleaseInfo {
 
 export type HomeCard = "time" | "online" | "regions" | "traffic" | "speed";
 export const HOME_CARDS: HomeCard[] = ["time", "online", "regions", "traffic", "speed"];
+
+/** What a node card can show, in display order: usage bars, the CPU sparkline, then detail rows. */
+export const CARD_BARS = ["cpu", "mem", "disk", "swap"] as const;
+export const CARD_ROWS = ["net", "traffic", "load", "uptime", "conns", "procs"] as const;
+export type CardMetric = (typeof CARD_BARS)[number] | "spark" | (typeof CARD_ROWS)[number];
+export const CARD_METRICS_DEFAULT: CardMetric[] = ["cpu", "mem", "disk", "spark", "net", "traffic", "load", "uptime"];
 
 export type TrafficReset = "none" | "monthly" | "days";
 
@@ -310,6 +317,7 @@ export interface Settings {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_metrics: CardMetric[];
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
   active_theme: string;

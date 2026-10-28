@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
-import { api, type MetricSeries, type PingResponse } from "../lib/api";
+import { api, type MetricSeries } from "../lib/api";
 import { bytes, date, duration, pct, speed, trafficUsed } from "../lib/format";
 import { osLabel } from "../lib/os";
 import { OsLogo } from "../components/OsLogo";
 import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { nodeStatus, useLive } from "../lib/live";
-import { PALETTE, TimeChart } from "../components/Chart";
+import { TimeChart } from "../components/Chart";
+import { PingChart, PingLegend, PingRangeTabs, usePing, usePingRange } from "../components/PingChart";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
 import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs } from "../components/ui";
@@ -168,7 +169,7 @@ export default function NodeDetail() {
           />
         </div>
         <Charts uuid={uuid} range={range} memTotal={r?.mem_total ?? node.mem_total} />
-        <PingCharts uuid={uuid} range={range === "live" ? "1h" : range} />
+        <PingCharts uuid={uuid} />
       </PageIn>
       <SiteFooter />
     </div>
@@ -324,48 +325,22 @@ function Charts({ uuid, range, memTotal }: { uuid: string; range: Range; memTota
   );
 }
 
-function PingCharts({ uuid, range }: { uuid: string; range: string }) {
+function PingCharts({ uuid }: { uuid: string }) {
   const { t } = useI18n();
-  const q = useQuery({
-    queryKey: ["ping", uuid, range],
-    queryFn: () => api.get<PingResponse>(`/api/public/nodes/${uuid}/ping?range=${range}`),
-    refetchInterval: 60_000,
-  });
-  if (!q.data || q.data.tasks.length === 0) return null;
-  const d = q.data;
-  const lossAvg = (id: number) => {
-    const v = (d.series[id]?.loss ?? []).filter((x): x is number => x != null);
-    return v.length ? (v.reduce((a, b) => a + b, 0) / v.length) * 100 : 0;
-  };
+  const r = usePingRange();
+  const d = usePing(uuid, r.range).data;
+  // Nodes without any ping task get no card at all.
+  if (d && d.tasks.length === 0) return null;
   return (
     <Card className="mt-3">
-      <CardHeader
-        title={t("Latency")}
-        right={
-          <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-[11px] text-muted">
-            {d.tasks.map((task, i) => (
-              <span key={task.id} className="inline-flex items-center gap-1">
-                <span className="size-2 rounded-sm" style={{ background: PALETTE[i % PALETTE.length] }} />
-                {task.name}
-                <span className="text-faint">
-                  {t("Packet loss")} {lossAvg(task.id).toFixed(1)}%
-                </span>
-              </span>
-            ))}
-          </div>
-        }
-      />
+      <CardHeader title={t("Latency")} right={<PingRangeTabs {...r} />} />
+      {d && d.ts.length > 0 && (
+        <div className="px-5 pt-3">
+          <PingLegend data={d} />
+        </div>
+      )}
       <div className="px-3 pt-2 pb-1">
-        {d.ts.length === 0 ? (
-          <Empty title={t("No data yet")} />
-        ) : (
-          <TimeChart
-            ts={d.ts}
-            height={220}
-            format={(v) => `${v.toFixed(v < 10 ? 1 : 0)} ms`}
-            series={d.tasks.map((task, i) => ({ label: task.name, color: PALETTE[i % PALETTE.length], values: d.series[task.id]?.avg ?? [] }))}
-          />
-        )}
+        <PingChart data={d} />
       </div>
     </Card>
   );

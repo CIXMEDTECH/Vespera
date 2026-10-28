@@ -31,6 +31,7 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "home_cards": s.home_cards,
         "offline_position": s.offline_position,
         "card_ping_chart": s.card_ping_chart,
+        "card_metrics": s.card_metrics,
         "theme": s.active_theme,
         "history_days": s.retention.metrics_1m.max(s.retention.metrics_15m).max(s.retention.metrics_1h),
     }))

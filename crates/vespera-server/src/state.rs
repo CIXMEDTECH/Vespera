@@ -43,13 +43,15 @@ pub struct Settings {
     pub default_view: String,
     /// Look up countries for node and SSH source IPs.
     pub geoip_enabled: bool,
-    /// `dbip`, `maxmind` (offline databases) or `ipapi`, `geojs`, `ipinfo` (online services).
+    /// `dbip`, `maxmind`, `ipinfo` (offline databases) or `ipapi`, `geojs` (online services).
     pub geoip_provider: String,
     /// With an online service, answer from the offline database until it replies or when it fails.
     pub geoip_fallback: bool,
+    /// Optional: without them GeoLite2 comes from a public mirror.
     pub geoip_maxmind_account: String,
     pub geoip_maxmind_key: String,
     pub geoip_ipapi_key: String,
+    /// Needed to download IPinfo Lite.
     pub geoip_ipinfo_token: String,
     /// Summary items shown on the home page by default.
     pub home_cards: Vec<String>,
@@ -57,6 +59,8 @@ pub struct Settings {
     pub offline_position: String,
     /// Show a latency chart button on home page cards.
     pub card_ping_chart: bool,
+    /// What the built-in theme's node cards show (see [`CARD_METRICS`]).
+    pub card_metrics: Vec<String>,
     /// Push agent releases to nodes automatically.
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
@@ -92,6 +96,7 @@ impl Default for Settings {
             home_cards: HOME_CARDS.iter().map(|s| s.to_string()).collect(),
             offline_position: "last".into(),
             card_ping_chart: true,
+            card_metrics: CARD_METRICS_DEFAULT.iter().map(|s| s.to_string()).collect(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
             active_theme: "default".into(),
@@ -104,6 +109,11 @@ const SETTINGS_KEY: &str = "settings";
 
 /// Every summary item the home page knows.
 pub const HOME_CARDS: &[&str] = &["time", "online", "regions", "traffic", "speed"];
+
+/// Every item a node card can show: usage bars, the CPU sparkline and detail rows.
+pub const CARD_METRICS: &[&str] =
+    &["cpu", "mem", "disk", "swap", "spark", "net", "traffic", "load", "uptime", "conns", "procs"];
+pub const CARD_METRICS_DEFAULT: &[&str] = &["cpu", "mem", "disk", "spark", "net", "traffic", "load", "uptime"];
 
 impl Settings {
     /// A copy safe to send to the browser: stored secrets are replaced by a mask.
