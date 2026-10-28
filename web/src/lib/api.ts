@@ -197,11 +197,22 @@ export interface GeoTestResult {
   not_public: boolean;
 }
 
+/** A plain string or one per language (`{ zh, en }`). */
+export type LocalText = string | Record<string, string>;
+
+/** Pick the text for `lang`, falling back to English, then to any language. */
+export function localText(text: LocalText | null | undefined, lang: string): string {
+  if (!text) return "";
+  if (typeof text === "string") return text;
+  return text[lang] ?? text[lang === "zh" ? "zh-CN" : lang] ?? text.en ?? Object.values(text)[0] ?? "";
+}
+
 export interface ThemeConfigItem {
   key: string;
-  type: "string" | "number" | "switch" | "select" | "textarea" | "color";
-  name: string;
-  help?: string | null;
+  /** `title` starts a group of the items after it. */
+  type: "string" | "number" | "switch" | "select" | "textarea" | "color" | "title";
+  name: LocalText;
+  help?: LocalText | null;
   default: unknown;
   options: (string | { value: string; label?: string })[];
 }
@@ -213,8 +224,15 @@ export interface ThemeManifest {
   author: string;
   description: string;
   preview: string | null;
+  /** Sidebar label of the theme's settings page. */
+  menu_name?: LocalText | null;
   configuration: ThemeConfigItem[];
   active: boolean;
+}
+
+export interface ThemeList {
+  active: string;
+  themes: ThemeManifest[];
 }
 
 export interface MetricSeries {
@@ -254,7 +272,7 @@ export interface PingTask {
 export interface Channel {
   id: number;
   name: string;
-  kind: "telegram" | "webhook" | "smtp";
+  kind: "telegram" | "webhook" | "smtp" | "bark";
   config: Record<string, unknown>;
   enabled: boolean;
 }

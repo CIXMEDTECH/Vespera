@@ -5,9 +5,12 @@
   "author": "Vespera",
   "description": "A dependency-free example theme: one table, live updates over /api/ws.",
   "preview": "preview.svg",
+  "menu_name": { "zh": "Minimal 主题设置", "en": "Minimal settings" },
   "configuration": [
+    { "type": "title", "name": { "zh": "外观", "en": "Look" } },
     { "key": "title", "type": "string", "name": "页面标题 / Page title", "default": "" , "help": "留空则使用站点名称" },
     { "key": "accent", "type": "color", "name": "强调色 / Accent", "default": "#e0a030" },
+    { "type": "title", "name": { "zh": "节点列表", "en": "Node list" } },
     { "key": "show_offline", "type": "switch", "name": "显示离线节点 / Show offline nodes", "default": true },
     {
       "key": "sort",

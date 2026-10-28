@@ -45,7 +45,7 @@ impl<'a> Rule<'a> {
         }
     }
     fn applies(&self, node_id: i64) -> bool {
-        self.row.enabled != 0 && (self.row.all_nodes != 0 || self.node_ids.contains(&node_id))
+        self.row.enabled != 0 && models::node_selected(self.row.all_nodes != 0, &self.node_ids, node_id)
     }
     fn f64(&self, key: &str, default: f64) -> f64 {
         self.params.get(key).and_then(Value::as_f64).unwrap_or(default)
@@ -56,8 +56,10 @@ impl<'a> Rule<'a> {
     fn bool(&self, key: &str, default: bool) -> bool {
         self.params.get(key).and_then(Value::as_bool).unwrap_or(default)
     }
-    fn template(&self) -> Option<&str> {
-        self.params.get("template").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    /// The custom body for a template kind: recovery messages of load rules have their own.
+    fn template(&self, tpl_kind: &str) -> Option<&str> {
+        let key = if tpl_kind == "load_recover" { "recover_template" } else { "template" };
+        self.params.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
     }
 }
 
@@ -179,7 +181,11 @@ fn default_template(kind: &str) -> (&'static str, &'static str) {
         "online" => ("🟢 {node} 恢复上线", "节点 {node} 已恢复上线，离线时长 {duration}。\n时间：{time}"),
         "load" => (
             "⚠️ {node} {metric} 过高",
-            "{metric} 在过去 {duration} 内平均为 {value}，超过阈值 {threshold}。\n时间：{time}",
+            "{metric} 在过去 {duration} 内有 {ratio} 的时间超过阈值 {threshold}。\n平均 {avg}，峰值 {peak}\n时间：{time}",
+        ),
+        "load_recover" => (
+            "✅ {node} {metric} 恢复正常",
+            "{metric} 已回落，过去 {duration} 内超过阈值 {threshold} 的时间为 {ratio}，平均 {avg}。\n时间：{time}",
         ),
         "expiry" => ("⏰ {node} 即将到期", "节点 {node} 将于 {expire_date} 到期（剩余 {days} 天）。"),
         "expired" => ("⛔ {node} 已到期", "节点 {node} 已于 {expire_date} 到期。"),
@@ -203,21 +209,150 @@ fn default_template(kind: &str) -> (&'static str, &'static str) {
 }
 
 /// Period covered by a traffic report sent on `today`: (first day, last day, label).
-/// Weekly reports go out on Mondays and monthly ones on the 1st.
-pub fn report_period(kind: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String)> {
+/// Weekly reports go out on `weekday` (1 = Monday … 7 = Sunday) and monthly ones on the 1st.
+pub fn report_period(kind: &str, today: NaiveDate, weekday: u32) -> Option<(NaiveDate, NaiveDate, String)> {
+    match kind {
+        "weekly" if today.weekday().number_from_monday() != weekday.clamp(1, 7) => None,
+        "monthly" if today.day() != 1 => None,
+        _ => last_period(kind, today),
+    }
+}
+
+/// The most recent complete period before `today`, whatever the day: yesterday,
+/// the 7 days up to yesterday, or the previous calendar month.
+pub fn last_period(kind: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String)> {
     let yesterday = today.pred_opt()?;
     match kind {
         "daily" => Some((yesterday, yesterday, yesterday.format("%Y-%m-%d").to_string())),
-        "weekly" if today.weekday() == chrono::Weekday::Mon => {
+        "weekly" => {
             let from = today - chrono::Duration::days(7);
             Some((from, yesterday, format!("{} ~ {}", from.format("%Y-%m-%d"), yesterday.format("%Y-%m-%d"))))
         }
-        "monthly" if today.day() == 1 => {
-            let from = yesterday.with_day(1)?;
-            Some((from, yesterday, from.format("%Y-%m").to_string()))
+        "monthly" => {
+            let to = today.with_day(1)?.pred_opt()?;
+            let from = to.with_day(1)?;
+            Some((from, to, from.format("%Y-%m").to_string()))
         }
         _ => None,
     }
+}
+
+pub fn report_name(kind: &str) -> &'static str {
+    match kind {
+        "weekly" => "周报",
+        "monthly" => "月报",
+        _ => "日报",
+    }
+}
+
+/// Variables and webhook data of a traffic report over `from..=to` for the rule's nodes.
+pub async fn report_vars(
+    st: &St,
+    row: &RuleRow,
+    kind: &str,
+    (from, to, label): (NaiveDate, NaiveDate, String),
+) -> anyhow::Result<(Vec<(&'static str, String)>, Value)> {
+    let rule = Rule::parse(row);
+    let sums = models::traffic_between(&st.mon().pool, traffic::date_key(from), traffic::date_key(to)).await?;
+    let rows: Vec<(String, i64, i64)> = st.hub.with(|m| {
+        m.iter()
+            .filter(|(id, _)| models::node_selected(row.all_nodes != 0, &rule.node_ids, **id))
+            .map(|(id, l)| {
+                let (rx, tx) = sums.get(id).copied().unwrap_or((0, 0));
+                (l.node.name.clone(), rx, tx)
+            })
+            .collect()
+    });
+    let nodes = rows.len();
+    let (lines, rx, tx) = report_lines(rows);
+    Ok((
+        vec![
+            ("period_name", report_name(kind).to_string()),
+            ("period", label.clone()),
+            ("lines", lines),
+            ("nodes", nodes.to_string()),
+            ("total_rx", fmt_bytes(rx)),
+            ("total_tx", fmt_bytes(tx)),
+            ("total", fmt_bytes(rx + tx)),
+        ],
+        json!({"kind": kind, "period": label, "rx": rx, "tx": tx}),
+    ))
+}
+
+/// A rendered notification ready to deliver.
+pub struct Composed {
+    pub event: String,
+    pub title: String,
+    pub body: String,
+    pub data: Value,
+}
+
+/// Render a rule's notification with the given template kind and variables.
+fn compose(
+    st: &St,
+    rule: &Rule<'_>,
+    tpl_kind: &str,
+    node_id: Option<i64>,
+    mut vars: Vec<(&'static str, String)>,
+    mut data: Value,
+) -> Composed {
+    let site = st.settings().site_name.clone();
+    let node =
+        node_id.map(|id| st.hub.node(id).map(|n| n.name).unwrap_or_else(|| format!("#{id}"))).unwrap_or_default();
+    vars.push(("node", node.clone()));
+    vars.push(("site", site.clone()));
+    if !vars.iter().any(|(k, _)| *k == "time") {
+        vars.push(("time", fmt_time(now())));
+    }
+    let (dt, db) = default_template(tpl_kind);
+    let title = format!("[{site}] {}", render(dt, &vars));
+    let body = render(rule.template(tpl_kind).unwrap_or(db), &vars);
+    if let Some(id) = node_id {
+        data["node"] = json!(node);
+        data["node_id"] = json!(id);
+    }
+    Composed { event: tpl_kind.to_string(), title, body, data }
+}
+
+/// The enabled channels a rule sends to (none selected means all of them).
+fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
+    let wanted: Vec<i64> = serde_json::from_str(&row.channel_ids).unwrap_or_default();
+    st.channels
+        .read()
+        .iter()
+        .filter(|c| c.enabled != 0 && (wanted.is_empty() || wanted.contains(&c.id)))
+        .cloned()
+        .collect()
+}
+
+/// Log the notification and send it to every channel; returns the first error.
+async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
+    models::audit(&st.meta.pool, "alert", &format!("{} | {}", c.title, c.body.replace('\n', " / ")), "").await;
+    let mut first_err = None;
+    for ch in channels {
+        let n = Notification { event: &c.event, title: &c.title, body: &c.body, data: &c.data };
+        if let Err(e) = notify::send(&st.http, &ch, &n).await {
+            tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
+            first_err.get_or_insert(anyhow::anyhow!("{}: {e:#}", ch.name));
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+/// Build the latest complete traffic report of a rule; send it unless previewing.
+pub async fn send_report(st: &St, row: &RuleRow, kind: &str, preview: bool) -> anyhow::Result<(String, String)> {
+    let period = last_period(kind, Local::now().date_naive()).ok_or_else(|| anyhow::anyhow!("unknown report kind"))?;
+    let (vars, data) = report_vars(st, row, kind, period).await?;
+    let rule = Rule::parse(row);
+    let c = compose(st, &rule, "traffic_report", None, vars, data);
+    if !preview {
+        let channels = channels_for(st, row);
+        if channels.is_empty() {
+            anyhow::bail!("no enabled channel");
+        }
+        deliver(st, channels, &c).await?;
+    }
+    Ok((c.title, c.body))
 }
 
 /// Report lines (largest first, at most 30) and totals (rx, tx).
@@ -243,55 +378,21 @@ impl Engine {
         self.st.rules.read().clone()
     }
 
-    fn node_name(&self, id: i64) -> Option<String> {
-        self.st.hub.node(id).map(|n| n.name)
-    }
-
     /// Send a notification for `rule` with the given template kind and variables.
     fn fire(
         &self,
         rule: &Rule<'_>,
         tpl_kind: &str,
         node_id: Option<i64>,
-        mut vars: Vec<(&'static str, String)>,
+        vars: Vec<(&'static str, String)>,
         data: Value,
     ) {
-        let site = self.st.settings().site_name.clone();
-        let node = node_id.map(|id| self.node_name(id).unwrap_or_else(|| format!("#{id}"))).unwrap_or_default();
-        vars.push(("node", node.clone()));
-        vars.push(("site", site.clone()));
-        if !vars.iter().any(|(k, _)| *k == "time") {
-            vars.push(("time", fmt_time(now())));
-        }
-        let (dt, db) = default_template(tpl_kind);
-        let title = format!("[{site}] {}", render(dt, &vars));
-        let body = render(rule.template().unwrap_or(db), &vars);
-
-        let wanted: Vec<i64> = serde_json::from_str(&rule.row.channel_ids).unwrap_or_default();
-        let channels: Vec<_> = self
-            .st
-            .channels
-            .read()
-            .iter()
-            .filter(|c| c.enabled != 0 && (wanted.is_empty() || wanted.contains(&c.id)))
-            .cloned()
-            .collect();
-        tracing::info!(rule = %rule.row.name, kind = tpl_kind, %node, channels = channels.len(), "alert fired");
+        let c = compose(&self.st, rule, tpl_kind, node_id, vars, data);
+        let channels = channels_for(&self.st, rule.row);
+        tracing::info!(rule = %rule.row.name, kind = tpl_kind, node = ?node_id, channels = channels.len(), "alert fired");
         let st = self.st.clone();
-        let event = tpl_kind.to_string();
-        let mut data = data;
-        if let Some(id) = node_id {
-            data["node"] = json!(node);
-            data["node_id"] = json!(id);
-        }
         tokio::spawn(async move {
-            models::audit(&st.meta.pool, "alert", &format!("{title} | {}", body.replace('\n', " / ")), "").await;
-            for ch in channels {
-                let n = Notification { event: &event, title: &title, body: &body, data: &data };
-                if let Err(e) = notify::send(&st.http, &ch, &n).await {
-                    tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
-                }
-            }
+            let _ = deliver(&st, channels, &c).await;
         });
     }
 
@@ -454,49 +555,25 @@ impl Engine {
             if (local.hour() as i64) < rule.i64("hour", 9).clamp(0, 23) {
                 continue;
             }
-            for (kind, default, name) in [("daily", true, "日报"), ("weekly", false, "周报"), ("monthly", true, "月报")]
-            {
+            for (kind, default) in [("daily", true), ("weekly", false), ("monthly", true)] {
                 if !rule.bool(kind, default) {
                     continue;
                 }
-                let Some((from, to, label)) = report_period(kind, today) else { continue };
+                let weekday = rule.i64("weekday", 1).clamp(1, 7) as u32;
+                let Some(period) = report_period(kind, today, weekday) else { continue };
                 let key = format!("report_marker:{}:{kind}", row.id);
-                let marker = from.format("%Y%m%d").to_string();
+                let marker = period.0.format("%Y%m%d").to_string();
                 if self.report_markers.as_ref().and_then(|m| m.get(&key)) == Some(&marker) {
                     continue;
                 }
-                let day = |d: NaiveDate| traffic::date_key(d);
-                let sums = match models::traffic_between(&self.st.mon().pool, day(from), day(to)).await {
-                    Ok(s) => s,
+                let (vars, data) = match report_vars(&self.st, row, kind, period).await {
+                    Ok(v) => v,
                     Err(e) => {
                         tracing::warn!("traffic report query failed: {e:#}");
                         continue;
                     }
                 };
-                let rows: Vec<(String, i64, i64)> = self.st.hub.with(|m| {
-                    m.iter()
-                        .filter(|(id, _)| rule.applies(**id))
-                        .map(|(id, l)| {
-                            let (rx, tx) = sums.get(id).copied().unwrap_or((0, 0));
-                            (l.node.name.clone(), rx, tx)
-                        })
-                        .collect()
-                });
-                let (lines, rx, tx) = report_lines(rows);
-                self.fire(
-                    &rule,
-                    "traffic_report",
-                    None,
-                    vec![
-                        ("period_name", name.to_string()),
-                        ("period", label.clone()),
-                        ("lines", lines),
-                        ("total_rx", fmt_bytes(rx)),
-                        ("total_tx", fmt_bytes(tx)),
-                        ("total", fmt_bytes(rx + tx)),
-                    ],
-                    json!({"kind": kind, "period": label, "rx": rx, "tx": tx}),
-                );
+                self.fire(&rule, "traffic_report", None, vars, data);
                 if let Err(e) = models::setting_set(&self.st.meta.pool, &key, &marker).await {
                     tracing::warn!("cannot persist report marker: {e:#}");
                 }
@@ -546,49 +623,56 @@ impl Engine {
             }
         }
 
-        // Load thresholds over the in-memory sample ring.
+        // Load thresholds: alert when enough of the window is above the threshold.
         for row in rules.iter().filter(|r| r.kind == "load") {
             let rule = Rule::parse(row);
             let metric = rule.params.get("metric").and_then(Value::as_str).unwrap_or("cpu").to_string();
             let threshold = rule.f64("threshold", 90.0);
-            let duration = rule.i64("duration_s", 300).clamp(10, crate::hub::RING_SECS);
-            let candidates: Vec<(i64, Option<f64>)> = self.st.hub.with(|m| {
+            let duration = rule.i64("duration_s", 300).clamp(60, MAX_LOAD_WINDOW);
+            let ratio = rule.f64("ratio", 0.8).clamp(0.01, 1.0);
+            let candidates: Vec<(i64, Option<WindowStats>)> = self.st.hub.with(|m| {
                 m.iter()
                     .filter(|(id, l)| l.online && rule.applies(**id))
-                    .map(|(id, l)| (*id, window_avg(l, &metric, t, duration)))
+                    .map(|(id, l)| (*id, window_stats(l, &metric, t, duration, threshold)))
                     .collect()
             });
-            for (id, avg) in candidates {
-                let Some(avg) = avg else { continue };
-                let over = avg > threshold;
+            for (id, w) in candidates {
+                let Some(w) = w else { continue };
+                let over = w.over >= ratio;
                 let st = self.state.entry((row.id, id)).or_default();
+                let recovered = st.active && !over;
                 if !over {
                     st.active = false;
+                } else if st.active || t - st.last_fired < row.cooldown_s {
                     continue;
-                }
-                if st.active || t - st.last_fired < row.cooldown_s {
-                    continue;
-                }
-                st.active = true;
-                st.last_fired = t;
-                let unit = if metric == "load1" {
-                    ""
-                } else if metric.starts_with("net") {
-                    " Mbps"
                 } else {
-                    "%"
-                };
+                    st.active = true;
+                    st.last_fired = t;
+                }
+                if recovered && !rule.bool("notify_recover", true) {
+                    continue;
+                }
+                if !over && !recovered {
+                    continue;
+                }
+                let unit = metric_unit(&metric);
                 self.fire(
                     &rule,
-                    "load",
+                    if over { "load" } else { "load_recover" },
                     Some(id),
                     vec![
                         ("metric", metric_label(&metric).to_string()),
-                        ("value", format!("{avg:.2}{unit}")),
+                        ("value", format!("{:.2}{unit}", w.avg)),
+                        ("avg", format!("{:.2}{unit}", w.avg)),
+                        ("peak", format!("{:.2}{unit}", w.peak)),
+                        ("ratio", format!("{:.0}%", w.over * 100.0)),
                         ("threshold", format!("{threshold}{unit}")),
                         ("duration", fmt_duration(duration)),
                     ],
-                    json!({"metric": metric, "value": avg, "threshold": threshold, "duration_s": duration}),
+                    json!({
+                        "metric": metric, "value": w.avg, "peak": w.peak, "ratio": w.over,
+                        "threshold": threshold, "duration_s": duration, "recovered": !over,
+                    }),
                 );
             }
         }
@@ -717,28 +801,70 @@ fn metric_label(m: &str) -> &'static str {
     }
 }
 
-fn window_avg(l: &crate::hub::Live, metric: &str, t: i64, duration: i64) -> Option<f64> {
+/// Longest window a load rule may look at (the per-minute history kept in memory).
+pub const MAX_LOAD_WINDOW: i64 = crate::hub::MINUTES_KEPT as i64 * 60;
+
+fn metric_unit(metric: &str) -> &'static str {
+    if metric == "load1" {
+        ""
+    } else if metric.starts_with("net") {
+        " Mbps"
+    } else {
+        "%"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WindowStats {
+    /// Share of samples above the threshold (0..=1).
+    over: f64,
+    avg: f64,
+    peak: f64,
+}
+
+/// Statistics of `metric` over the last `duration` seconds: raw samples for short
+/// windows, per-minute averages for longer ones. `None` until the window is mostly covered.
+fn window_stats(l: &crate::hub::Live, metric: &str, t: i64, duration: i64, threshold: f64) -> Option<WindowStats> {
+    let last = l.last?;
+    let pct = |v: u64, total: u64| if total > 0 { v as f64 / total as f64 * 100.0 } else { 0.0 };
+    let value = |cpu: f32, mem: u64, swap: u64, disk: u64, rx: u64, tx: u64, load1: f32| match metric {
+        "mem" => pct(mem, last.mem_total),
+        "swap" => pct(swap, last.swap_total),
+        "disk" => pct(disk, last.disk_total),
+        "load1" => load1 as f64,
+        "net_rx" => rx as f64 * 8.0 / 1_000_000.0,
+        "net_tx" => tx as f64 * 8.0 / 1_000_000.0,
+        _ => cpu as f64,
+    };
     let from = t - duration;
-    let samples: Vec<_> = l.ring.iter().filter(|s| s.ts >= from).collect();
+    let points: Vec<(i64, f64)> = if duration <= crate::hub::RING_SECS {
+        l.ring
+            .iter()
+            .filter(|s| s.ts >= from)
+            .map(|s| (s.ts, value(s.cpu, s.mem, s.swap, s.disk, s.net_rx, s.net_tx, s.load1)))
+            .collect()
+    } else {
+        // A minute's row is stamped with its start.
+        l.minutes
+            .iter()
+            .filter(|m| m.ts >= from - 60)
+            .map(|m| (m.ts, value(m.cpu, m.mem, m.swap, m.disk, m.net_rx, m.net_tx, m.load1)))
+            .collect()
+    };
+    window_of(&points, from, duration, threshold)
+}
+
+fn window_of(points: &[(i64, f64)], from: i64, duration: i64, threshold: f64) -> Option<WindowStats> {
     // Require the window to be mostly covered.
-    if samples.is_empty() || samples[0].ts > from + duration / 5 {
+    let first = points.first()?;
+    if first.0 > from + duration / 5 {
         return None;
     }
-    let pct = |v: u64, total: i64| if total > 0 { v as f64 / total as f64 * 100.0 } else { 0.0 };
-    let last = l.last?;
-    let sum: f64 = samples
-        .iter()
-        .map(|s| match metric {
-            "mem" => pct(s.mem, last.mem_total as i64),
-            "swap" => pct(s.swap, last.swap_total as i64),
-            "disk" => pct(s.disk, last.disk_total as i64),
-            "load1" => s.load1 as f64,
-            "net_rx" => s.net_rx as f64 * 8.0 / 1_000_000.0,
-            "net_tx" => s.net_tx as f64 * 8.0 / 1_000_000.0,
-            _ => s.cpu as f64,
-        })
-        .sum();
-    Some(sum / samples.len() as f64)
+    let n = points.len() as f64;
+    let over = points.iter().filter(|(_, v)| *v > threshold).count() as f64 / n;
+    let avg = points.iter().map(|(_, v)| v).sum::<f64>() / n;
+    let peak = points.iter().map(|(_, v)| *v).fold(f64::MIN, f64::max);
+    Some(WindowStats { over, avg, peak })
 }
 
 fn trusted(rule: &Rule<'_>, ip: &str) -> bool {
@@ -774,15 +900,44 @@ mod tests {
     fn periods() {
         let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
         // 2026-10-19 is a Monday.
-        assert_eq!(report_period("daily", d(2026, 10, 19)).unwrap().2, "2026-10-18");
-        let (from, to, _) = report_period("weekly", d(2026, 10, 19)).unwrap();
+        assert_eq!(report_period("daily", d(2026, 10, 19), 1).unwrap().2, "2026-10-18");
+        let (from, to, _) = report_period("weekly", d(2026, 10, 19), 1).unwrap();
         assert_eq!((from, to), (d(2026, 10, 12), d(2026, 10, 18)));
-        assert!(report_period("weekly", d(2026, 10, 20)).is_none());
-        let (from, to, label) = report_period("monthly", d(2026, 3, 1)).unwrap();
+        assert!(report_period("weekly", d(2026, 10, 20), 1).is_none());
+        // Weekly on Fridays.
+        let (from, to, _) = report_period("weekly", d(2026, 10, 23), 5).unwrap();
+        assert_eq!((from, to), (d(2026, 10, 16), d(2026, 10, 22)));
+        let (from, to, label) = report_period("monthly", d(2026, 3, 1), 1).unwrap();
         assert_eq!((from, to, label.as_str()), (d(2026, 2, 1), d(2026, 2, 28), "2026-02"));
-        assert!(report_period("monthly", d(2026, 3, 2)).is_none());
-        let (from, _, _) = report_period("monthly", d(2026, 1, 1)).unwrap();
+        assert!(report_period("monthly", d(2026, 3, 2), 1).is_none());
+        let (from, _, _) = report_period("monthly", d(2026, 1, 1), 1).unwrap();
         assert_eq!(from, d(2025, 12, 1));
+        // Sent by hand mid-month: the previous month.
+        let (from, to, _) = last_period("monthly", d(2026, 3, 17)).unwrap();
+        assert_eq!((from, to), (d(2026, 2, 1), d(2026, 2, 28)));
+        assert_eq!(last_period("weekly", d(2026, 10, 21)).unwrap().0, d(2026, 10, 14));
+    }
+
+    #[test]
+    fn load_windows() {
+        let pts: Vec<(i64, f64)> = (0..10).map(|i| (1000 + i * 60, if i < 8 { 95.0 } else { 10.0 })).collect();
+        let w = window_of(&pts, 1000, 600, 90.0).unwrap();
+        assert!((w.over - 0.8).abs() < 1e-9);
+        assert_eq!(w.peak, 95.0);
+        assert!((w.avg - 78.0).abs() < 1e-9);
+        // Window not covered yet.
+        assert!(window_of(&pts[5..], 1000, 600, 90.0).is_none());
+        assert!(window_of(&[], 1000, 600, 90.0).is_none());
+    }
+
+    #[test]
+    fn node_selection() {
+        // "All nodes" lists exclusions, so new nodes are covered automatically.
+        assert!(models::node_selected(true, &[], 7));
+        assert!(!models::node_selected(true, &[7], 7));
+        assert!(models::node_selected(true, &[7], 8));
+        assert!(models::node_selected(false, &[7], 7));
+        assert!(!models::node_selected(false, &[7], 8));
     }
 
     #[test]

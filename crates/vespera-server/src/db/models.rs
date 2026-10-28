@@ -401,8 +401,14 @@ impl PingTaskRow {
         serde_json::from_str(&self.node_ids).unwrap_or_default()
     }
     pub fn applies_to(&self, node_id: i64) -> bool {
-        self.all_nodes != 0 || self.node_ids().contains(&node_id)
+        node_selected(self.all_nodes != 0, &self.node_ids(), node_id)
     }
+}
+
+/// Node selection of rules and ping tasks: with `all_nodes` every node (new ones
+/// included) except those listed, otherwise only the listed ones.
+pub fn node_selected(all_nodes: bool, node_ids: &[i64], node_id: i64) -> bool {
+    node_ids.contains(&node_id) != all_nodes
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -727,6 +733,41 @@ pub async fn audit_list(pool: &AnyPool, limit: i64) -> Result<Vec<AuditRow>> {
 // ---------------------------------------------------------------------------
 // traffic
 // ---------------------------------------------------------------------------
+
+/// (node, ts, cpu, mem, swap, disk, net_rx, net_tx, load1)
+type MinuteTuple = (i64, i64, f64, i64, i64, i64, i64, i64, f64);
+
+/// Per-minute metric rows since `since`, oldest first (to refill in-memory history).
+pub async fn metrics_minutes_since(pool: &AnyPool, since: i64) -> Result<Vec<crate::db::writer::MetricRow>> {
+    let rows: Vec<MinuteTuple> = sqlx::query_as(
+        "SELECT node_id, ts, cpu, mem, swap, disk, net_rx, net_tx, load1 FROM metrics \
+         WHERE res = $1 AND ts >= $2 ORDER BY ts",
+    )
+    .bind(crate::db::compact::RES_1M)
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(node_id, ts, cpu, mem, swap, disk, net_rx, net_tx, load1)| crate::db::writer::MetricRow {
+            node_id,
+            res: crate::db::compact::RES_1M,
+            ts,
+            cpu,
+            cpu_max: cpu,
+            mem,
+            swap,
+            disk,
+            net_rx,
+            net_tx,
+            load1,
+            tcp: 0,
+            udp: 0,
+            procs: 0,
+            samples: 1,
+        })
+        .collect())
+}
 
 /// Traffic per node between two `yyyymmdd` days, inclusive.
 pub async fn traffic_between(pool: &AnyPool, from_day: i64, to_day: i64) -> Result<HashMap<i64, (i64, i64)>> {

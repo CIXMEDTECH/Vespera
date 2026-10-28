@@ -20,6 +20,36 @@ use crate::db::writer::{Baseline, MetricRow, TrafficDelta};
 
 /// How long raw samples are kept in memory.
 pub const RING_SECS: i64 = 600;
+/// How many per-minute averages are kept in memory (for long alert windows).
+pub const MINUTES_KEPT: usize = 1440;
+
+/// One minute's averages, kept for alert windows longer than the sample ring.
+#[derive(Debug, Clone, Copy)]
+pub struct MinuteSample {
+    pub ts: i64,
+    pub cpu: f32,
+    pub mem: u64,
+    pub swap: u64,
+    pub disk: u64,
+    pub net_rx: u64,
+    pub net_tx: u64,
+    pub load1: f32,
+}
+
+impl From<&MetricRow> for MinuteSample {
+    fn from(r: &MetricRow) -> Self {
+        Self {
+            ts: r.ts,
+            cpu: r.cpu as f32,
+            mem: r.mem.max(0) as u64,
+            swap: r.swap.max(0) as u64,
+            disk: r.disk.max(0) as u64,
+            net_rx: r.net_rx.max(0) as u64,
+            net_tx: r.net_tx.max(0) as u64,
+            load1: r.load1 as f32,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Sample {
@@ -162,6 +192,8 @@ pub struct Live {
     pub last: Option<Report>,
     pub last_at: i64,
     pub ring: VecDeque<Sample>,
+    /// Per-minute averages, oldest first, at most [`MINUTES_KEPT`].
+    pub minutes: VecDeque<MinuteSample>,
     /// Optional protocol features announced by the connected agent.
     pub features: Vec<String>,
     /// Last self-update order / result for this node.
@@ -194,6 +226,7 @@ impl Live {
             last: None,
             last_at: 0,
             ring: VecDeque::new(),
+            minutes: VecDeque::new(),
             features: Vec::new(),
             upgrade: None,
             region: None,
@@ -202,6 +235,18 @@ impl Live {
             traffic,
             dirty: true,
         }
+    }
+
+    /// Close the current minute: queue its row for the database and keep its averages.
+    fn close_minute(&mut self, id: i64) {
+        let row = self.acc.take(id);
+        if self.minutes.back().is_none_or(|m| m.ts < row.ts) {
+            self.minutes.push_back(MinuteSample::from(&row));
+            while self.minutes.len() > MINUTES_KEPT {
+                self.minutes.pop_front();
+            }
+        }
+        self.rows.push(row);
     }
 
     /// Traffic (rx, tx) in the current period.
@@ -437,8 +482,7 @@ impl Hub {
         l.status_since = now_secs();
         l.dirty = true;
         if l.acc.n > 0 {
-            let row = l.acc.take(id);
-            l.rows.push(row);
+            l.close_minute(id);
         }
         true
     }
@@ -519,8 +563,7 @@ impl Hub {
         // Per-minute aggregate.
         let minute = now / 60 * 60;
         if l.acc.n > 0 && l.acc.minute != minute {
-            let row = l.acc.take(id);
-            l.rows.push(row);
+            l.close_minute(id);
         }
         l.acc.minute = minute;
         l.acc.add(&r);
@@ -552,6 +595,20 @@ impl Hub {
         l.dirty = true;
     }
 
+    /// Seed the per-minute history from the database after a restart (rows oldest first).
+    pub fn backfill_minutes(&self, rows: &[MetricRow]) {
+        let mut nodes = self.nodes.write();
+        for r in rows {
+            let Some(l) = nodes.get_mut(&r.node_id) else { continue };
+            if l.minutes.back().is_none_or(|m| m.ts < r.ts) {
+                l.minutes.push_back(MinuteSample::from(r));
+                if l.minutes.len() > MINUTES_KEPT {
+                    l.minutes.pop_front();
+                }
+            }
+        }
+    }
+
     /// Collect everything that should be persisted now.
     pub fn take_flush(&self) -> (Vec<MetricRow>, Vec<TrafficDelta>, Vec<Baseline>) {
         let now = now_secs();
@@ -562,8 +619,7 @@ impl Hub {
         let mut nodes = self.nodes.write();
         for (id, l) in nodes.iter_mut() {
             if l.acc.n > 0 && l.acc.minute < minute {
-                let row = l.acc.take(*id);
-                l.rows.push(row);
+                l.close_minute(*id);
             }
             rows.append(&mut l.rows);
             for (day, rx, tx) in l.traffic.pending.drain(..) {

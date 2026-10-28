@@ -2,6 +2,7 @@ mod agent_release;
 mod alert;
 mod api;
 mod auth;
+mod backup;
 mod config;
 mod consts;
 mod db;
@@ -10,6 +11,7 @@ mod geoip;
 mod hub;
 mod ingest;
 mod notify;
+mod share;
 mod state;
 mod static_files;
 mod storage_job;
@@ -144,13 +146,19 @@ async fn bootstrap(db: &Db, cfg: &Config) -> Result<()> {
 
 async fn serve(cfg: Config) -> Result<()> {
     tracing::info!("Vespera {} ({})", consts::VERSION, consts::GIT_SHA);
+    backup::apply_pending(&cfg.data_dir).context("restore the staged backup")?;
     let stores = storage::open(&cfg).await?;
     let db = stores.meta;
     let mon = Arc::new(MonDb::new(stores.mon));
     tracing::info!("database ready");
     bootstrap(&db, &cfg).await?;
+    share::load(&db.pool).await?;
 
     let hub = Arc::new(Hub::new(models::nodes_all(&db.pool).await?));
+    match models::metrics_minutes_since(&mon.get().pool, db::now() - 86_400).await {
+        Ok(rows) => hub.backfill_minutes(&rows),
+        Err(e) => tracing::warn!("cannot load recent metrics for alerts: {e:#}"),
+    }
     let writer = Writer::spawn(db.pool.clone(), mon.clone());
     let (alerts_tx, alerts_rx) = alert::channel();
     let settings = AppState::load_settings(&db).await?;

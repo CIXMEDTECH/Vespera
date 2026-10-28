@@ -11,7 +11,7 @@
 //!   otherwise return NUMERIC, which `Any` cannot decode).
 
 pub mod compact;
-mod migrate;
+pub mod migrate;
 pub use migrate::store_id;
 pub mod models;
 pub mod storage;

@@ -159,6 +159,16 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
         return file_response(Bytes::from(data), &ct, "public, max-age=300", None);
     }
 
+    // A share link: remember it in a cookie and drop it from the address.
+    if let Some(token) = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("share=")))
+        && let Some(cookie) = crate::share::cookie(token, crate::auth::is_https(&headers))
+    {
+        let rest: Vec<&str> = uri.query().unwrap_or("").split('&').filter(|kv| !kv.starts_with("share=")).collect();
+        let location =
+            if rest.is_empty() { uri.path().to_string() } else { format!("{}?{}", uri.path(), rest.join("&")) };
+        return (StatusCode::FOUND, [(header::LOCATION, location), (header::SET_COOKIE, cookie)]).into_response();
+    }
+
     // Themes only replace public pages; admin and login always use the built-in UI.
     let builtin_route = path == "login" || path == "admin" || path.starts_with("admin/");
     let theme = if builtin_route {
@@ -168,7 +178,7 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
             Some(t) if st.settings().private_site => {
                 let admin = crate::auth::session_user(&st, &headers, "").await.is_some();
                 // Guests on a private site get the built-in UI, which redirects to login.
-                admin.then_some(t)
+                (admin || crate::share::granted(&headers)).then_some(t)
             }
             other => other,
         }

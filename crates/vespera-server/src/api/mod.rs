@@ -1,5 +1,7 @@
 mod admin;
 mod auth;
+mod backup;
+mod dashboard;
 mod public;
 mod ws;
 
@@ -48,13 +50,22 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/channels/{id}/test", post(admin::channel_test))
         .route("/api/admin/rules", get(admin::rules_list).post(admin::rule_create))
         .route("/api/admin/rules/{id}", put(admin::rule_update).delete(admin::rule_delete))
+        .route("/api/admin/rules/{id}/report", post(admin::rule_report))
         .route("/api/admin/ssh/events", get(admin::ssh_events))
         .route("/api/admin/ssh/fails", get(admin::ssh_fails))
         .route("/api/admin/settings", get(admin::settings_get).put(admin::settings_put))
         .route("/api/admin/sessions", get(admin::sessions_list))
         .route("/api/admin/sessions/{id}", delete(admin::session_delete))
         .route("/api/admin/system", get(admin::system))
+        .route("/api/admin/dashboard", get(dashboard::dashboard))
         .route("/api/admin/system/vacuum", post(admin::vacuum))
+        .route("/api/admin/backup", get(backup::info))
+        .route("/api/admin/backup/download", get(backup::download))
+        .route(
+            "/api/admin/backup/restore",
+            post(backup::restore).layer(DefaultBodyLimit::max(crate::backup::MAX_UPLOAD as usize)),
+        )
+        .route("/api/admin/share", get(admin::share_get).post(admin::share_create).delete(admin::share_revoke))
         .route("/api/admin/storage", get(admin::storage_get))
         .route("/api/admin/storage/test", post(admin::storage_test))
         .route("/api/admin/storage/switch", post(admin::storage_switch))

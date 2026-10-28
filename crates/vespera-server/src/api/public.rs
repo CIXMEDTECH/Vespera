@@ -45,7 +45,7 @@ pub struct Viewer {
 /// Rejects guests on a private site; tells callers whether the viewer is an admin.
 pub async fn viewer(st: &St, headers: &HeaderMap, ip: &str) -> ApiResult<Viewer> {
     let admin = session_user(st, headers, ip).await.is_some();
-    if st.settings().private_site && !admin {
+    if st.settings().private_site && !admin && !crate::share::granted(headers) {
         return Err(ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "private"));
     }
     Ok(Viewer { admin })

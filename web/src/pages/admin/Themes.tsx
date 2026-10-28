@@ -1,30 +1,23 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Palette, Settings2, Trash2, Upload } from "lucide-react";
-import { api, type ThemeConfigItem, type ThemeManifest } from "../../lib/api";
+import { api, type ThemeList, type ThemeManifest } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import {
-  Badge,
-  Button,
-  Card,
-  Field,
-  IconButton,
-  Input,
-  Modal,
-  Select,
-  Spinner,
-  Switch,
-  Textarea,
-  cx,
-  errorText,
-  useConfirm,
-  useToast,
-} from "../../components/ui";
+import { Badge, Button, Card, IconButton, Spinner, cx, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
-interface ThemeList {
-  active: string;
-  themes: ThemeManifest[];
+function SettingsLink({ short }: { short: string }) {
+  const { t } = useI18n();
+  return (
+    <Link
+      to={`/admin/themes/${short}/settings`}
+      title={t("Settings")}
+      className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+    >
+      <Settings2 className="size-4" />
+    </Link>
+  );
 }
 
 export default function ThemesPage() {
@@ -35,7 +28,6 @@ export default function ThemesPage() {
   const list = useQuery({ queryKey: ["themes"], queryFn: () => api.get<ThemeList>("/api/admin/themes") });
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [configuring, setConfiguring] = useState<ThemeManifest | null>(null);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["themes"] });
@@ -108,10 +100,11 @@ export default function ThemesPage() {
           <ThemeCard
             name={t("Built-in")}
             meta={`Vespera · ${t("Default theme")}`}
-            description={t("The default dashboard, customizable under Settings → Public page.")}
+            description={t("The default dashboard. Its layout and cards are set on its settings page.")}
             preview={<BuiltinPreview />}
             active={active === "default"}
             onActivate={() => activate("default")}
+            actions={<SettingsLink short="default" />}
           />
           {list.data?.themes.map((m) => (
             <ThemeCard
@@ -130,11 +123,7 @@ export default function ThemesPage() {
               onActivate={() => activate(m.short)}
               actions={
                 <>
-                  {m.configuration.length > 0 && (
-                    <IconButton title={t("Configure")} onClick={() => setConfiguring(m)}>
-                      <Settings2 className="size-4" />
-                    </IconButton>
-                  )}
+                  {m.configuration.length > 0 && <SettingsLink short={m.short} />}
                   <IconButton title={t("Delete")} onClick={() => remove(m)} className="hover:text-bad">
                     <Trash2 className="size-4" />
                   </IconButton>
@@ -156,7 +145,6 @@ export default function ThemesPage() {
           <ExternalLink className="size-3" />
         </a>
       </p>
-      {configuring && <ThemeConfig theme={configuring} onClose={() => setConfiguring(null)} />}
     </>
   );
 }
@@ -221,117 +209,4 @@ function BuiltinPreview() {
       ))}
     </div>
   );
-}
-
-function ThemeConfig({ theme, onClose }: { theme: ThemeManifest; onClose: () => void }) {
-  const { t } = useI18n();
-  const toast = useToast();
-  const cfg = useQuery({
-    queryKey: ["theme-config", theme.short],
-    queryFn: () => api.get<{ configuration: ThemeConfigItem[]; values: Record<string, unknown> }>(`/api/admin/themes/${theme.short}/config`),
-  });
-  const [values, setValues] = useState<Record<string, unknown> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const v = values ?? cfg.data?.values ?? {};
-  const set = (k: string, val: unknown) => setValues({ ...v, [k]: val });
-
-  const save = async () => {
-    setBusy(true);
-    try {
-      await api.put(`/api/admin/themes/${theme.short}/config`, v);
-      toast(t("Saved"));
-      onClose();
-    } catch (e) {
-      toast(errorText(e), "bad");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`${t("Configure")} · ${theme.name}`}
-      footer={
-        <>
-          <Button onClick={onClose}>{t("Cancel")}</Button>
-          <Button variant="primary" loading={busy} onClick={save}>
-            {t("Save")}
-          </Button>
-        </>
-      }
-    >
-      {!cfg.data ? (
-        <Spinner />
-      ) : (
-        <div className="space-y-3.5">
-          {cfg.data.configuration.map((item) => (
-            <ConfigField key={item.key} item={item} value={v[item.key]} onChange={(val) => set(item.key, val)} />
-          ))}
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-function ConfigField({ item, value, onChange }: { item: ThemeConfigItem; value: unknown; onChange: (v: unknown) => void }) {
-  const label = item.name || item.key;
-  const hint = item.help ?? undefined;
-  switch (item.type) {
-    case "switch":
-      return (
-        <div>
-          <Switch checked={Boolean(value)} onChange={onChange} label={label} />
-          {hint && <p className="mt-1 text-xs text-faint">{hint}</p>}
-        </div>
-      );
-    case "number":
-      return (
-        <Field label={label} hint={hint}>
-          <Input type="number" value={Number(value ?? 0)} onChange={(e) => onChange(Number(e.target.value))} />
-        </Field>
-      );
-    case "textarea":
-      return (
-        <Field label={label} hint={hint}>
-          <Textarea rows={4} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />
-        </Field>
-      );
-    case "color":
-      return (
-        <Field label={label} hint={hint}>
-          <div className="flex gap-2">
-            <input
-              type="color"
-              value={String(value || "#000000")}
-              onChange={(e) => onChange(e.target.value)}
-              className="h-9 w-12 shrink-0 cursor-pointer rounded-md border border-line bg-panel p-1"
-            />
-            <Input value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} className="font-mono" />
-          </div>
-        </Field>
-      );
-    case "select":
-      return (
-        <Field label={label} hint={hint}>
-          <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
-            {item.options.map((o) => {
-              const opt = typeof o === "string" ? { value: o, label: o } : o;
-              return (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label ?? opt.value}
-                </option>
-              );
-            })}
-          </Select>
-        </Field>
-      );
-    default:
-      return (
-        <Field label={label} hint={hint}>
-          <Input value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />
-        </Field>
-      );
-  }
 }

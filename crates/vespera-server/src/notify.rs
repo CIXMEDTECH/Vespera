@@ -1,4 +1,4 @@
-//! Notification channels: Telegram, generic webhook (JSON) and SMTP e-mail.
+//! Notification channels: Telegram, generic webhook (JSON), SMTP e-mail and Bark (iOS push).
 
 use std::time::Duration;
 
@@ -53,7 +53,28 @@ struct SmtpCfg {
     security: String,
 }
 
-pub const KINDS: &[&str] = &["telegram", "webhook", "smtp"];
+#[derive(Deserialize)]
+struct BarkCfg {
+    /// Bark server; empty means the public `https://api.day.app`.
+    #[serde(default)]
+    server: String,
+    /// One or more device keys, comma separated.
+    device_keys: String,
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    sound: String,
+    /// `active`, `timeSensitive`, `passive` or `critical`; empty lets Bark decide.
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    icon: String,
+    /// Opened when the notification is tapped.
+    #[serde(default)]
+    url: String,
+}
+
+pub const KINDS: &[&str] = &["telegram", "webhook", "smtp", "bark"];
 
 pub async fn send(http: &reqwest::Client, ch: &ChannelRow, n: &Notification<'_>) -> Result<()> {
     let cfg: Value = serde_json::from_str(&ch.config).context("channel config is not JSON")?;
@@ -61,6 +82,7 @@ pub async fn send(http: &reqwest::Client, ch: &ChannelRow, n: &Notification<'_>)
         "telegram" => telegram(http, serde_json::from_value(cfg)?, n).await,
         "webhook" => webhook(http, serde_json::from_value(cfg)?, n).await,
         "smtp" => smtp(serde_json::from_value(cfg)?, n).await,
+        "bark" => bark(http, serde_json::from_value(cfg)?, n).await,
         other => bail!("unknown channel kind {other}"),
     }
 }
@@ -134,4 +156,56 @@ async fn smtp(c: SmtpCfg, n: &Notification<'_>) -> Result<()> {
         mailer.send(msg).await?;
     }
     Ok(())
+}
+
+fn bark_request(c: &BarkCfg, n: &Notification<'_>) -> Result<(String, Value)> {
+    let keys: Vec<&str> = c.device_keys.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if keys.is_empty() {
+        bail!("bark needs at least one device key");
+    }
+    let base = if c.server.trim().is_empty() { "https://api.day.app" } else { c.server.trim().trim_end_matches('/') };
+    let mut body = json!({ "title": n.title, "body": n.body, "device_keys": keys });
+    for (k, v) in [("group", &c.group), ("sound", &c.sound), ("level", &c.level), ("icon", &c.icon), ("url", &c.url)] {
+        if !v.trim().is_empty() {
+            body[k] = json!(v.trim());
+        }
+    }
+    Ok((format!("{base}/push"), body))
+}
+
+async fn bark(http: &reqwest::Client, c: BarkCfg, n: &Notification<'_>) -> Result<()> {
+    let (url, body) = bark_request(&c, n)?;
+    let resp = http.post(url).json(&body).timeout(Duration::from_secs(15)).send().await?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    // Bark answers `{"code":200,...}`; batch pushes report per-device results in `data`.
+    let code = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("code").and_then(Value::as_i64));
+    if !status.is_success() || code.is_some_and(|c| c != 200) {
+        bail!("bark returned {status}: {}", text.chars().take(300).collect::<String>());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bark_body() {
+        let cfg: BarkCfg =
+            serde_json::from_value(json!({"device_keys": " a1, b2 ,", "group": "Vespera", "level": ""})).unwrap();
+        let data = json!({});
+        let n = Notification { event: "test", title: "T", body: "B", data: &data };
+        let (url, body) = bark_request(&cfg, &n).unwrap();
+        assert_eq!(url, "https://api.day.app/push");
+        assert_eq!(body["device_keys"], json!(["a1", "b2"]));
+        assert_eq!(body["group"], "Vespera");
+        assert!(body.get("level").is_none());
+
+        let cfg: BarkCfg =
+            serde_json::from_value(json!({"server": "https://bark.example.com/", "device_keys": "x"})).unwrap();
+        assert_eq!(bark_request(&cfg, &n).unwrap().0, "https://bark.example.com/push");
+        let cfg: BarkCfg = serde_json::from_value(json!({"device_keys": " , "})).unwrap();
+        assert!(bark_request(&cfg, &n).is_err());
+    }
 }

@@ -41,9 +41,12 @@ index.html           必需，入口；所有未命中文件的路径都会回�
   "author": "you",
   "description": "一句话介绍",
   "preview": "preview.svg",
+  "menu_name": { "zh": "Minimal 主题设置", "en": "Minimal settings" },
   "configuration": [
-    { "key": "title", "type": "string", "name": "页面标题", "default": "", "help": "留空则使用站点名称" },
+    { "type": "title", "name": "外观" },
+    { "key": "title", "type": "string", "name": { "zh": "页面标题", "en": "Page title" }, "default": "", "help": "留空则使用站点名称" },
     { "key": "accent", "type": "color", "name": "强调色", "default": "#e0a030" },
+    { "type": "title", "name": "布局" },
     { "key": "compact", "type": "switch", "name": "紧凑模式", "default": false },
     { "key": "columns", "type": "number", "name": "列数", "default": 3 },
     { "key": "notice", "type": "textarea", "name": "公告", "default": "" },
@@ -57,7 +60,12 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 |---|---|
 | `short` | 唯一 ID，1–32 个字符，只能用 `a-z0-9-_`，不能是 `default` |
 | `preview` | 可选，主题内预览图的路径，显示在后台的主题卡片上 |
-| `configuration` | 可选，后台会按这里的定义渲染配置表单。`type` 可以是 `string`、`number`、`switch`、`select`、`textarea`、`color` |
+| `menu_name` | 可选，当前主题的设置页在后台侧栏「外观」下显示的名称，默认是「<主题名> 设置」 |
+| `configuration` | 可选，后台会按这里的定义渲染主题设置页。`type` 可以是 `string`、`number`、`switch`、`select`、`textarea`、`color`，或者 `title`（分组标题，其后的配置项归入该组；多于一组时显示为标签页，`title` 不需要 `key`） |
+
+`name`、`help` 和 `menu_name` 既可以是字符串，也可以是 `{ "zh": "…", "en": "…" }` 这样按语言区分的对象，后台会按界面语言显示。
+
+启用的主题有配置项时，后台侧栏「外观」下会出现它的设置页（`/admin/themes/<short>/settings`），也可以从主题卡片上的齿轮按钮进入，未启用的主题同样可以提前配置。内置主题的设置页就是原来的「首页显示」。
 
 再次上传 `short` 相同的主题包，就是升级：旧文件会被替换，已保存的配置会保留。
 

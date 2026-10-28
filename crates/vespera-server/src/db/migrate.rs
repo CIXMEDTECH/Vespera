@@ -142,7 +142,18 @@ CREATE TABLE geoip_cache (
     ts BIGINT NOT NULL
 )
 "#,
+    // v5: with "all nodes" on, node_ids now lists excluded nodes. Older releases
+    // kept the last picked list there, which would now exclude those nodes.
+    r#"
+UPDATE alert_rules SET node_ids = '[]' WHERE all_nodes <> 0;
+UPDATE ping_tasks SET node_ids = '[]' WHERE all_nodes <> 0
+"#,
 ];
+
+/// Schema version of a fully migrated metadata store.
+pub fn meta_version() -> i64 {
+    META_MIGRATIONS.len() as i64
+}
 
 const MON_MIGRATIONS: &[&str] = &[
     // v1: monitoring tables

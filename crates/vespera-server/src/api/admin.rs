@@ -588,7 +588,45 @@ fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
         return Err(ApiError::bad_request("params must be an object"));
     }
     e.cooldown_s = e.cooldown_s.clamp(0, 30 * 86400);
+    if e.kind == "load" {
+        let p = &mut e.params;
+        let duration = p.get("duration_s").and_then(Value::as_i64).unwrap_or(300);
+        p["duration_s"] = json!(duration.clamp(60, crate::alert::MAX_LOAD_WINDOW));
+        let ratio = p.get("ratio").and_then(Value::as_f64).unwrap_or(0.8);
+        p["ratio"] = json!(ratio.clamp(0.01, 1.0));
+    }
+    if e.kind == "traffic_report" {
+        let weekday = e.params.get("weekday").and_then(Value::as_i64).unwrap_or(1);
+        e.params["weekday"] = json!(weekday.clamp(1, 7));
+    }
     Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ReportReq {
+    kind: String,
+    #[serde(default)]
+    preview: bool,
+}
+
+/// Send (or preview) the latest complete report of a traffic report rule now.
+pub async fn rule_report(
+    State(st): State<St>,
+    _u: AdminUser,
+    Path(id): Path<i64>,
+    Json(req): Json<ReportReq>,
+) -> JsonResult {
+    let row = st.rules.read().iter().find(|r| r.id == id).cloned().ok_or_else(ApiError::not_found)?;
+    if row.kind != "traffic_report" {
+        return Err(ApiError::bad_request("not a traffic report rule"));
+    }
+    if !["daily", "weekly", "monthly"].contains(&req.kind.as_str()) {
+        return Err(ApiError::bad_request("unknown report kind"));
+    }
+    let (title, body) = crate::alert::send_report(&st, &row, &req.kind, req.preview)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(json!({"title": title, "body": body})))
 }
 
 pub async fn rule_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<RuleEdit>) -> JsonResult {
@@ -772,7 +810,7 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
 // monitoring store & first-run setup
 // ---------------------------------------------------------------------------
 
-fn kind_name(k: Kind) -> &'static str {
+pub(crate) fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Sqlite => "sqlite",
         Kind::Postgres => "postgres",
@@ -979,6 +1017,43 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
         "agent_repo": consts::AGENT_REPO,
         "server_repo": consts::SERVER_REPO,
     })))
+}
+
+// ---------------------------------------------------------------------------
+// share links
+// ---------------------------------------------------------------------------
+
+fn share_json(s: Option<crate::share::Share>) -> Value {
+    match s {
+        Some(s) => json!({"path": format!("/?share={}", s.token), "expires_at": s.expires_at}),
+        None => json!({"path": null, "expires_at": null}),
+    }
+}
+
+pub async fn share_get(_u: AdminUser) -> JsonResult {
+    Ok(Json(share_json(crate::share::current())))
+}
+
+#[derive(Deserialize)]
+pub struct ShareReq {
+    hours: i64,
+}
+
+pub async fn share_create(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<ShareReq>,
+) -> JsonResult {
+    let s = crate::share::create(&st.meta.pool, req.hours).await?;
+    models::audit(&st.meta.pool, "share_created", &format!("expires {}", s.expires_at), &ip).await;
+    Ok(Json(share_json(Some(s))))
+}
+
+pub async fn share_revoke(State(st): State<St>, _u: AdminUser, ClientIp(ip): ClientIp) -> JsonResult {
+    crate::share::revoke(&st.meta.pool).await?;
+    models::audit(&st.meta.pool, "share_revoked", "", &ip).await;
+    ok()
 }
 
 pub async fn vacuum(State(st): State<St>, _u: AdminUser) -> JsonResult {

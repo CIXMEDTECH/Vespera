@@ -18,7 +18,7 @@ pub async fn browser_ws(
     ws: WebSocketUpgrade,
 ) -> Response {
     let admin = session_user(&st, &headers, &ip).await.is_some();
-    if st.settings().private_site && !admin {
+    if st.settings().private_site && !admin && !crate::share::granted(&headers) {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
     }
     ws.max_message_size(64 << 10).on_upgrade(move |socket| run(st, socket, admin))

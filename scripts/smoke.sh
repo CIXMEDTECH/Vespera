@@ -78,7 +78,21 @@ put_settings() {
 put_settings "private_site=True"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "private site not enforced"
 curl -sf -b "$COOKIES" "$BASE/api/public/nodes" >/dev/null || fail "admin blocked on private site"
+# A share link lets guests in until it is revoked.
+SHARE=$(post /api/admin/share '{"hours":1}' | json "d['path']") || fail "share link"
+GUEST="$WORK/guest"
+[ "$(curl -s -c "$GUEST" -o /dev/null -w '%{http_code}' "$BASE$SHARE")" = 302 ] || fail "share link redirect"
+curl -sf -b "$GUEST" "$BASE/api/public/nodes" >/dev/null || fail "share cookie not accepted"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/share" >/dev/null || fail "share revoke"
+[ "$(curl -s -b "$GUEST" -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "revoked share still works"
 put_settings "private_site=False"
+
+# Dashboard, traffic report preview and a backup.
+get /api/admin/dashboard | json "d['online']" | grep -q 1 || fail "dashboard"
+RID=$(post /api/admin/rules '{"name":"r","kind":"traffic_report","params":{},"all_nodes":true,"enabled":true}' | json "d['id']") || fail "report rule"
+post "/api/admin/rules/$RID/report" '{"kind":"weekly","preview":true}' | json "d['body']" | grep -q smoke || fail "report preview"
+curl -sf -b "$COOKIES" -o "$WORK/backup.zip" "$BASE/api/admin/backup/download" || fail "backup download"
+python3 -c "import zipfile,sys; n=zipfile.ZipFile(sys.argv[1]).namelist(); assert 'manifest.json' in n and 'vespera.db' in n, n" "$WORK/backup.zip" || fail "backup content"
 
 # Theme: package the example, install, activate, serve, switch back.
 python3 - "$WORK/theme.zip" <<'PY'

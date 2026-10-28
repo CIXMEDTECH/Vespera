@@ -31,19 +31,37 @@ pub struct Manifest {
     pub description: String,
     /// Path of a preview image inside the theme.
     pub preview: Option<String>,
+    /// Sidebar label of the theme's settings page; defaults to "<name> settings".
+    pub menu_name: Option<Text>,
     pub configuration: Vec<ConfigItem>,
+}
+
+/// A plain string or one per language, e.g. `{ "zh": "标题", "en": "Title" }`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Text {
+    Plain(String),
+    Localized(HashMap<String, String>),
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Self::Plain(String::new())
+    }
 }
 
 /// One user-editable theme option, rendered as a form field in the admin UI.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ConfigItem {
+    /// Not needed for `title` items.
     pub key: String,
-    /// `string`, `number`, `switch`, `select`, `textarea` or `color`.
+    /// `string`, `number`, `switch`, `select`, `textarea`, `color`, or `title`,
+    /// which starts a group of the items after it (shown as tabs).
     #[serde(rename = "type")]
     pub kind: String,
-    pub name: String,
-    pub help: Option<String>,
+    pub name: Text,
+    pub help: Option<Text>,
     pub default: Value,
     /// For `select`: strings or `{ "value": ..., "label": ... }` objects.
     pub options: Vec<Value>,
@@ -241,7 +259,7 @@ pub async fn save_config(st: &St, short: &str, values: &Value) -> Result<()> {
 /// Configuration with manifest defaults filled in.
 pub fn merged_config(manifest: &Manifest, stored: &serde_json::Map<String, Value>) -> Value {
     let mut out = serde_json::Map::new();
-    for item in &manifest.configuration {
+    for item in manifest.configuration.iter().filter(|i| i.kind != "title" && !i.key.is_empty()) {
         out.insert(item.key.clone(), stored.get(&item.key).cloned().unwrap_or_else(|| item.default.clone()));
     }
     Value::Object(out)
@@ -277,7 +295,8 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    const MANIFEST_JSON: &str = r#"{"name":"Demo","short":"demo","version":"1.0","configuration":[{"key":"title","type":"string","default":"Hi"}]}"#;
+    const MANIFEST_JSON: &str = r#"{"name":"Demo","short":"demo","version":"1.0","menu_name":{"zh":"演示","en":"Demo"},
+        "configuration":[{"type":"title","name":"General"},{"key":"title","type":"string","name":{"zh":"标题"},"default":"Hi"}]}"#;
 
     #[test]
     fn parses_flat_and_wrapped() {
@@ -318,6 +337,8 @@ mod tests {
         assert!(t.files["app.js"].1.is_some(), "large text files are pre-gzipped");
         let cfg = merged_config(&t.manifest, &serde_json::Map::new());
         assert_eq!(cfg["title"], "Hi");
+        assert_eq!(cfg.as_object().unwrap().len(), 1, "title items hold no value");
+        assert!(matches!(t.manifest.menu_name, Some(Text::Localized(_))));
         themes.activate(DEFAULT).unwrap();
         assert!(themes.active().is_none());
         themes.delete("demo").unwrap();

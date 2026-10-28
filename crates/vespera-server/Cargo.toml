@@ -25,6 +25,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 mimalloc = { version = "0.1", default-features = false }
 parking_lot = "0.12"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 rust-embed = { version = "8", features = ["include-exclude"] }
 mime_guess = "2"
 argon2 = { version = "0.5", features = ["std"] }
