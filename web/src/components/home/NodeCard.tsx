@@ -163,7 +163,7 @@ export function NodeCard({
   return (
     <div
       className={cx(
-        "group relative flex h-full flex-col rounded-2xl border border-line bg-panel p-4 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-faint/60 hover:shadow-lg",
+        "node-card group relative flex h-full flex-col rounded-2xl border border-line bg-panel p-4 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-faint/60 hover:shadow-lg",
         off && "bg-panel/60",
       )}
     >
@@ -174,7 +174,7 @@ export function NodeCard({
           <RegionFlag code={node.region} size="md" fallback />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className={cx("truncate text-base font-semibold tracking-tight", off && "text-muted")}>{node.name}</h3>
+          <h3 className={cx("node-card-title truncate text-base font-semibold tracking-tight", off && "text-muted")}>{node.name}</h3>
           {(node.tags.length > 0 || node.price || node.expired_at || node.hidden) && (
             <div className="mt-1 flex flex-wrap gap-1">
               {node.hidden && <Badge>{t("Hidden")}</Badge>}
@@ -201,7 +201,7 @@ export function NodeCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-2 border-t border-line pt-3 text-xs">
+      <div className="node-card-os mt-3 flex items-center gap-2 border-t border-line pt-3 text-xs">
         <OsLogo os={node.os} className={cx(off && "opacity-60")} />
         <span className="truncate text-fg">
           {os.name}

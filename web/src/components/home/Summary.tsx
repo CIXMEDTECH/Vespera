@@ -119,7 +119,7 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
   return (
     <div
       className={cx(
-        "grid gap-px overflow-hidden rounded-2xl border border-line bg-line",
+        "summary-grid grid gap-px overflow-hidden rounded-2xl border border-line bg-line",
         shown.length === 1 ? "grid-cols-1" : shown.length === 3 ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-2 lg:grid-cols-4",
       )}
     >
@@ -130,12 +130,12 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
 
 function Tile({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
   return (
-    <div className="bg-panel px-4 py-3 sm:px-5 sm:py-3.5">
+    <div className="summary-tile bg-panel px-4 py-3 sm:px-5 sm:py-3.5">
       <div className="flex items-center gap-2 text-xs text-muted">
-        <span className="inline-flex size-6 items-center justify-center rounded-md bg-accent/10 text-accent">{icon}</span>
+        <span className="summary-icon inline-flex size-6 items-center justify-center rounded-md bg-accent/10 text-accent">{icon}</span>
         {label}
       </div>
-      <div className="num mt-2 text-2xl leading-none font-semibold tracking-tight">{children}</div>
+      <div className="summary-value num mt-2 text-2xl leading-none font-semibold tracking-tight">{children}</div>
     </div>
   );
 }
@@ -178,7 +178,7 @@ export function SummaryPicker({ cards, onToggle }: { cards: HomeCard[]; onToggle
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.12 }}
-            className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-line bg-panel p-3 shadow-xl"
+            className="ui-popover absolute right-0 z-20 mt-2 w-56 rounded-xl border border-line bg-panel p-3 shadow-xl"
           >
             <div className="mb-2 text-xs font-medium text-muted">{t("Show in summary")}</div>
             <div className="flex flex-col gap-2.5">

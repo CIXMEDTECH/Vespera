@@ -1,0 +1,336 @@
+/*
+ * iOS 6 skin: glossy navigation bar, pinstripe / linen backgrounds, grouped
+ * table cells, inset progress tracks and segmented controls. Applies to the
+ * public pages only (`html[data-skin="ios6"]`, set by useSkin). Options arrive
+ * as data attributes: data-ios-navbar, data-ios-bg, data-ios-gloss, data-ios-emboss.
+ */
+
+html[data-skin="ios6"] {
+  --bg: #c5ccd4;
+  --panel: #ffffff;
+  --panel-2: #f4f5f7;
+  --line: #c8ccd2;
+  --fg: #111214;
+  --muted: #4c566c;
+  --faint: #8a93a3;
+  --chart-grid: rgba(76, 86, 108, 0.12);
+  --chart-axis: #6d778a;
+  --ios-cell-border: #a5aab2;
+  --ios-cell-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+  --ios-cell-inset: inset 0 1px 0 #ffffff;
+  --ios-emboss: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --ios-blue: linear-gradient(#7fa9e8, #4a85dc 50%, #3a76d6 51%, #2f6ad0);
+  --ios-navbar-bg: linear-gradient(#b0bccd, #889bb3 50%, #8195af 51%, #6d84a2);
+  --ios-navbar-line: #2d3642;
+  background-color: var(--bg);
+  background-image: repeating-linear-gradient(90deg, #c5ccd4 0 5px, #cbd2d8 5px 7px);
+  font-family: var(--vespera-font, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", sans-serif);
+
+  &.dark {
+    --bg: #1f2226;
+    --panel: #2c3036;
+    --panel-2: #353a41;
+    --line: #17191c;
+    --fg: #eef1f5;
+    --muted: #a7b0bd;
+    --faint: #6f7885;
+    --chart-grid: rgba(255, 255, 255, 0.07);
+    --chart-axis: #8a93a3;
+    --ios-cell-border: #121417;
+    --ios-cell-shadow: 0 1px 0 rgba(255, 255, 255, 0.07);
+    --ios-cell-inset: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --ios-emboss: 0 -1px 0 rgba(0, 0, 0, 0.85);
+    background-image:
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 2px);
+  }
+
+  &[data-ios-bg="linen"] {
+    background-color: #e3e1db;
+    background-image:
+      repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.035) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.04) 0 1px, transparent 1px 2px),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px 4px);
+  }
+  &.dark[data-ios-bg="linen"] {
+    background-color: #2a2c30;
+    background-image:
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.25) 0 1px, transparent 1px 2px),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 4px);
+  }
+  &[data-ios-bg="plain"] {
+    background-image: none;
+  }
+
+  &[data-ios-navbar="black"] {
+    --ios-navbar-bg: linear-gradient(#5b5b5b, #2e2e2e 50%, #1b1b1b 51%, #050505);
+    --ios-navbar-line: #000;
+  }
+  &[data-ios-navbar="custom"] {
+    --ios-navbar-bg:
+      linear-gradient(rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.12) 50%, rgba(0, 0, 0, 0) 51%, rgba(0, 0, 0, 0.14)), var(--ios-navbar, #6d83a1);
+    --ios-navbar-line: color-mix(in srgb, var(--ios-navbar, #6d83a1) 45%, black);
+  }
+
+  & body {
+    font-family: inherit;
+  }
+
+  /* Navigation bar */
+  & .topbar {
+    background: var(--ios-navbar-bg);
+    border-bottom: 1px solid var(--ios-navbar-line);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      0 1px 3px rgba(0, 0, 0, 0.35);
+    backdrop-filter: none;
+  }
+  & .topbar-title {
+    color: #fff;
+    font-weight: 700;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5);
+  }
+  & .topbar .ui-icon-btn,
+  & .topbar .topbar-btn {
+    height: 30px;
+    color: #fff;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    border-radius: calc(5px * var(--vespera-radius-scale, 1));
+    background: linear-gradient(rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.08) 50%, rgba(0, 0, 0, 0.04) 51%, rgba(0, 0, 0, 0.14));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.3),
+      0 1px 0 rgba(255, 255, 255, 0.22);
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4);
+  }
+  & .topbar .ui-icon-btn {
+    width: 34px;
+    margin-left: 4px;
+  }
+  & .topbar .ui-icon-btn:active,
+  & .topbar .topbar-btn:active {
+    box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+  }
+  & .conn-pill {
+    color: #fff;
+    border-color: rgba(0, 0, 0, 0.35);
+    background: rgba(0, 0, 0, 0.22);
+    box-shadow:
+      inset 0 1px 2px rgba(0, 0, 0, 0.35),
+      0 1px 0 rgba(255, 255, 255, 0.25);
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4);
+  }
+
+  /* Text sitting on the background is embossed, like grouped table headers. */
+  & .page-title,
+  & .page-subtitle {
+    color: var(--muted);
+    font-weight: 700;
+  }
+  &[data-ios-emboss="on"] :is(.page-title, .page-subtitle, .page-desc, .site-footer, .back-link + *, main > section .text-muted) {
+    text-shadow: var(--ios-emboss);
+  }
+
+  /* Grouped table cells */
+  & :is(.ui-card, .node-card, .summary-grid, .ui-popover) {
+    background-color: var(--panel);
+    border: 1px solid var(--ios-cell-border);
+    border-radius: calc(10px * var(--vespera-radius-scale, 1));
+    box-shadow: var(--ios-cell-shadow), var(--ios-cell-inset);
+  }
+  & .node-card {
+    background-image: linear-gradient(var(--panel), color-mix(in srgb, var(--panel) 92%, var(--bg)));
+  }
+  & .node-card:hover {
+    border-color: var(--ios-cell-border);
+    box-shadow:
+      var(--ios-cell-shadow),
+      var(--ios-cell-inset),
+      0 4px 10px rgba(0, 0, 0, 0.12);
+  }
+  & .node-card-title {
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+  & .node-card-os,
+  & .ui-card-header {
+    border-color: var(--line);
+  }
+  & .ui-card-header {
+    background: linear-gradient(color-mix(in srgb, var(--panel) 96%, white), var(--panel-2));
+    border-radius: calc(10px * var(--vespera-radius-scale, 1)) calc(10px * var(--vespera-radius-scale, 1)) 0 0;
+  }
+  & .ui-card thead tr {
+    background: linear-gradient(var(--panel-2), color-mix(in srgb, var(--panel-2) 85%, var(--line)));
+  }
+  & .summary-grid {
+    background-color: var(--line);
+  }
+  & .summary-tile {
+    background-color: var(--panel);
+  }
+  & .summary-icon {
+    color: #fff;
+    background: var(--ios-blue);
+    border-radius: calc(6px * var(--vespera-radius-scale, 1));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.5),
+      0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+
+  /* Progress views */
+  & .ui-bar {
+    height: 9px;
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    background: linear-gradient(#b4bac3, #dde1e6);
+    box-shadow:
+      inset 0 1px 2px rgba(0, 0, 0, 0.35),
+      0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  &.dark .ui-bar {
+    border-color: #0b0c0e;
+    background: linear-gradient(#141619, #24282d);
+    box-shadow:
+      inset 0 1px 2px rgba(0, 0, 0, 0.6),
+      0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  & .ui-bar-fill {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+  }
+
+  /* Segmented controls */
+  & .ui-tabs {
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid #7c8698;
+    border-radius: calc(6px * var(--vespera-radius-scale, 1));
+    background: linear-gradient(#fdfdfd, #e7e9ec 50%, #dcdfe4 51%, #ced2d8);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  &.dark .ui-tabs {
+    border-color: #0b0c0e;
+    background: linear-gradient(#4a5058, #383d44 50%, #30353b 51%, #2a2e33);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  & .ui-tab {
+    height: 28px;
+    border-radius: 0;
+    color: #4c566c;
+    font-weight: 700;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.8);
+  }
+  &.dark .ui-tab {
+    color: #d5dae2;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.7);
+  }
+  & .ui-tab + .ui-tab {
+    border-left: 1px solid rgba(76, 86, 108, 0.45);
+  }
+  & .ui-tab-on {
+    color: #fff;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.35);
+  }
+  & .ui-tab-mark {
+    border-radius: 0;
+    background: var(--ios-blue);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+    --tw-ring-shadow: 0 0 #0000;
+  }
+
+  /* Search bar and other fields */
+  & .ui-field {
+    border: 1px solid #8f97a5;
+    background: #fff;
+    color: #111214;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+  & input.ui-field {
+    border-radius: 999px;
+  }
+  &.dark .ui-field {
+    border-color: #0b0c0e;
+    background: #1b1d21;
+    color: var(--fg);
+  }
+
+  /* Switches */
+  & .ui-switch {
+    width: 50px;
+    height: 24px;
+    border: 1px solid rgba(0, 0, 0, 0.3);
+    background: linear-gradient(#dcdcdc, #fbfbfb);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+  & .ui-switch[aria-checked="true"] {
+    background: linear-gradient(#1f63d3, #5e9cf2);
+  }
+  & .ui-switch > span {
+    top: -1px;
+    left: -1px;
+    width: 24px;
+    height: 24px;
+    border: 1px solid #9a9a9a;
+    background: linear-gradient(#cfcfcf, #fdfdfd);
+  }
+  & .ui-switch[aria-checked="true"] > span {
+    translate: 26px 0;
+  }
+
+  /* Badges */
+  & .ui-badge {
+    border-radius: 999px;
+    font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  /* Back button: an arrow-shaped bar button */
+  & .back-link {
+    height: 30px;
+    padding: 0 12px 0 18px;
+    color: #fff;
+    font-weight: 700;
+    background: var(--ios-navbar-bg);
+    clip-path: polygon(12px 0, 100% 0, 100% 100%, 12px 100%, 0 50%);
+    border-radius: 0 calc(5px * var(--vespera-radius-scale, 1)) calc(5px * var(--vespera-radius-scale, 1)) 0;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45);
+    filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.4));
+  }
+  & .back-link svg {
+    display: none;
+  }
+
+  /* Dialogs: header styled as a navigation bar */
+  & .ui-modal {
+    border: 1px solid var(--ios-navbar-line);
+    border-radius: calc(10px * var(--vespera-radius-scale, 1));
+    overflow: hidden;
+  }
+  & .ui-modal-header {
+    color: #fff;
+    background: var(--ios-navbar-bg);
+    border-bottom: 1px solid var(--ios-navbar-line);
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45);
+  }
+  & .ui-modal-header .ui-icon-btn {
+    color: #fff;
+  }
+}
+
+/* Gloss on bars and buttons; `!important` because bar colors are inline styles. */
+html[data-skin="ios6"][data-ios-gloss="on"] {
+  & .ui-bar-fill {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.18) 50%, rgba(255, 255, 255, 0) 51%, rgba(0, 0, 0, 0.12)) !important;
+  }
+  & .ui-btn-secondary {
+    border-color: #8a92a0;
+    background-image: linear-gradient(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.1) 50%, rgba(0, 0, 0, 0.03) 51%, rgba(0, 0, 0, 0.08));
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  & .ui-btn-primary {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.1) 50%, rgba(0, 0, 0, 0) 51%, rgba(0, 0, 0, 0.12));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+}

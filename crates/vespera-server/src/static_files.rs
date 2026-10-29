@@ -73,7 +73,40 @@ fn custom_logo(st: &St) -> Option<(Vec<u8>, String)> {
     Some((data, ct))
 }
 
-/// Insert title, description, accent color, custom head/body and logo version into an index page.
+/// CSS variables of the global theme settings, for every theme.
+fn style_vars(s: &Settings) -> String {
+    let mut v = String::new();
+    if crate::api::valid_hex_color(&s.accent_color) {
+        v.push_str(&format!("--accent:{};", s.accent_color));
+    }
+    if !s.font_family.is_empty() && crate::api::valid_font_family(&s.font_family) {
+        v.push_str(&format!("--vespera-font:{};", s.font_family));
+    }
+    let scale = match s.radius.as_str() {
+        "none" => "0",
+        "small" => "0.5",
+        "large" => "1.5",
+        _ => "",
+    };
+    if !scale.is_empty() {
+        v.push_str(&format!("--vespera-radius-scale:{scale};"));
+    }
+    for (name, url) in [("light", &s.bg_light), ("dark", &s.bg_dark)] {
+        if !url.is_empty() && crate::api::valid_css_url(url) {
+            v.push_str(&format!("--vespera-bg-{name}:url(\"{url}\");"));
+        }
+    }
+    if !s.bg_light.is_empty() || !s.bg_dark.is_empty() {
+        v.push_str(&format!(
+            "--vespera-bg-blur:{}px;--vespera-bg-overlay:{};",
+            s.bg_blur.min(40),
+            f64::from(s.bg_overlay.min(90)) / 100.0
+        ));
+    }
+    v
+}
+
+/// Insert title, description, global theme styles, custom head/body and logo version into an index page.
 fn inject(html: &str, s: &Settings, logo_version: i64) -> String {
     let mut html = html.to_string();
     if let (Some(a), Some(b)) = (html.find("<title>"), html.find("</title>")) {
@@ -82,12 +115,22 @@ fn inject(html: &str, s: &Settings, logo_version: i64) -> String {
     if logo_version > 0 {
         html = html.replace("href=\"/favicon.svg\"", &format!("href=\"/favicon.svg?v={logo_version}\""));
     }
+    // Read by the boot script of the built-in UI, so they go first.
+    let mut meta = format!("<meta name=\"vespera-color-mode\" content=\"{}\">", escape_html(&s.color_mode));
+    if crate::themes::is_skin(&s.active_theme) {
+        meta.push_str(&format!("<meta name=\"vespera-skin\" content=\"{}\">", s.active_theme));
+    }
+    match html.find("<head>") {
+        Some(i) => html.insert_str(i + 6, &meta),
+        None => html = format!("{meta}{html}"),
+    }
     let mut head = String::new();
     if !s.site_description.is_empty() {
         head.push_str(&format!("<meta name=\"description\" content=\"{}\">", escape_html(&s.site_description)));
     }
-    if crate::api::valid_hex_color(&s.accent_color) {
-        head.push_str(&format!("<style>:root,.dark{{--accent:{}}}</style>", s.accent_color));
+    let vars = style_vars(s);
+    if !vars.is_empty() {
+        head.push_str(&format!("<style>:root,.dark{{{vars}}}</style>"));
     }
     head.push_str(&s.custom_head);
     if !head.is_empty() {
@@ -243,7 +286,32 @@ mod tests {
         assert!(html.contains("--accent:#112233"));
         assert!(html.contains("favicon.svg?v=42"));
         assert!(html.contains("<script>x()</script></body>"));
-        let bad = Settings { accent_color: "red;}</style><script>".into(), ..Default::default() };
-        assert!(!inject("<head></head>", &bad, 0).contains("<script>"));
+        let bad = Settings {
+            accent_color: "red;}</style><script>".into(),
+            font_family: "x;}</style><script>".into(),
+            bg_light: "https://a/b.png\");}</style><script>".into(),
+            ..Default::default()
+        };
+        let html = inject("<head></head>", &bad, 0);
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("--vespera-bg-light"));
+
+        let s = Settings {
+            font_family: "\"Inter\", sans-serif".into(),
+            radius: "large".into(),
+            bg_dark: "/bg.webp".into(),
+            bg_blur: 8,
+            bg_overlay: 30,
+            color_mode: "dark".into(),
+            active_theme: "aurora".into(),
+            ..Default::default()
+        };
+        let html = inject("<head></head>", &s, 0);
+        assert!(html.contains("--vespera-font:\"Inter\", sans-serif;"));
+        assert!(html.contains("--vespera-radius-scale:1.5;"));
+        assert!(html.contains("--vespera-bg-dark:url(\"/bg.webp\");"));
+        assert!(html.contains("--vespera-bg-blur:8px;--vespera-bg-overlay:0.3;"));
+        assert!(html.starts_with("<head><meta name=\"vespera-color-mode\" content=\"dark\">"));
+        assert!(html.contains("<meta name=\"vespera-skin\" content=\"aurora\">"));
     }
 }

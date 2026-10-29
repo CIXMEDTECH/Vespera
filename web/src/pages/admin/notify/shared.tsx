@@ -186,6 +186,7 @@ export function RuleEditor({
                 const k = e.target.value as Rule["kind"];
                 setKind(k);
                 setParams({ ...DEFAULT_PARAMS[k] });
+                setCooldown(k === "load" ? 3600 : 0);
               }}
             >
               {kinds.map((k) => (

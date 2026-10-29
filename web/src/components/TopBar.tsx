@@ -5,6 +5,7 @@ import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { live as liveStore, useLive } from "../lib/live";
 import { IconButton, cx } from "./ui";
+import { SkinLayer } from "./SiteBackground";
 
 export function Logo({ className }: { className?: string }) {
   const site = useSite();
@@ -22,7 +23,7 @@ export function Logo({ className }: { className?: string }) {
 export function SiteFooter() {
   const site = useSite();
   return (
-    <footer className="mx-auto flex max-w-[88rem] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-6 text-[11px] text-faint">
+    <footer className="site-footer mx-auto flex max-w-[88rem] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-6 text-[11px] text-faint">
       <span>
         Powered by{" "}
         <a href="https://github.com/cidmex/Vespera" target="_blank" rel="noopener" className="hover:text-muted">
@@ -73,7 +74,7 @@ export function ConnectionPill() {
       layout
       transition={{ type: "spring", stiffness: 500, damping: 40 }}
       className={cx(
-        "inline-flex h-6 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border px-2 text-[11px] font-medium whitespace-nowrap",
+        "conn-pill inline-flex h-6 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border px-2 text-[11px] font-medium whitespace-nowrap",
         live ? "border-ok/25 bg-ok/10 text-ok" : phase === "reconnecting" ? "border-warn/30 bg-warn/10 text-warn" : "border-info/25 bg-info/10 text-info",
       )}
       role="status"
@@ -137,35 +138,38 @@ export function TopBar() {
   const me = useMe();
   const { t } = useI18n();
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
-      <ConnectingBar />
-      <div className="mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
-        <Link to="/" className="flex min-w-0 items-center gap-2.5">
-          <Logo />
-          <span className="truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>
-        </Link>
-        <ConnectionPill />
-        <div className="ml-auto flex items-center gap-1">
-          <ThemeLangButtons />
-          {me.data ? (
-            <Link
-              to="/admin"
-              className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-xs font-medium hover:bg-panel-2"
-            >
-              <LayoutDashboard className="size-3.5" />
-              {t("Admin")}
-            </Link>
-          ) : (
-            <Link
-              to="/login"
-              className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
-            >
-              <LogIn className="size-3.5" />
-              {t("Login")}
-            </Link>
-          )}
+    <>
+      <SkinLayer />
+      <header className="topbar sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
+        <ConnectingBar />
+        <div className="mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+            <Logo />
+            <span className="topbar-title truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>
+          </Link>
+          <ConnectionPill />
+          <div className="ml-auto flex items-center gap-1">
+            <ThemeLangButtons />
+            {me.data ? (
+              <Link
+                to="/admin"
+                className="topbar-btn ml-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-xs font-medium hover:bg-panel-2"
+              >
+                <LayoutDashboard className="size-3.5" />
+                {t("Admin")}
+              </Link>
+            ) : (
+              <Link
+                to="/login"
+                className="topbar-btn ml-1 inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
+              >
+                <LogIn className="size-3.5" />
+                {t("Login")}
+              </Link>
+            )}
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+    </>
   );
 }

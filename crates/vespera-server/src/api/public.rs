@@ -33,6 +33,11 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "card_ping_chart": s.card_ping_chart,
         "card_metrics": s.card_metrics,
         "theme": s.active_theme,
+        "color_mode": s.color_mode,
+        "bg_light": s.bg_light,
+        "bg_dark": s.bg_dark,
+        "bg_blur": s.bg_blur,
+        "bg_overlay": s.bg_overlay,
         "history_days": s.retention.metrics_1m.max(s.retention.metrics_15m).max(s.retention.metrics_1h),
     }))
 }

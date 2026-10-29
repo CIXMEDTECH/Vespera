@@ -11,7 +11,7 @@ export default function BuiltinThemeSettings() {
   return (
     <SettingsForm
       title={t("Built-in theme settings")}
-      sub={t("Layout of the built-in public pages. Visitor visibility and branding are under System → Site.")}
+      sub={t("Layout of the built-in public pages, shared by the default, iOS 6 and Aurora themes.")}
     >
       {(d, set) => {
         const toggleCard = (c: HomeCard, on: boolean) =>

@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./skins/ios6.css";
+@import "./skins/aurora.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -16,7 +18,15 @@
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-info: var(--info);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-sans: var(--vespera-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+  /* Tailwind's radii, scaled by the global theme setting. */
+  --radius-xs: calc(0.125rem * var(--vespera-radius-scale, 1));
+  --radius-sm: calc(0.25rem * var(--vespera-radius-scale, 1));
+  --radius-md: calc(0.375rem * var(--vespera-radius-scale, 1));
+  --radius-lg: calc(0.5rem * var(--vespera-radius-scale, 1));
+  --radius-xl: calc(0.75rem * var(--vespera-radius-scale, 1));
+  --radius-2xl: calc(1rem * var(--vespera-radius-scale, 1));
+  --radius-3xl: calc(1.5rem * var(--vespera-radius-scale, 1));
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
@@ -72,6 +82,34 @@ body {
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Global background image of the public pages (see SiteBackground). The page's
+   own background moves to the canvas so the fixed layer shows through. */
+html.has-site-bg body,
+html[data-skin] body {
+  background: transparent;
+}
+.site-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -10;
+  overflow: hidden;
+  pointer-events: none;
+}
+.site-bg-image {
+  position: absolute;
+  inset: calc(var(--vespera-bg-blur, 0px) * -2);
+  background: var(--vespera-bg-light, var(--vespera-bg-dark)) center / cover no-repeat;
+  filter: blur(var(--vespera-bg-blur, 0px));
+}
+.dark .site-bg-image {
+  background-image: var(--vespera-bg-dark, var(--vespera-bg-light));
+}
+.site-bg-dim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / var(--vespera-bg-overlay, 0));
 }
 
 ::selection {

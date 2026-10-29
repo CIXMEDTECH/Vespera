@@ -82,14 +82,14 @@ export default function NodeDetail() {
     <div className="min-h-screen">
       <TopBar />
       <PageIn className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
-        <Link to="/" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
+        <Link to="/" className="back-link inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
           <ArrowLeft className="size-3.5" />
           {t("Back")}
         </Link>
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <StatusDot state={status} />
           <RegionFlag code={node.region} size="md" withCode fallback />
-          <h1 className="text-xl font-semibold tracking-tight">{node.name}</h1>
+          <h1 className="page-title text-xl font-semibold tracking-tight">{node.name}</h1>
           <Badge>
             <OsLogo os={node.os} className="size-3" />
             {osLabel(node.os)}
@@ -159,7 +159,7 @@ export default function NodeDetail() {
         </div>
 
         <div className="mt-6 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold">{t("Overview")}</h2>
+          <h2 className="page-subtitle text-sm font-semibold">{t("Overview")}</h2>
           <Tabs
             value={range}
             onChange={setRange}

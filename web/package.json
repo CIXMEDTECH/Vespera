@@ -1,7 +1,7 @@
 {
   "name": "vespera-web",
   "private": true,
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0-beta.5.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.80.0",
+    "cobe": "^0.6.5",
     "country-flag-icons": "^1.5.19",
     "lucide-react": "^0.511.0",
     "motion": "^12.43.0",

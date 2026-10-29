@@ -31,6 +31,19 @@ pub struct Settings {
     pub custom_body: String,
     /// Accent color override, `#rrggbb`; empty keeps the built-in palette.
     pub accent_color: String,
+    /// Color scheme for visitors without a saved choice: `auto`, `light` or `dark`.
+    pub color_mode: String,
+    /// Background image URLs for light and dark mode; empty for none.
+    pub bg_light: String,
+    pub bg_dark: String,
+    /// Background blur radius in px (0-40).
+    pub bg_blur: u32,
+    /// Black overlay over the background image in percent (0-90).
+    pub bg_overlay: u32,
+    /// CSS font family list; empty keeps the built-in font stack.
+    pub font_family: String,
+    /// Corner radius: `none`, `small`, `default` or `large`.
+    pub radius: String,
     /// Require login for every page and public API.
     pub private_site: bool,
     /// Show node IP addresses to guests.
@@ -81,6 +94,13 @@ impl Default for Settings {
             custom_head: String::new(),
             custom_body: String::new(),
             accent_color: String::new(),
+            color_mode: "auto".into(),
+            bg_light: String::new(),
+            bg_dark: String::new(),
+            bg_blur: 0,
+            bg_overlay: 0,
+            font_family: String::new(),
+            radius: "default".into(),
             private_site: false,
             public_show_ip: false,
             show_billing: true,

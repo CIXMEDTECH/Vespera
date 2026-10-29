@@ -6,10 +6,23 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Vespera</title>
     <script>
-      try {
-        var t = localStorage.getItem("vespera-theme");
-        if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
-      } catch (e) {}
+      (function () {
+        var root = document.documentElement;
+        var meta = function (n) {
+          var m = document.querySelector('meta[name="' + n + '"]');
+          return m ? m.content : "";
+        };
+        var t = null;
+        try {
+          t = localStorage.getItem("vespera-theme");
+        } catch (e) {}
+        var mode = meta("vespera-color-mode");
+        if (!t && (mode === "light" || mode === "dark")) t = mode;
+        if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) root.classList.add("dark");
+        // Built-in skins only restyle the public pages.
+        var skin = meta("vespera-skin");
+        if (skin && !/^\/(admin|login)(\/|$)/.test(location.pathname)) root.dataset.skin = skin;
+      })();
     </script>
   </head>
   <body>

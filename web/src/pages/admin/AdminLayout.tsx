@@ -17,6 +17,7 @@ import Setup from "./Setup";
 import AccountPage from "./Account";
 import ThemesPage from "./Themes";
 import ThemeSettings from "./ThemeSettings";
+import ThemeGlobal from "./settings/ThemeGlobal";
 import AuditPage from "./Audit";
 import AboutPage from "./About";
 import SiteSettings from "./settings/Site";
@@ -24,7 +25,7 @@ import AgentSettings from "./settings/Agent";
 import DatabaseSettings from "./settings/Database";
 import GeoIpSettings from "./settings/GeoIp";
 import BackupSettings from "./settings/Backup";
-import { matches, useMenu, type MenuItem } from "./menu";
+import { MENU, matches, type MenuItem } from "./menu";
 
 /** Sections whose sub-pages animate on their own when switching between them. */
 const NESTED = ["settings", "notify", "themes"];
@@ -85,6 +86,7 @@ export default function AdminLayout() {
                 <Route path="alerts/ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
                 <Route path="notify/*" element={<Notify />} />
                 <Route path="themes" element={<ThemesPage />} />
+                <Route path="appearance" element={<ThemeGlobal />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />
                 <Route path="settings" element={<Navigate to="/admin/settings/site" replace />} />
                 <Route path="settings/site" element={<SiteSettings />} />
@@ -137,7 +139,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
 /** Two-level navigation; a group opens while one of its pages is shown. */
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const loc = useLocation();
-  const menu = useMenu();
+  const menu = MENU;
   const top = menu.filter((m) => !m.bottom);
   const bottom = menu.filter((m) => m.bottom);
   return (
@@ -179,7 +181,7 @@ function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolea
             />
           )}
           {!nested && <item.icon className="relative size-4" />}
-          <span className="relative truncate">{item.text ?? t(item.label)}</span>
+          <span className="relative truncate">{t(item.label)}</span>
         </>
       )}
     </NavLink>
@@ -238,7 +240,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
   const site = useSite();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
-  const current = useMenu()
+  const current = MENU
     .flatMap((m) => m.children ?? [m])
     .find((m) => matches(m, loc.pathname));
   useEffect(() => {
@@ -256,7 +258,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
         <a href="/" title={t("View site")} className="shrink-0">
           <Logo className="size-6" />
         </a>
-        <span className="min-w-0 truncate text-sm font-semibold">{current ? (current.text ?? t(current.label)) : (site.data?.site_name ?? "Vespera")}</span>
+        <span className="min-w-0 truncate text-sm font-semibold">{current ? t(current.label) : (site.data?.site_name ?? "Vespera")}</span>
         <div className="ml-auto flex items-center">
           <ThemeLangButtons />
         </div>
@@ -296,7 +298,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
   );
 }
 
-export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
+export function PageHeader({ title, sub, right }: { title: string; sub?: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>

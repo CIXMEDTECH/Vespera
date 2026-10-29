@@ -24,11 +24,22 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 - 限制：解压后总大小不超过 50 MB，最多 2000 个文件，路径不能跳出主题目录。
 - 主题里没有的文件会回退到内置界面的同名文件，例如 `/favicon.svg`。
 
-面板会往主题的 `index.html` 里注入以下内容，与内置界面一致：
+面板会往主题的 `index.html` 里注入以下内容，与内置界面一致（来自后台“外观 → 全局主题设置”）：
 
 - 站点标题，写入 `<title>`
 - 站点描述 `<meta>`
-- 主题色变量 `--accent`
+- `<meta name="vespera-color-mode">`：访客没有自行选择时的默认配色模式，`auto`、`light` 或 `dark`
+- 全局样式变量（只在设置了对应项时出现）：
+
+  | 变量 | 说明 |
+  |---|---|
+  | `--accent` | 主题色 |
+  | `--vespera-font` | 字体族 |
+  | `--vespera-radius-scale` | 圆角倍数：`0`、`0.5`、`1.5`（默认不注入，即 `1`） |
+  | `--vespera-bg-light`、`--vespera-bg-dark` | 背景图，形如 `url("…")` |
+  | `--vespera-bg-blur` | 背景模糊半径，如 `8px` |
+  | `--vespera-bg-overlay` | 背景遮暗程度，`0`–`0.9` |
+
 - 自定义 `<head>` 和 `<body>` 代码
 
 ## vespera-theme.json
@@ -58,14 +69,14 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
 | 字段 | 说明 |
 |---|---|
-| `short` | 唯一 ID，1–32 个字符，只能用 `a-z0-9-_`，不能是 `default` |
+| `short` | 唯一 ID，1–32 个字符，只能用 `a-z0-9-_`，不能使用内置主题的名字 `default`、`ios6`、`aurora` |
 | `preview` | 可选，主题内预览图的路径，显示在后台的主题卡片上 |
-| `menu_name` | 可选，当前主题的设置页在后台侧栏「外观」下显示的名称，默认是「<主题名> 设置」 |
+| `menu_name` | 可选，主题设置页的标题，默认是「<主题名> 设置」 |
 | `configuration` | 可选，后台会按这里的定义渲染主题设置页。`type` 可以是 `string`、`number`、`switch`、`select`、`textarea`、`color`，或者 `title`（分组标题，其后的配置项归入该组；多于一组时显示为标签页，`title` 不需要 `key`） |
 
 `name`、`help` 和 `menu_name` 既可以是字符串，也可以是 `{ "zh": "…", "en": "…" }` 这样按语言区分的对象，后台会按界面语言显示。
 
-启用的主题有配置项时，后台侧栏「外观」下会出现它的设置页（`/admin/themes/<short>/settings`），也可以从主题卡片上的齿轮按钮进入，未启用的主题同样可以提前配置。内置主题的设置页就是原来的「首页显示」。
+主题有配置项时，主题卡片上会出现齿轮按钮，进入它的设置页（`/admin/themes/<short>/settings`），未启用的主题同样可以提前配置。
 
 再次上传 `short` 相同的主题包，就是升级：旧文件会被替换，已保存的配置会保留。
 
@@ -75,7 +86,7 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`geoip_credits`（需要署名的 IP 数据源，`[{name, url}]`）、`home_cards`、`offline_position`、`card_ping_chart`、`card_metrics`（默认主题节点卡片显示的项目）、`theme` |
+| `GET /api/public/info` | 站点信息，包括 `site_name`、`site_description`、`private_site`、`show_billing`、`show_traffic`、`default_view`、`logo_version`、`geoip_attribution`、`geoip_credits`（需要署名的 IP 数据源，`[{name, url}]`）、`home_cards`、`offline_position`、`card_ping_chart`、`card_metrics`（内置主题节点卡片显示的项目）、`theme`，以及全局主题设置里的 `color_mode`、`bg_light`、`bg_dark`、`bg_blur`、`bg_overlay` |
 | `GET /api/public/theme` | 当前主题的 `short`、`version`，以及合并了默认值之后的 `config` |
 | `GET /api/public/nodes` | 节点列表：名称、分组、标签、系统信息、`region`（国家代码）、计费和流量字段（受设置控制，可能不返回）、`ipv4`/`ipv6`（仅在开启“访客可见 IP”时返回） |
 | `GET /api/public/nodes/{uuid}/metrics?range=live\|1h\|6h\|24h\|7d\|30d\|1y` | 历史数据，列式格式：`ts[]`、`cpu[]`、`mem[]`、`net_rx[]` 等 |

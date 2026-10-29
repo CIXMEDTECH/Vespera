@@ -16,6 +16,18 @@ pub fn valid_hex_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
+/// An image URL that is safe inside CSS `url("...")`.
+pub fn valid_css_url(u: &str) -> bool {
+    (u.starts_with("https://") || u.starts_with("http://") || u.starts_with('/'))
+        && u.len() <= 2048
+        && !u.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'()<>\\;{}".contains(c))
+}
+
+/// A CSS `font-family` list such as `"Inter", sans-serif`.
+pub fn valid_font_family(f: &str) -> bool {
+    f.len() <= 200 && f.chars().all(|c| c.is_alphanumeric() || " ,-_'\"".contains(c))
+}
+
 pub fn router(st: St) -> Router {
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))

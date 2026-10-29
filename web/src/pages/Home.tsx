@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { LayoutGrid, List, Search, Server } from "lucide-react";
+import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
 import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
+import { useActiveSkin } from "../lib/skin";
 import { nodeStatus, useLive, type LiveState } from "../lib/live";
 import { SiteFooter, TopBar } from "../components/TopBar";
 import { Clock, SummaryGrid, SummaryPicker, useHomeCards } from "../components/home/Summary";
@@ -11,6 +12,8 @@ import { NodeCard, nodeTraffic } from "../components/home/NodeCard";
 import { NodeTable } from "../components/home/NodeTable";
 import { PingDialog } from "../components/home/PingDialog";
 import { Card, Empty, Input, Select, Skeleton, Tabs } from "../components/ui";
+
+const NodeGlobe = lazy(() => import("../components/home/NodeGlobe"));
 
 type View = "cards" | "table";
 type Sort = "default" | "name" | "cpu" | "traffic";
@@ -39,7 +42,10 @@ export default function Home() {
   // Re-evaluates the post-restart grace period for nodes that have not reconnected yet.
   const now = useNow(5000);
   const site = useSite();
+  const { skin, config } = useActiveSkin();
+  const aurora = skin === "aurora";
   const [group, setGroup] = useState("__all");
+  const [region, setRegion] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [savedView, setView] = useState<View | null>(() => readPref("vespera-view", ["cards", "table"] as const));
   const [sort, setSort] = useState<Sort>(() => readPref("vespera-sort", ["default", "name", "cpu", "traffic"] as const) ?? "default");
@@ -50,8 +56,15 @@ export default function Home() {
   const list = useMemo(() => nodes.data ?? [], [nodes.data]);
   const groups = useMemo(() => [...new Set(list.map((n) => n.group).filter(Boolean))].sort(), [list]);
   const shown = useMemo(
-    () => arrange(list.filter((n) => (group === "__all" || n.group === group) && matchesQuery(n, q)), live, sort, site.data?.offline_position ?? "last", now),
-    [list, group, q, live, sort, site.data?.offline_position, now],
+    () =>
+      arrange(
+        list.filter((n) => (group === "__all" || n.group === group) && (!region || n.region?.toUpperCase() === region) && matchesQuery(n, q)),
+        live,
+        sort,
+        site.data?.offline_position ?? "last",
+        now,
+      ),
+    [list, group, region, q, live, sort, site.data?.offline_position, now],
   );
 
   const summary = useMemo(() => {
@@ -83,8 +96,8 @@ export default function Home() {
       <main className="mx-auto max-w-[88rem] px-4 pt-5 pb-8 sm:px-6 lg:px-8">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{site.data?.site_name ?? "Vespera"}</h1>
-            {description && <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p>}
+            <h1 className="page-title truncate text-xl font-semibold tracking-tight sm:text-2xl">{site.data?.site_name ?? "Vespera"}</h1>
+            {description && <p className="page-desc mt-1 max-w-2xl text-sm text-muted">{description}</p>}
           </div>
           <div className="flex items-end gap-2">
             {cards.includes("time") && <Clock />}
@@ -92,9 +105,27 @@ export default function Home() {
           </div>
         </section>
 
+        {aurora && config.notice_enabled === true && (Boolean(config.notice_title) || Boolean(config.notice)) && (
+          <div className="aurora-glass aurora-notice mt-4 flex gap-3 rounded-2xl px-4 py-3">
+            <Megaphone className="mt-0.5 size-4 shrink-0 text-[var(--aurora-marker)]" />
+            <div className="min-w-0">
+              {Boolean(config.notice_title) && <div className="text-sm font-semibold">{String(config.notice_title)}</div>}
+              {Boolean(config.notice) && <p className="mt-0.5 text-sm whitespace-pre-line text-muted">{String(config.notice)}</p>}
+            </div>
+          </div>
+        )}
+
         <div className="mt-4">
           <SummaryGrid cards={cards} data={summary} />
         </div>
+
+        {aurora && config.globe !== false && list.length > 0 && (
+          <div className="mt-4">
+            <Suspense fallback={<Skeleton className="h-80 rounded-2xl" />}>
+              <NodeGlobe nodes={list} live={live} now={now} rotate={config.globe_rotate !== false} region={region} onRegion={setRegion} />
+            </Suspense>
+          </div>
+        )}
 
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <Tabs

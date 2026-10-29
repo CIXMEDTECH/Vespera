@@ -1,0 +1,45 @@
+{
+  "name": "Aurora",
+  "short": "aurora",
+  "author": "Vespera",
+  "description": "Frosted glass cards over a flowing aurora background, with an overview header and a globe of your nodes.",
+  "configuration": [
+    { "type": "title", "name": { "zh": "外观", "en": "Appearance" } },
+    {
+      "key": "preset",
+      "type": "select",
+      "name": { "zh": "配色方案", "en": "Color preset" },
+      "default": "emerald",
+      "options": [
+        { "value": "emerald", "label": "翡翠 / Emerald" },
+        { "value": "ocean", "label": "海洋 / Ocean" },
+        { "value": "violet", "label": "紫罗兰 / Violet" },
+        { "value": "sunset", "label": "日落 / Sunset" },
+        { "value": "graphite", "label": "石墨 / Graphite" }
+      ]
+    },
+    { "key": "blur", "type": "number", "name": { "zh": "玻璃模糊半径 (px)", "en": "Glass blur (px)" }, "default": 14 },
+    {
+      "key": "card_opacity",
+      "type": "number",
+      "name": { "zh": "卡片不透明度 (%)", "en": "Card opacity (%)" },
+      "help": { "zh": "40–95，越低越通透", "en": "40-95; lower is more transparent" },
+      "default": 74
+    },
+    {
+      "key": "animated_bg",
+      "type": "switch",
+      "name": { "zh": "流动背景", "en": "Animated background" },
+      "help": { "zh": "未设置全局背景图时显示缓慢流动的渐变", "en": "A slowly moving gradient when no global background image is set" },
+      "default": true
+    },
+    { "type": "title", "name": { "zh": "首页", "en": "Home" } },
+    { "key": "overview", "type": "switch", "name": { "zh": "大号总览卡片", "en": "Large overview cards" }, "default": true },
+    { "key": "globe", "type": "switch", "name": { "zh": "显示节点地球", "en": "Show node globe" }, "default": true },
+    { "key": "globe_rotate", "type": "switch", "name": { "zh": "地球自动旋转", "en": "Rotate the globe" }, "default": true },
+    { "type": "title", "name": { "zh": "公告", "en": "Notice" } },
+    { "key": "notice_enabled", "type": "switch", "name": { "zh": "显示公告", "en": "Show a notice" }, "default": false },
+    { "key": "notice_title", "type": "string", "name": { "zh": "公告标题", "en": "Notice title" }, "default": "" },
+    { "key": "notice", "type": "textarea", "name": { "zh": "公告内容", "en": "Notice text" }, "default": "" }
+  ]
+}

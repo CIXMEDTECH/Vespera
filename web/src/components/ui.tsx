@@ -42,7 +42,7 @@ export function Button({
     danger: "bg-bad/10 text-bad border border-bad/25 hover:bg-bad/15",
   };
   return (
-    <button className={cx(base, sizes[size], variants[variant], className)} disabled={disabled || loading} {...rest}>
+    <button className={cx("ui-btn", `ui-btn-${variant}`, base, sizes[size], variants[variant], className)} disabled={disabled || loading} {...rest}>
       {loading && <Loader2 className="size-3.5 animate-spin" />}
       {children}
     </button>
@@ -53,7 +53,7 @@ export function IconButton({ className, ...rest }: ButtonHTMLAttributes<HTMLButt
   return (
     <button
       className={cx(
-        "inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color,transform] duration-150 active:scale-90 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
+        "ui-icon-btn inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color,transform] duration-150 active:scale-90 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
         className,
       )}
       {...rest}
@@ -62,7 +62,7 @@ export function IconButton({ className, ...rest }: ButtonHTMLAttributes<HTMLButt
 }
 
 const field =
-  "w-full rounded-md border border-line bg-panel px-3 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-60";
+  "ui-field w-full rounded-md border border-line bg-panel px-3 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-60";
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cx(field, "h-9", className)} {...rest} />;
@@ -89,7 +89,7 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={cx(
-          "relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+          "ui-switch relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent",
           checked ? "bg-accent" : "bg-line",
         )}
       >
@@ -116,12 +116,12 @@ export function Field({ label, hint, children, className }: { label: ReactNode; 
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx("rounded-xl border border-line bg-panel", className)}>{children}</div>;
+  return <div className={cx("ui-card rounded-xl border border-line bg-panel", className)}>{children}</div>;
 }
 
 export function CardHeader({ title, sub, right }: { title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+    <div className="ui-card-header flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
       <div className="min-w-0">
         <h2 className="text-sm font-semibold text-fg">{title}</h2>
         {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
@@ -141,7 +141,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
     info: "bg-info/10 text-info border-info/20",
   };
   return (
-    <span className={cx("inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>
+    <span className={cx("ui-badge", `ui-badge-${tone}`, "inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>
       {children}
     </span>
   );
@@ -205,9 +205,9 @@ export function PageIn({ children, className }: { children: ReactNode; className
 
 export function Bar({ value, color, className }: { value: number; color?: string; className?: string }) {
   return (
-    <div className={cx("h-1.5 w-full overflow-hidden rounded-full bg-panel-2", className)}>
+    <div className={cx("ui-bar h-1.5 w-full overflow-hidden rounded-full bg-panel-2", className)}>
       <div
-        className="h-full rounded-full transition-[width] duration-500 ease-out"
+        className="ui-bar-fill h-full rounded-full transition-[width] duration-500 ease-out"
         style={{ width: `${Math.max(0, Math.min(100, value))}%`, background: color ?? "var(--accent)" }}
       />
     </div>
@@ -274,11 +274,11 @@ function ModalBody({ onClose, title, children, footer, wide }: ModalProps) {
         exit={hidden}
         transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.8 }}
         className={cx(
-          "relative flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-line bg-panel shadow-2xl sm:rounded-2xl",
+          "ui-modal relative flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-line bg-panel shadow-2xl sm:rounded-2xl",
           wide ? "sm:max-w-2xl" : "sm:max-w-lg",
         )}
       >
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="ui-modal-header flex items-center justify-between border-b border-line px-5 py-3.5">
           <h3 className="text-sm font-semibold">{title}</h3>
           <IconButton onClick={onClose} aria-label="close">
             <X className="size-4" />
@@ -304,20 +304,20 @@ export function Tabs<T extends string>({
 }) {
   const id = useId();
   return (
-    <div className={cx("inline-flex rounded-lg border border-line bg-panel p-0.5", className)}>
+    <div className={cx("ui-tabs inline-flex rounded-lg border border-line bg-panel p-0.5", className)}>
       {items.map((it) => (
         <button
           key={it.value}
           onClick={() => onChange(it.value)}
           className={cx(
-            "relative h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-            value === it.value ? "text-fg" : "text-muted hover:text-fg",
+            "ui-tab relative h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+            value === it.value ? "ui-tab-on text-fg" : "text-muted hover:text-fg",
           )}
         >
           {value === it.value && (
             <motion.span
               layoutId={`tab-${id}`}
-              className="absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line"
+              className="ui-tab-mark absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line"
               transition={{ type: "spring", stiffness: 500, damping: 40 }}
             />
           )}

@@ -1,12 +1,10 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { api } from "../../../lib/api";
-import { useSite } from "../../../lib/hooks";
 import { useI18n } from "../../../lib/i18n";
-import { Logo } from "../../../components/TopBar";
 import { dateTime } from "../../../lib/format";
-import { Button, CopyButton, Field, IconButton, Input, Switch, Textarea, errorText, useConfirm, useToast } from "../../../components/ui";
+import { Button, CopyButton, Field, Input, Switch, errorText, useConfirm, useToast } from "../../../components/ui";
 import { Section, SettingsForm } from "./SettingsForm";
 
 export default function SiteSettings() {
@@ -44,93 +42,9 @@ export default function SiteSettings() {
               <Switch checked={d.public_show_ip} onChange={(v) => set("public_show_ip", v)} label={t("Show IP addresses to visitors")} />
             </div>
           </Section>
-
-          <Section title={t("Branding and custom code")} sub={t("Applies to every theme.")}>
-            <LogoField />
-            <Field label={t("Accent color")}>
-              <div className="flex gap-2">
-                <input
-                  type="color"
-                  value={d.accent_color || "#c7841a"}
-                  onChange={(e) => set("accent_color", e.target.value)}
-                  className="h-9 w-12 shrink-0 cursor-pointer rounded-md border border-line bg-panel p-1"
-                />
-                <Input
-                  value={d.accent_color}
-                  placeholder={t("Default")}
-                  onChange={(e) => set("accent_color", e.target.value)}
-                  className="min-w-0 font-mono"
-                />
-                {d.accent_color && (
-                  <IconButton title={t("Reset")} onClick={() => set("accent_color", "")} className="size-9 shrink-0">
-                    <RotateCcw className="size-4" />
-                  </IconButton>
-                )}
-              </div>
-            </Field>
-            <Field label={t("Custom <head> HTML")} className="sm:col-span-2">
-              <Textarea rows={3} className="font-mono text-xs" value={d.custom_head} onChange={(e) => set("custom_head", e.target.value)} />
-            </Field>
-            <Field label={t("Custom <body> HTML")} hint={t("Inserted before </body>, e.g. analytics or a footer notice.")} className="sm:col-span-2">
-              <Textarea rows={3} className="font-mono text-xs" value={d.custom_body} onChange={(e) => set("custom_body", e.target.value)} />
-            </Field>
-          </Section>
         </>
       )}
     </SettingsForm>
-  );
-}
-
-function LogoField() {
-  const { t } = useI18n();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const site = useSite();
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const upload = async (file: File) => {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/admin/branding/logo", { method: "POST", headers: { "content-type": file.type }, body: file });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
-      await qc.invalidateQueries({ queryKey: ["site"] });
-    } catch (e) {
-      toast(errorText(e), "bad");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const remove = async () => {
-    await api.del("/api/admin/branding/logo");
-    qc.invalidateQueries({ queryKey: ["site"] });
-  };
-  return (
-    <Field label={t("Site icon")} hint={t("PNG, SVG, ICO, WebP or JPEG up to 1 MB. Used as logo and favicon.")} className="sm:col-span-2">
-      <div className="flex items-center gap-3">
-        <Logo className="size-10" />
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/svg+xml,image/x-icon,image/webp,image/jpeg"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) upload(f);
-            e.target.value = "";
-          }}
-        />
-        <Button size="sm" loading={busy} onClick={() => input.current?.click()}>
-          <Upload className="size-3.5" />
-          {t("Upload")}
-        </Button>
-        {(site.data?.logo_version ?? 0) > 0 && (
-          <Button size="sm" variant="ghost" onClick={remove}>
-            <Trash2 className="size-3.5" />
-            {t("Reset")}
-          </Button>
-        )}
-      </div>
-    </Field>
   );
 }
 

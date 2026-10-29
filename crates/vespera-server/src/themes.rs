@@ -1,6 +1,9 @@
 //! Installable public themes. A theme is a static web app packed as a zip with
 //! `vespera-theme.json` and `index.html` at its root. It replaces the public
 //! pages; `/admin` and `/login` always use the built-in UI.
+//!
+//! Besides `default`, the built-in UI ships skins (see [`SKINS`]): they reuse its
+//! pages with another look, and keep their options like installed themes do.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -18,6 +21,9 @@ use crate::state::St;
 
 pub const MANIFEST: &str = "vespera-theme.json";
 pub const DEFAULT: &str = "default";
+/// Built-in skins of the default UI, with their manifests.
+pub const SKINS: &[(&str, &str)] =
+    &[("ios6", include_str!("themes/ios6.json")), ("aurora", include_str!("themes/aurora.json"))];
 const MAX_TOTAL: u64 = 50 << 20;
 const MAX_FILES: usize = 2000;
 
@@ -78,10 +84,25 @@ pub struct Themes {
     active: RwLock<Option<Arc<LoadedTheme>>>,
 }
 
+/// Whether `short` names a built-in skin.
+pub fn is_skin(short: &str) -> bool {
+    SKINS.iter().any(|(s, _)| *s == short)
+}
+
+/// Manifest of a built-in skin.
+pub fn skin_manifest(short: &str) -> Option<Manifest> {
+    let (_, raw) = SKINS.iter().find(|(s, _)| *s == short)?;
+    let mut m: Manifest = serde_json::from_str(raw).expect("built-in skin manifest is valid");
+    m.version = crate::consts::VERSION.to_string();
+    Some(m)
+}
+
+/// Names an uploaded theme may use: not `default` or a built-in skin.
 fn valid_short(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
         && s != DEFAULT
+        && !is_skin(s)
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
         && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
 }
@@ -128,7 +149,7 @@ pub fn parse_zip(data: &[u8]) -> Result<(Manifest, Vec<ThemeFile>)> {
     let manifest_raw = files.iter().find(|(n, _)| n == MANIFEST).map(|(_, d)| d.clone()).expect("checked above");
     let manifest: Manifest = serde_json::from_slice(&manifest_raw).context("invalid vespera-theme.json")?;
     if !valid_short(&manifest.short) {
-        bail!("manifest `short` must be 1-32 chars of a-z, 0-9, - or _ (and not \"default\")");
+        bail!("manifest `short` must be 1-32 chars of a-z, 0-9, - or _ (and not the name of a built-in theme)");
     }
     if manifest.name.trim().is_empty() {
         bail!("manifest `name` is required");
@@ -202,9 +223,9 @@ impl Themes {
         Ok(())
     }
 
-    /// Load a theme into memory and make it the active one (`default` clears it).
+    /// Load a theme into memory and make it the active one (`default` and the skins clear it).
     pub fn activate(&self, short: &str) -> Result<()> {
-        if short == DEFAULT || short.is_empty() {
+        if short == DEFAULT || short.is_empty() || is_skin(short) {
             *self.active.write() = None;
             return Ok(());
         }
@@ -232,8 +253,9 @@ impl Themes {
         Ok(())
     }
 
+    /// Manifest of an installed theme or a built-in skin.
     pub fn installed(&self, short: &str) -> Option<Manifest> {
-        valid_short(short).then(|| self.manifest_of(short).ok()).flatten()
+        skin_manifest(short).or_else(|| valid_short(short).then(|| self.manifest_of(short).ok()).flatten())
     }
 }
 
@@ -266,14 +288,18 @@ pub fn merged_config(manifest: &Manifest, stored: &serde_json::Map<String, Value
 }
 
 pub async fn public_info(st: &St) -> Value {
-    match st.themes.active() {
-        Some(t) => {
-            let stored = load_config(st, &t.manifest.short).await;
+    let manifest = match st.themes.active() {
+        Some(t) => Some(t.manifest.clone()),
+        None => skin_manifest(&st.settings().active_theme),
+    };
+    match manifest {
+        Some(m) => {
+            let stored = load_config(st, &m.short).await;
             json!({
-                "short": t.manifest.short,
-                "name": t.manifest.name,
-                "version": t.manifest.version,
-                "config": merged_config(&t.manifest, &stored),
+                "short": m.short,
+                "name": m.name,
+                "version": m.version,
+                "config": merged_config(&m, &stored),
             })
         }
         None => json!({ "short": DEFAULT, "name": "Vespera", "version": crate::consts::VERSION, "config": {} }),
@@ -316,10 +342,24 @@ mod tests {
         assert!(parse_zip(b"not a zip").is_err());
         assert!(parse_zip(&make_zip(&[("index.html", "x")])).is_err());
         assert!(parse_zip(&make_zip(&[(MANIFEST, MANIFEST_JSON)])).is_err());
-        let bad_short = r#"{"name":"x","short":"default"}"#;
-        assert!(parse_zip(&make_zip(&[(MANIFEST, bad_short), ("index.html", "x")])).is_err());
+        for short in ["default", "ios6", "aurora"] {
+            let bad_short = format!(r#"{{"name":"x","short":"{short}"}}"#);
+            assert!(parse_zip(&make_zip(&[(MANIFEST, &bad_short), ("index.html", "x")])).is_err());
+        }
         let slip = make_zip(&[(MANIFEST, MANIFEST_JSON), ("index.html", "x"), ("../evil.sh", "rm")]);
         assert!(parse_zip(&slip).unwrap_err().to_string().contains("unsafe path"));
+    }
+
+    #[test]
+    fn skins() {
+        for (short, _) in SKINS {
+            let m = skin_manifest(short).unwrap();
+            assert_eq!(&m.short, short);
+            assert!(!merged_config(&m, &serde_json::Map::new()).as_object().unwrap().is_empty());
+        }
+        let themes = Themes::new(&std::env::temp_dir().join("vespera-no-themes"));
+        assert_eq!(themes.installed("ios6").unwrap().name, "iOS 6");
+        assert!(themes.installed("nope").is_none());
     }
 
     #[test]
@@ -341,8 +381,11 @@ mod tests {
         assert!(matches!(t.manifest.menu_name, Some(Text::Localized(_))));
         themes.activate(DEFAULT).unwrap();
         assert!(themes.active().is_none());
+        themes.activate("aurora").unwrap();
+        assert!(themes.active().is_none(), "skins use the built-in UI");
         themes.delete("demo").unwrap();
         assert!(themes.list().is_empty());
+        assert!(themes.delete("aurora").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

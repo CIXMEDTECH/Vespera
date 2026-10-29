@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Navigate, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
+import { ChevronRight } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, localText, type ThemeConfigItem, type ThemeList } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -64,6 +65,7 @@ function ManagedThemeSettings({ short }: { short: string }) {
       await api.put(`/api/admin/themes/${short}/config`, values);
       toast(t("Saved"));
       qc.invalidateQueries({ queryKey: ["theme-config", short] });
+      qc.invalidateQueries({ queryKey: ["public-theme"] });
     } catch (e) {
       toast(errorText(e), "bad");
     } finally {
@@ -106,6 +108,17 @@ function ManagedThemeSettings({ short }: { short: string }) {
             </div>
           </Card>
         </>
+      )}
+      {theme.builtin && (
+        <Link to="/admin/themes/default/settings" className="mt-4 block">
+          <Card className="flex items-center gap-3 p-4 transition-colors hover:bg-panel-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{t("Layout and node cards")}</div>
+              <p className="mt-0.5 text-xs text-muted">{t("Default layout, summary items and node card contents are shared by all built-in themes.")}</p>
+            </div>
+            <ChevronRight className="size-4 shrink-0 text-faint" />
+          </Card>
+        </Link>
       )}
     </>
   );

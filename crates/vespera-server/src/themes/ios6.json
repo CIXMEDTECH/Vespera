@@ -1,0 +1,41 @@
+{
+  "name": "iOS 6",
+  "short": "ios6",
+  "author": "Vespera",
+  "description": "Skeuomorphic look of classic iOS: glossy navigation bar, pinstripe or linen background and grouped table cells.",
+  "configuration": [
+    { "type": "title", "name": { "zh": "外观", "en": "Appearance" } },
+    {
+      "key": "navbar",
+      "type": "select",
+      "name": { "zh": "导航栏样式", "en": "Navigation bar" },
+      "default": "blue",
+      "options": [
+        { "value": "blue", "label": "蓝灰 / Blue gray" },
+        { "value": "black", "label": "黑色 / Black" },
+        { "value": "custom", "label": "自定义颜色 / Custom color" }
+      ]
+    },
+    {
+      "key": "navbar_color",
+      "type": "color",
+      "name": { "zh": "导航栏颜色", "en": "Navigation bar color" },
+      "help": { "zh": "导航栏样式为“自定义颜色”时使用", "en": "Used when the navigation bar is set to a custom color" },
+      "default": "#6d83a1"
+    },
+    {
+      "key": "background",
+      "type": "select",
+      "name": { "zh": "背景", "en": "Background" },
+      "help": { "zh": "设置了全局背景图时以全局背景为准", "en": "A global background image takes precedence" },
+      "default": "stripes",
+      "options": [
+        { "value": "stripes", "label": "条纹 / Pinstripes" },
+        { "value": "linen", "label": "亚麻布 / Linen" },
+        { "value": "plain", "label": "纯色 / Plain" }
+      ]
+    },
+    { "key": "gloss", "type": "switch", "name": { "zh": "进度条与按钮光泽", "en": "Glossy bars and buttons" }, "default": true },
+    { "key": "emboss", "type": "switch", "name": { "zh": "文字浮雕阴影", "en": "Embossed text" }, "default": true }
+  ]
+}

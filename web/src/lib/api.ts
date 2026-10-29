@@ -36,6 +36,9 @@ export const api = {
   del: <T>(p: string) => request<T>("DELETE", p),
 };
 
+/** Color scheme for visitors without a saved choice. */
+export type ColorMode = "auto" | "light" | "dark";
+
 export interface SiteInfo {
   site_name: string;
   site_description: string;
@@ -54,6 +57,11 @@ export interface SiteInfo {
   card_ping_chart: boolean;
   card_metrics: CardMetric[];
   theme: string;
+  color_mode: ColorMode;
+  bg_light: string;
+  bg_dark: string;
+  bg_blur: number;
+  bg_overlay: number;
   /** Days of metric history kept. */
   history_days: number;
 }
@@ -228,6 +236,8 @@ export interface ThemeManifest {
   menu_name?: LocalText | null;
   configuration: ThemeConfigItem[];
   active: boolean;
+  /** A skin of the built-in UI; cannot be deleted. */
+  builtin: boolean;
 }
 
 export interface ThemeList {
@@ -319,6 +329,13 @@ export interface Settings {
   custom_head: string;
   custom_body: string;
   accent_color: string;
+  color_mode: ColorMode;
+  bg_light: string;
+  bg_dark: string;
+  bg_blur: number;
+  bg_overlay: number;
+  font_family: string;
+  radius: "none" | "small" | "default" | "large";
   private_site: boolean;
   public_show_ip: boolean;
   show_billing: boolean;

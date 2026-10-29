@@ -785,6 +785,28 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if !s.accent_color.is_empty() && !super::valid_hex_color(&s.accent_color) {
         return Err(ApiError::bad_request("accent color must look like #rrggbb"));
     }
+    if !["light", "dark"].contains(&s.color_mode.as_str()) {
+        s.color_mode = "auto".into();
+    }
+    for (url, name) in [(&mut s.bg_light, "light"), (&mut s.bg_dark, "dark")] {
+        *url = url.trim().to_string();
+        if !url.is_empty() && !super::valid_css_url(url) {
+            return Err(ApiError::bad_request(format!(
+                "{name} background must be an http(s):// or /path URL without quotes, spaces or brackets"
+            )));
+        }
+    }
+    s.bg_blur = s.bg_blur.min(40);
+    s.bg_overlay = s.bg_overlay.min(90);
+    s.font_family = s.font_family.trim().to_string();
+    if !super::valid_font_family(&s.font_family) {
+        return Err(ApiError::bad_request(
+            "font family may only contain letters, digits, spaces, commas, quotes, - and _",
+        ));
+    }
+    if !["none", "small", "large"].contains(&s.radius.as_str()) {
+        s.radius = "default".into();
+    }
     if s.default_view != "table" {
         s.default_view = "cards".into();
     }
@@ -1173,13 +1195,14 @@ pub async fn geoip_update(State(st): State<St>, _u: AdminUser) -> ApiResult<Json
 
 pub async fn themes_list(State(st): State<St>, _u: AdminUser) -> JsonResult {
     let active = st.settings().active_theme.clone();
-    let themes: Vec<Value> = st
-        .themes
-        .list()
-        .into_iter()
-        .map(|m| {
+    let skins = crate::themes::SKINS.iter().filter_map(|(short, _)| crate::themes::skin_manifest(short));
+    let themes: Vec<Value> = skins
+        .map(|m| (m, true))
+        .chain(st.themes.list().into_iter().map(|m| (m, false)))
+        .map(|(m, builtin)| {
             let mut v = serde_json::to_value(&m).unwrap_or(Value::Null);
             v["active"] = json!(m.short == active);
+            v["builtin"] = json!(builtin);
             v
         })
         .collect();
@@ -1222,6 +1245,9 @@ pub async fn theme_delete(
     ClientIp(ip): ClientIp,
     Path(short): Path<String>,
 ) -> JsonResult {
+    if crate::themes::is_skin(&short) {
+        return Err(ApiError::bad_request("built-in themes cannot be deleted"));
+    }
     if st.settings().active_theme == short {
         set_active_theme(&st, crate::themes::DEFAULT).await?;
     }
