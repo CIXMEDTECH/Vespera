@@ -47,9 +47,12 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 # First-run wizard: pending on a fresh install, done after submitting it.
 get() { curl -sf -b "$COOKIES" "$BASE$1"; }
 [ "$(get /api/admin/setup | json "d['done']")" = False ] || fail "setup should be pending"
-post /api/admin/setup '{"retention":{"metrics_1m":3},"site_name":"Smoke","panel_url":"","private_site":false}' >/dev/null || fail "setup"
+post /api/admin/setup '{"retention":{"bucket_1m_minutes":720,"metric_days":{"cpu":30}},"site_name":"Smoke","panel_url":"","private_site":false}' >/dev/null || fail "setup"
 [ "$(get /api/admin/setup | json "d['done']")" = True ] || fail "setup not marked done"
-[ "$(get /api/admin/settings | json "d['retention']['metrics_1m']")" = 3 ] || fail "retention not saved"
+[ "$(get /api/admin/settings | json "d['retention']['bucket_1m_minutes']")" = 720 ] || fail "retention not saved"
+[ "$(get /api/admin/settings | json "d['retention']['metric_days']['cpu']")" = 30 ] || fail "metric retention not saved"
+# Metrics left out keep their default days.
+[ "$(get /api/admin/settings | json "d['retention']['metric_days']['mem']")" = 365 ] || fail "metric retention defaults"
 
 # Monitoring store: migrate to another SQLite file and keep the history.
 if [ -z "${VESPERA_DATABASE_URL:-}" ]; then
