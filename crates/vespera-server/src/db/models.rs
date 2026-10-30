@@ -196,8 +196,17 @@ pub async fn node_set_expiry(pool: &AnyPool, id: i64, expired_at: Option<i64>) -
 pub async fn node_delete(meta: &AnyPool, mon: &AnyPool, id: i64) -> Result<bool> {
     let r = sqlx::query("DELETE FROM nodes WHERE id=$1").bind(id).execute(meta).await?;
     let mut tx = mon.begin().await?;
-    for table in ["metrics", "traffic_daily", "ping_records", "ping_15m", "ping_hourly", "ssh_events", "ssh_fail_stats"]
-    {
+    for table in [
+        "metrics",
+        "traffic_daily",
+        "ping_records",
+        "ping_5m",
+        "ping_hourly",
+        "ping_daily",
+        "metric_daily",
+        "ssh_events",
+        "ssh_fail_stats",
+    ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE node_id=$1")).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -465,7 +474,7 @@ pub async fn ping_task_update(pool: &AnyPool, id: i64, e: &PingTaskEdit) -> Resu
 pub async fn ping_task_delete(meta: &AnyPool, mon: &AnyPool, id: i64) -> Result<bool> {
     let r = sqlx::query("DELETE FROM ping_tasks WHERE id=$1").bind(id).execute(meta).await?;
     let mut tx = mon.begin().await?;
-    for table in ["ping_records", "ping_15m", "ping_hourly"] {
+    for table in ["ping_records", "ping_5m", "ping_hourly", "ping_daily"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE task_id=$1")).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{ClientIp, session_user};
 use crate::consts;
-use crate::db::compact::{METRIC_RES, RES_1H, RES_15M, Retention, pick_res};
+use crate::db::compact::{PING, RES_1D, RES_1H, RES_1M, RES_5M, Retention, pick_res};
 use crate::db::models::Node;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
@@ -208,26 +208,29 @@ fn metric_range(r: &str, keep: &Retention) -> (i64, i64, i64) {
         "1y" => (365 * 86400, 43200),
         _ => (3600, 60),
     };
-    let kept: Vec<(i64, i64)> = METRIC_RES.iter().map(|&res| (res, keep.metrics_secs(res))).collect();
+    let daily = crate::db::compact::DAILY_METRICS.iter().map(|m| keep.days(m.0)).max().unwrap_or(0) * RES_1D;
+    let kept: Vec<(i64, i64)> =
+        [RES_1M, RES_5M, RES_1H].iter().map(|&res| (res, keep.bucket_secs(res))).chain([(RES_1D, daily)]).collect();
     let res = pick_res(&kept, back, bucket);
     (back, res, bucket.max(res))
 }
 
+/// Chart columns; a value is null where a metric is not kept at the resolution read.
 #[derive(Serialize, Default)]
 pub struct Series {
     res: i64,
     ts: Vec<i64>,
-    cpu: Vec<f64>,
-    cpu_max: Vec<f64>,
-    mem: Vec<i64>,
-    swap: Vec<i64>,
-    disk: Vec<i64>,
-    net_rx: Vec<i64>,
-    net_tx: Vec<i64>,
-    load1: Vec<f64>,
-    tcp: Vec<i64>,
-    udp: Vec<i64>,
-    procs: Vec<i64>,
+    cpu: Vec<Option<f64>>,
+    cpu_max: Vec<Option<f64>>,
+    mem: Vec<Option<i64>>,
+    swap: Vec<Option<i64>>,
+    disk: Vec<Option<i64>>,
+    net_rx: Vec<Option<i64>>,
+    net_tx: Vec<Option<i64>>,
+    load1: Vec<Option<f64>>,
+    tcp: Vec<Option<i64>>,
+    udp: Vec<Option<i64>>,
+    procs: Vec<Option<i64>>,
 }
 
 type MetricTuple = (i64, f64, f64, i64, i64, i64, i64, i64, f64, i64, i64, i64);
@@ -245,22 +248,26 @@ pub async fn metrics(
         s.res = 0;
         for x in st.hub.ring(node.id) {
             s.ts.push(x.ts);
-            s.cpu.push(x.cpu as f64);
-            s.cpu_max.push(x.cpu as f64);
-            s.mem.push(x.mem as i64);
-            s.swap.push(x.swap as i64);
-            s.disk.push(x.disk as i64);
-            s.net_rx.push(x.net_rx as i64);
-            s.net_tx.push(x.net_tx as i64);
-            s.load1.push(x.load1 as f64);
-            s.tcp.push(x.tcp as i64);
-            s.udp.push(x.udp as i64);
-            s.procs.push(x.procs as i64);
+            s.cpu.push(Some(x.cpu as f64));
+            s.cpu_max.push(Some(x.cpu as f64));
+            s.mem.push(Some(x.mem as i64));
+            s.swap.push(Some(x.swap as i64));
+            s.disk.push(Some(x.disk as i64));
+            s.net_rx.push(Some(x.net_rx as i64));
+            s.net_tx.push(Some(x.net_tx as i64));
+            s.load1.push(Some(x.load1 as f64));
+            s.tcp.push(Some(x.tcp as i64));
+            s.udp.push(Some(x.udp as i64));
+            s.procs.push(Some(x.procs as i64));
         }
         return Ok(Json(s));
     }
     let (back, res, bucket) = metric_range(&q.range, &st.settings().retention);
     s.res = bucket;
+    if res == RES_1D {
+        daily_series(&st, node.id, now() - back, &mut s).await?;
+        return Ok(Json(s));
+    }
     let rows: Vec<MetricTuple> = sqlx::query_as(
         "SELECT (ts / $1) * $1 AS b, CAST(AVG(cpu) AS DOUBLE PRECISION), MAX(cpu_max), CAST(AVG(mem) AS BIGINT), \
          CAST(AVG(swap) AS BIGINT), CAST(AVG(disk) AS BIGINT), CAST(AVG(net_rx) AS BIGINT), CAST(AVG(net_tx) AS BIGINT), \
@@ -275,19 +282,60 @@ pub async fn metrics(
     .await?;
     for r in rows {
         s.ts.push(r.0);
-        s.cpu.push((r.1 * 100.0).round() / 100.0);
-        s.cpu_max.push(r.2);
-        s.mem.push(r.3);
-        s.swap.push(r.4);
-        s.disk.push(r.5);
-        s.net_rx.push(r.6);
-        s.net_tx.push(r.7);
-        s.load1.push((r.8 * 100.0).round() / 100.0);
-        s.tcp.push(r.9);
-        s.udp.push(r.10);
-        s.procs.push(r.11);
+        s.cpu.push(Some((r.1 * 100.0).round() / 100.0));
+        s.cpu_max.push(Some(r.2));
+        s.mem.push(Some(r.3));
+        s.swap.push(Some(r.4));
+        s.disk.push(Some(r.5));
+        s.net_rx.push(Some(r.6));
+        s.net_tx.push(Some(r.7));
+        s.load1.push(Some((r.8 * 100.0).round() / 100.0));
+        s.tcp.push(Some(r.9));
+        s.udp.push(Some(r.10));
+        s.procs.push(Some(r.11));
     }
     Ok(Json(s))
+}
+
+/// Daily buckets since `since`, one column per metric; metrics not kept per day stay null.
+async fn daily_series(st: &St, node_id: i64, since: i64, s: &mut Series) -> ApiResult<()> {
+    let rows: Vec<(i64, String, f64, f64)> = sqlx::query_as(
+        "SELECT ts, metric, avg_value, max_value FROM metric_daily WHERE node_id = $1 AND ts >= $2 ORDER BY ts",
+    )
+    .bind(node_id)
+    .bind(since)
+    .fetch_all(&st.mon().pool)
+    .await?;
+    s.ts = rows.iter().map(|r| r.0).collect();
+    s.ts.dedup();
+    let n = s.ts.len();
+    let index: HashMap<i64, usize> = s.ts.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+    let floats = || vec![None; n];
+    let ints = || vec![None; n];
+    (s.cpu, s.cpu_max, s.load1) = (floats(), floats(), floats());
+    (s.mem, s.swap, s.disk, s.net_rx, s.net_tx, s.tcp, s.udp, s.procs) =
+        (ints(), ints(), ints(), ints(), ints(), ints(), ints(), ints());
+    for (ts, metric, avg, max) in rows {
+        let i = index[&ts];
+        let int = Some(avg.round() as i64);
+        match metric.as_str() {
+            "cpu" => {
+                s.cpu[i] = Some((avg * 100.0).round() / 100.0);
+                s.cpu_max[i] = Some(max);
+            }
+            "load1" => s.load1[i] = Some((avg * 100.0).round() / 100.0),
+            "mem" => s.mem[i] = int,
+            "swap" => s.swap[i] = int,
+            "disk" => s.disk[i] = int,
+            "net_rx" => s.net_rx[i] = int,
+            "net_tx" => s.net_tx[i] = int,
+            "tcp" => s.tcp[i] = int,
+            "udp" => s.udp[i] = int,
+            "procs" => s.procs[i] = int,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -340,14 +388,24 @@ pub async fn ping(
         .map(|t| PingTaskInfo { id: t.id, name: t.name.clone(), kind: t.kind.clone(), interval_s: t.interval_s })
         .collect();
     let (back, bucket) = ping_range(&q.range);
-    let keep = st.settings().retention;
-    let kept: Vec<(i64, i64)> = [0, RES_15M, RES_1H].iter().map(|&res| (res, keep.ping_secs(res))).collect();
+    let keep = st.settings().retention.clone();
+    // Raw probes are kept like 1-minute buckets; 0 stands for them here.
+    let kept = [
+        (0, keep.bucket_secs(RES_1M)),
+        (RES_5M, keep.bucket_secs(RES_5M)),
+        (RES_1H, keep.bucket_secs(RES_1H)),
+        (RES_1D, keep.days(PING) * RES_1D),
+    ];
     let res = pick_res(&kept, back, bucket);
     let bucket = bucket.max(res);
     let since = now() - back;
     // (task, bucket, avg_us, ok, total)
     let sql = if res > 0 {
-        let table = if res == RES_15M { "ping_15m" } else { "ping_hourly" };
+        let table = match res {
+            RES_5M => "ping_5m",
+            RES_1H => "ping_hourly",
+            _ => "ping_daily",
+        };
         format!(
             "SELECT task_id, (ts / $1) * $1 AS b, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), \
              CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM {table} WHERE node_id = $2 AND ts >= $3 \
@@ -381,17 +439,16 @@ pub async fn ping(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::compact::RES_1M;
 
     #[test]
     fn coarser_resolution_when_not_kept() {
         let keep = Retention::default();
-        assert_eq!(metric_range("24h", &keep), (86400, RES_1M, 120));
-        let short = Retention { metrics_1m: 1, metrics_5m: 0, metrics_15m: 3, ..keep };
-        assert_eq!(metric_range("24h", &short), (86400, RES_1M, 120));
-        assert_eq!(metric_range("7d", &short), (7 * 86400, RES_1H, 3600));
-        assert_eq!(metric_range("7d", &keep), (7 * 86400, RES_15M, 900));
-        let tiny = Retention { metrics_1m: 1, ..keep };
-        assert_eq!(metric_range("1y", &tiny).1, RES_1H);
+        assert_eq!(metric_range("1h", &keep), (3600, RES_1M, 60));
+        assert_eq!(metric_range("24h", &keep), (86400, RES_5M, 300));
+        assert_eq!(metric_range("7d", &keep), (7 * 86400, RES_1H, 3600));
+        assert_eq!(metric_range("30d", &keep), (30 * 86400, RES_1D, 86400));
+        let mut long = keep.clone();
+        long.bucket_1m_minutes = 2880;
+        assert_eq!(metric_range("24h", &long), (86400, RES_1M, 120));
     }
 }

@@ -1,9 +1,8 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
-import { api, type AdminNode, type PublicNode } from "../lib/api";
-import { useMe, useNow, usePublicNodes, useSite } from "../lib/hooks";
+import type { PublicNode } from "../lib/api";
+import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { useActiveSkin } from "../lib/skin";
 import { nodeStatus, useLive, type LiveState } from "../lib/live";
@@ -12,8 +11,7 @@ import { Clock, SummaryGrid, SummaryPicker, useHomeCards } from "../components/h
 import { NodeCard, nodeTraffic } from "../components/home/NodeCard";
 import { NodeTable } from "../components/home/NodeTable";
 import { PingDialog } from "../components/home/PingDialog";
-import { useLongPressReorder } from "../components/home/reorder";
-import { Card, Empty, Input, Select, Skeleton, Tabs, errorText, useToast } from "../components/ui";
+import { Card, Empty, Input, Select, Skeleton, Tabs } from "../components/ui";
 
 const NodeGlobe = lazy(() => import("../components/home/NodeGlobe"));
 
@@ -68,8 +66,6 @@ export default function Home() {
       ),
     [list, group, region, q, live, sort, site.data?.offline_position, now],
   );
-
-  const reorder = useCardReorder(shown, view === "cards" && sort === "default");
 
   const summary = useMemo(() => {
     let online = 0,
@@ -191,20 +187,14 @@ export default function Home() {
                 {view === "cards" ? (
                   <div className="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-3">
                     <AnimatePresence mode="popLayout">
-                      {reorder.arrange(shown).map((n, i) => (
+                      {shown.map((n, i) => (
                         <motion.div
                           key={n.uuid}
                           layout
-                          {...reorder.bind(n.uuid)}
                           initial={{ opacity: 0, y: 10 }}
-                          animate={
-                            reorder.dragging === n.uuid
-                              ? { opacity: 1, y: 0, scale: 1.03 }
-                              : { opacity: 1, y: 0, scale: 1, transition: { delay: reorder.dragging ? 0 : Math.min(i, 12) * 0.03, duration: 0.25 } }
-                          }
+                          animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.03, duration: 0.25 } }}
                           exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15 } }}
                           transition={{ type: "spring", stiffness: 420, damping: 36 }}
-                          className={reorder.dragging === n.uuid ? "relative z-20 cursor-grabbing drop-shadow-2xl" : undefined}
                         >
                           <NodeCard
                             node={n}
@@ -225,68 +215,12 @@ export default function Home() {
               </motion.div>
             </AnimatePresence>
           )}
-          {reorder.enabled && shown.length > 1 && <p className="mt-3 text-center text-[11px] text-faint">{t("Long-press a card and drag it to reorder. The order is saved for all visitors.")}</p>}
         </div>
       </main>
       <SiteFooter />
       {ping && <PingDialog uuid={ping.uuid} name={ping.name} open onClose={() => setPing(null)} />}
     </div>
   );
-}
-
-/**
- * Long-press reordering of the node cards for admins. The new order of the
- * cards on screen is written into their slots of the full list and saved as
- * node weights, the order the admin node list uses too.
- */
-function useCardReorder(shown: PublicNode[], possible: boolean) {
-  const { t } = useI18n();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const me = useMe();
-  const enabled = possible && Boolean(me.data);
-  const adminNodes = useQuery({
-    queryKey: ["admin-nodes"],
-    queryFn: () => api.get<AdminNode[]>("/api/admin/nodes"),
-    enabled,
-    staleTime: 60_000,
-  });
-  const commit = async (order: string[]) => {
-    const all = qc.getQueryData<PublicNode[]>(["public-nodes"]) ?? [];
-    const ids = new Map((adminNodes.data ?? []).map((n) => [n.uuid, n.id]));
-    const moved = new Set(order);
-    const slots = all.map((n, i) => (moved.has(n.uuid) ? i : -1)).filter((i) => i >= 0);
-    const next = [...all];
-    const byUuid = new Map(all.map((n) => [n.uuid, n]));
-    slots.forEach((slot, i) => (next[slot] = byUuid.get(order[i])!));
-    const weighted = next.map((n, i) => ({ ...n, weight: i + 1 }));
-    qc.setQueryData(["public-nodes"], weighted);
-    try {
-      await api.post(
-        "/api/admin/nodes/order",
-        weighted.filter((n) => ids.has(n.uuid)).map((n) => ({ id: ids.get(n.uuid)!, weight: n.weight })),
-      );
-      toast(t("Order saved"));
-      qc.invalidateQueries({ queryKey: ["admin-nodes"] });
-    } catch (e) {
-      toast(errorText(e), "bad");
-      qc.invalidateQueries({ queryKey: ["public-nodes"] });
-    }
-  };
-
-  const ready = enabled && adminNodes.isSuccess;
-  const drag = useLongPressReorder({ ids: shown.map((n) => n.uuid), enabled: ready, onCommit: commit });
-  return {
-    enabled: ready,
-    dragging: drag.dragging,
-    bind: drag.bind,
-    /** The cards in their live drag order. */
-    arrange: (cards: PublicNode[]) => {
-      if (!drag.order) return cards;
-      const byUuid = new Map(cards.map((n) => [n.uuid, n]));
-      return drag.order.flatMap((u) => byUuid.get(u) ?? []);
-    },
-  };
 }
 
 function matchesQuery(n: PublicNode, q: string): boolean {

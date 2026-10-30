@@ -238,6 +238,59 @@ CREATE TABLE IF NOT EXISTS ping_15m (
     PRIMARY KEY (node_id, task_id, ts)
 )
 "#,
+    // v4: buckets kept by time (1m / 5m / 1h) and daily buckets kept per metric;
+    // older hourly and daily rows become daily buckets
+    r#"
+CREATE TABLE IF NOT EXISTS metric_daily (
+    node_id BIGINT NOT NULL,
+    metric TEXT NOT NULL,
+    ts BIGINT NOT NULL,
+    avg_value DOUBLE PRECISION NOT NULL,
+    max_value DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (node_id, metric, ts)
+);
+CREATE TABLE IF NOT EXISTS ping_5m (
+    node_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    avg_us DOUBLE PRECISION,
+    ok BIGINT NOT NULL,
+    total BIGINT NOT NULL,
+    PRIMARY KEY (node_id, task_id, ts)
+);
+CREATE TABLE IF NOT EXISTS ping_daily (
+    node_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    avg_us DOUBLE PRECISION,
+    ok BIGINT NOT NULL,
+    total BIGINT NOT NULL,
+    PRIMARY KEY (node_id, task_id, ts)
+);
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'cpu', (ts / 86400) * 86400 AS d, CAST(AVG(cpu) AS DOUBLE PRECISION), CAST(MAX(cpu_max) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'mem', (ts / 86400) * 86400 AS d, CAST(AVG(mem) AS DOUBLE PRECISION), CAST(MAX(mem) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'swap', (ts / 86400) * 86400 AS d, CAST(AVG(swap) AS DOUBLE PRECISION), CAST(MAX(swap) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'disk', (ts / 86400) * 86400 AS d, CAST(AVG(disk) AS DOUBLE PRECISION), CAST(MAX(disk) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'net_rx', (ts / 86400) * 86400 AS d, CAST(AVG(net_rx) AS DOUBLE PRECISION), CAST(MAX(net_rx) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'net_tx', (ts / 86400) * 86400 AS d, CAST(AVG(net_tx) AS DOUBLE PRECISION), CAST(MAX(net_tx) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'load1', (ts / 86400) * 86400 AS d, CAST(AVG(load1) AS DOUBLE PRECISION), CAST(MAX(load1) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'tcp', (ts / 86400) * 86400 AS d, CAST(AVG(tcp) AS DOUBLE PRECISION), CAST(MAX(tcp) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'udp', (ts / 86400) * 86400 AS d, CAST(AVG(udp) AS DOUBLE PRECISION), CAST(MAX(udp) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'procs', (ts / 86400) * 86400 AS d, CAST(AVG(procs) AS DOUBLE PRECISION), CAST(MAX(procs) AS DOUBLE PRECISION) FROM metrics WHERE res = 3600 GROUP BY node_id, d;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'cpu', ts, CAST(cpu AS DOUBLE PRECISION), CAST(cpu_max AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'mem', ts, CAST(mem AS DOUBLE PRECISION), CAST(mem AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'swap', ts, CAST(swap AS DOUBLE PRECISION), CAST(swap AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'disk', ts, CAST(disk AS DOUBLE PRECISION), CAST(disk AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'net_rx', ts, CAST(net_rx AS DOUBLE PRECISION), CAST(net_rx AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'net_tx', ts, CAST(net_tx AS DOUBLE PRECISION), CAST(net_tx AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'load1', ts, CAST(load1 AS DOUBLE PRECISION), CAST(load1 AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'tcp', ts, CAST(tcp AS DOUBLE PRECISION), CAST(tcp AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'udp', ts, CAST(udp AS DOUBLE PRECISION), CAST(udp AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) SELECT node_id, 'procs', ts, CAST(procs AS DOUBLE PRECISION), CAST(procs AS DOUBLE PRECISION) FROM metrics WHERE res = 86400 ON CONFLICT (node_id, metric, ts) DO NOTHING;
+INSERT INTO ping_daily (node_id, task_id, ts, avg_us, ok, total) SELECT node_id, task_id, (ts / 86400) * 86400 AS d, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM ping_hourly GROUP BY node_id, task_id, d;
+DELETE FROM metrics WHERE res NOT IN (60, 300, 3600);
+DROP TABLE IF EXISTS ping_15m
+"#,
 ];
 
 pub async fn run_meta(db: &Db) -> Result<()> {

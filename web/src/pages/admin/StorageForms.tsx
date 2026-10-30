@@ -5,7 +5,6 @@ import { ArrowRightLeft, Check, ChevronDown, Database, DatabaseZap, Dices, HardD
 import {
   api,
   ApiError,
-  type Retention,
   type StorageCfg,
   type StorageInfo,
   type StorageJob,
@@ -28,7 +27,6 @@ import {
   Input,
   Modal,
   Select,
-  Switch,
   Tabs,
   Textarea,
   cx,
@@ -36,193 +34,6 @@ import {
   useConfirm,
   useToast,
 } from "../../components/ui";
-
-// ---------------------------------------------------------------------------
-// retention
-// ---------------------------------------------------------------------------
-
-export const RETENTION_PRESETS: { id: string; label: string; hint: string; value: Retention }[] = [
-  {
-    id: "light",
-    label: "Light",
-    hint: "Smallest database: 1 day of minute data, 90 days of hourly data, 2 years of daily data.",
-    value: {
-      metrics_1m: 1,
-      metrics_5m: 3,
-      metrics_15m: 7,
-      metrics_1h: 90,
-      metrics_1d: 730,
-      ping_raw: 3,
-      ping_15m: 7,
-      ping_hourly: 90,
-      ssh: 30,
-      traffic: 400,
-      audit: 90,
-    },
-  },
-  {
-    id: "standard",
-    label: "Standard",
-    hint: "2 days of minute data, a week of 5-minute data, a month of 15-minute data, 400 days of hourly data, 5 years of daily data.",
-    value: {
-      metrics_1m: 2,
-      metrics_5m: 7,
-      metrics_15m: 31,
-      metrics_1h: 400,
-      metrics_1d: 1825,
-      ping_raw: 7,
-      ping_15m: 31,
-      ping_hourly: 400,
-      ssh: 180,
-      traffic: 800,
-      audit: 180,
-    },
-  },
-  {
-    id: "long",
-    label: "Long-term",
-    hint: "A week of minute data, a month of 5-minute data, 3 months of 15-minute data, 2 years of hourly data, 10 years of daily data.",
-    value: {
-      metrics_1m: 7,
-      metrics_5m: 30,
-      metrics_15m: 90,
-      metrics_1h: 730,
-      metrics_1d: 3650,
-      ping_raw: 14,
-      ping_15m: 90,
-      ping_hourly: 730,
-      ssh: 365,
-      traffic: 1100,
-      audit: 365,
-    },
-  },
-];
-
-interface RetentionField {
-  key: keyof Retention;
-  label: string;
-  max: number;
-  min?: number;
-  /** A rollup tier that can be turned off (kept 0 days). */
-  optional?: boolean;
-}
-
-const RETENTION_GROUPS: { title: string; fields: RetentionField[] }[] = [
-  {
-    title: "CPU / memory / network",
-    fields: [
-      { key: "metrics_1m", label: "Per minute", max: 30 },
-      { key: "metrics_5m", label: "Per 5 minutes", max: 90, optional: true },
-      { key: "metrics_15m", label: "Per 15 minutes", max: 365, optional: true },
-      { key: "metrics_1h", label: "Per hour", max: 3650, optional: true },
-      { key: "metrics_1d", label: "Per day", max: 3650, optional: true },
-    ],
-  },
-  {
-    title: "Latency",
-    fields: [
-      { key: "ping_raw", label: "Every probe", max: 90 },
-      { key: "ping_15m", label: "15-minute averages", max: 365, optional: true },
-      { key: "ping_hourly", label: "Hourly averages", max: 3650, optional: true },
-    ],
-  },
-  {
-    title: "Other",
-    fields: [
-      { key: "ssh", label: "SSH logins and failed attempts", max: 3650 },
-      { key: "traffic", label: "Daily traffic totals", max: 3650, min: 62 },
-      { key: "audit", label: "Audit log", max: 3650 },
-    ],
-  },
-];
-
-const RETENTION_FIELDS = RETENTION_GROUPS.flatMap((g) => g.fields);
-
-const same = (a: Retention, b: Retention) => RETENTION_FIELDS.every((f) => a[f.key] === b[f.key]);
-
-/** The preset matching `r`, if any. */
-export function presetOf(r: Retention) {
-  return RETENTION_PRESETS.find((p) => same(p.value, r));
-}
-
-export function RetentionEditor({ value, onChange }: { value: Retention; onChange: (r: Retention) => void }) {
-  const { t } = useI18n();
-  const preset = presetOf(value);
-  const [custom, setCustom] = useState(!preset);
-  const fallback = RETENTION_PRESETS[1].value;
-  return (
-    <div className="space-y-3">
-      <div className="grid gap-2 sm:grid-cols-3">
-        {RETENTION_PRESETS.map((p) => (
-          <OptionCard key={p.id} active={preset?.id === p.id} onClick={() => onChange(p.value)} title={t(p.label)}>
-            {t(p.hint)}
-          </OptionCard>
-        ))}
-      </div>
-      <button
-        type="button"
-        onClick={() => setCustom(!custom)}
-        className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-fg"
-      >
-        <motion.span animate={{ rotate: custom ? 180 : 0 }} className="inline-flex">
-          <ChevronDown className="size-3.5" />
-        </motion.span>
-        {preset ? t("Customize each item") : t("Custom")}
-      </button>
-      <AnimatePresence initial={false}>
-        {custom && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
-          >
-            <div className="space-y-4 pt-1">
-              {RETENTION_GROUPS.map((g) => (
-                <div key={g.title}>
-                  <div className="mb-2 text-xs font-medium text-fg">{t(g.title)}</div>
-                  <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
-                    {g.fields.map((f) => {
-                      const off = f.optional && value[f.key] === 0;
-                      return (
-                        <div key={f.key} className="flex items-center justify-between gap-3 text-xs">
-                          <span className={cx("text-muted", off && "line-through opacity-60")}>{t(f.label)}</span>
-                          <span className="flex shrink-0 items-center gap-2">
-                            {f.optional && (
-                              <Switch
-                                checked={!off}
-                                onChange={(on) => onChange({ ...value, [f.key]: on ? fallback[f.key] : 0 })}
-                              />
-                            )}
-                            <Input
-                              type="number"
-                              min={f.min ?? 1}
-                              max={f.max}
-                              disabled={off}
-                              value={off ? "" : value[f.key]}
-                              placeholder={t("Off")}
-                              onChange={(e) => onChange({ ...value, [f.key]: Math.max(f.optional ? 0 : 1, Math.floor(Number(e.target.value) || 0)) })}
-                              className="h-8 w-20 text-right font-mono text-xs"
-                            />
-                            <span className="w-4 text-faint">{t("d")}</span>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-              <p className="text-xs text-faint">
-                {t("Charts read the coarsest kept resolution that still covers their time range. Daily data is built from the coarsest resolution kept for at least 2 days.")}
-              </p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // storage picker
@@ -785,11 +596,13 @@ export function LockedNote() {
 // ---------------------------------------------------------------------------
 
 const TABLE_LABELS: Record<string, string> = {
-  metrics: "CPU / memory / network",
+  metrics: "Metric buckets (1 minute / 5 minutes / 1 hour)",
+  metric_daily: "Daily buckets of each metric",
   traffic_daily: "Daily traffic totals",
   ping_records: "Latency, every probe",
-  ping_15m: "Latency, 15-minute averages",
+  ping_5m: "Latency, 5-minute averages",
   ping_hourly: "Latency, hourly averages",
+  ping_daily: "Latency, daily averages",
   ssh_events: "SSH logins",
   ssh_fail_stats: "SSH failed attempts",
 };

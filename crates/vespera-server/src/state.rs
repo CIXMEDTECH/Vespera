@@ -198,7 +198,10 @@ pub type St = Arc<AppState>;
 impl AppState {
     pub async fn load_settings(db: &Db) -> Result<Settings> {
         let all = models::settings_all(&db.pool).await?;
-        Ok(all.get(SETTINGS_KEY).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default())
+        let mut s: Settings = all.get(SETTINGS_KEY).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        // Also maps the retention settings of older releases.
+        s.retention = std::mem::take(&mut s.retention).normalized();
+        Ok(s)
     }
 
     /// The current monitoring store.

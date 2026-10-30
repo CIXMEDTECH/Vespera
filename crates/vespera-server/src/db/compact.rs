@@ -1,5 +1,11 @@
-//! Periodic rollups (1m -> 5m / 15m / 1h -> 1d, raw ping -> 15m / hourly) and retention.
+//! Periodic rollups and retention of the monitoring store.
+//!
+//! Agents' minute rows are rolled up into 5-minute and hourly buckets, each
+//! kept for a global time (minutes / hours). Daily buckets are kept per metric
+//! in `metric_daily` (latency in `ping_daily`) for a number of days set per
+//! metric; 0 stops keeping that metric. Latency probes follow the same buckets.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,93 +17,143 @@ use super::{Db, Kind, MonDb, now};
 
 pub const RES_1M: i64 = 60;
 pub const RES_5M: i64 = 300;
-pub const RES_15M: i64 = 900;
 pub const RES_1H: i64 = 3600;
 pub const RES_1D: i64 = 86400;
 
-/// Metric resolutions, finest first.
-pub const METRIC_RES: [i64; 5] = [RES_1M, RES_5M, RES_15M, RES_1H, RES_1D];
+/// Metrics with a daily bucket: (key, average expression, peak expression) over `metrics` rows.
+pub const DAILY_METRICS: &[(&str, &str, &str)] = &[
+    ("cpu", "cpu", "cpu_max"),
+    ("mem", "mem", "mem"),
+    ("swap", "swap", "swap"),
+    ("disk", "disk", "disk"),
+    ("net_rx", "net_rx", "net_rx"),
+    ("net_tx", "net_tx", "net_tx"),
+    ("load1", "load1", "load1"),
+    ("tcp", "tcp", "tcp"),
+    ("udp", "udp", "udp"),
+    ("procs", "procs", "procs"),
+];
+/// The latency metric; its daily buckets live in `ping_daily`.
+pub const PING: &str = "ping";
 
-/// How long each kind of data is kept, in days. 0 turns a rollup tier off
-/// (minute metrics and raw pings are the sources of the others and stay on).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub const DEFAULT_METRIC_DAYS: i64 = 365;
+
+/// How long monitoring data is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Retention {
-    pub metrics_1m: i64,
-    pub metrics_5m: i64,
-    pub metrics_15m: i64,
-    pub metrics_1h: i64,
-    pub metrics_1d: i64,
-    pub ping_raw: i64,
-    pub ping_15m: i64,
-    pub ping_hourly: i64,
+    /// Minutes 1-minute buckets (and raw latency probes) are kept.
+    pub bucket_1m_minutes: i64,
+    /// Minutes 5-minute buckets are kept.
+    pub bucket_5m_minutes: i64,
+    /// Hours hourly buckets are kept.
+    pub bucket_1h_hours: i64,
+    /// Days the daily buckets of each metric are kept, by key ([`DAILY_METRICS`]
+    /// and [`PING`]); 0 stops keeping that metric.
+    pub metric_days: BTreeMap<String, i64>,
     pub ssh: i64,
     pub traffic: i64,
     pub audit: i64,
+    /// Day counts of releases up to beta.5.2, mapped by [`Retention::normalized`].
+    #[serde(skip_serializing)]
+    metrics_1m: Option<i64>,
+    #[serde(skip_serializing)]
+    metrics_5m: Option<i64>,
+    #[serde(skip_serializing)]
+    metrics_15m: Option<i64>,
+    #[serde(skip_serializing)]
+    metrics_1h: Option<i64>,
+    #[serde(skip_serializing)]
+    metrics_1d: Option<i64>,
+    #[serde(skip_serializing)]
+    ping_hourly: Option<i64>,
 }
 
 impl Default for Retention {
     fn default() -> Self {
         Self {
-            metrics_1m: 2,
-            metrics_5m: 7,
-            metrics_15m: 31,
-            metrics_1h: 400,
-            metrics_1d: 1825,
-            ping_raw: 7,
-            ping_15m: 31,
-            ping_hourly: 400,
+            bucket_1m_minutes: 600,
+            bucket_5m_minutes: 3000,
+            bucket_1h_hours: 600,
+            metric_days: metric_keys().map(|k| (k.to_string(), DEFAULT_METRIC_DAYS)).collect(),
             ssh: 180,
             traffic: 800,
             audit: 180,
+            metrics_1m: None,
+            metrics_5m: None,
+            metrics_15m: None,
+            metrics_1h: None,
+            metrics_1d: None,
+            ping_hourly: None,
         }
     }
 }
 
+/// Keys of every metric with a daily retention.
+pub fn metric_keys() -> impl Iterator<Item = &'static str> {
+    DAILY_METRICS.iter().map(|m| m.0).chain([PING])
+}
+
 impl Retention {
-    /// Clamp every value into a sane range.
+    /// Map old settings, then clamp every value into a sane range, with each
+    /// bucket kept at least as long as the finer one.
     pub fn normalized(mut self) -> Self {
-        let clamp = |v: &mut i64, lo: i64, hi: i64| *v = (*v).clamp(lo, hi);
-        clamp(&mut self.metrics_1m, 1, 30);
-        clamp(&mut self.metrics_5m, 0, 90);
-        clamp(&mut self.metrics_15m, 0, 365);
-        clamp(&mut self.metrics_1h, 0, 3650);
-        clamp(&mut self.metrics_1d, 0, 3650);
-        clamp(&mut self.ping_raw, 1, 90);
-        clamp(&mut self.ping_15m, 0, 365);
-        clamp(&mut self.ping_hourly, 0, 3650);
-        clamp(&mut self.ssh, 1, 3650);
+        if let Some(m1) = self.metrics_1m.take() {
+            let days = |v: Option<i64>| v.filter(|&d| d > 0);
+            self.bucket_1m_minutes = m1 * 1440;
+            self.bucket_5m_minutes = days(self.metrics_5m).unwrap_or(m1.max(2)) * 1440;
+            self.bucket_1h_hours = days(self.metrics_1h).unwrap_or(25) * 24;
+            let long = [self.metrics_1h, self.metrics_1d, self.metrics_15m].into_iter().flatten().max().unwrap_or(0);
+            let keep = if long > 0 { long } else { DEFAULT_METRIC_DAYS };
+            for k in DAILY_METRICS.iter().map(|m| m.0) {
+                self.metric_days.insert(k.to_string(), keep);
+            }
+            self.metric_days.insert(PING.into(), days(self.ping_hourly).unwrap_or(keep));
+        }
+        self.metrics_5m = None;
+        self.metrics_15m = None;
+        self.metrics_1h = None;
+        self.metrics_1d = None;
+        self.ping_hourly = None;
+
+        self.bucket_1m_minutes = self.bucket_1m_minutes.clamp(60, 30 * 1440);
+        self.bucket_5m_minutes = self.bucket_5m_minutes.clamp(self.bucket_1m_minutes, 365 * 1440);
+        self.bucket_1h_hours = self.bucket_1h_hours.clamp((self.bucket_5m_minutes + 59) / 60, 3650 * 24);
+        self.metric_days.retain(|k, _| metric_keys().any(|m| m == k));
+        for k in metric_keys() {
+            let d = self.metric_days.entry(k.to_string()).or_insert(DEFAULT_METRIC_DAYS);
+            *d = (*d).clamp(0, 3650);
+        }
+        self.ssh = self.ssh.clamp(1, 3650);
         // Traffic history backs billing cycles: keep at least two months.
-        clamp(&mut self.traffic, 62, 3650);
-        clamp(&mut self.audit, 1, 3650);
+        self.traffic = self.traffic.clamp(62, 3650);
+        self.audit = self.audit.clamp(1, 3650);
         self
     }
 
-    /// Seconds a metrics resolution is kept for (0 when it is off).
-    pub fn metrics_secs(&self, res: i64) -> i64 {
-        86400
-            * match res {
-                RES_1M => self.metrics_1m,
-                RES_5M => self.metrics_5m,
-                RES_15M => self.metrics_15m,
-                RES_1H => self.metrics_1h,
-                _ => self.metrics_1d,
-            }
+    /// Seconds buckets of a resolution are kept for (`0` = raw latency probes, kept like minutes).
+    pub fn bucket_secs(&self, res: i64) -> i64 {
+        match res {
+            RES_5M => self.bucket_5m_minutes * 60,
+            RES_1H => self.bucket_1h_hours * 3600,
+            _ => self.bucket_1m_minutes * 60,
+        }
+    }
+
+    /// Days a metric's daily buckets are kept.
+    pub fn days(&self, metric: &str) -> i64 {
+        self.metric_days.get(metric).copied().unwrap_or(DEFAULT_METRIC_DAYS)
     }
 
     /// Days of metric history kept at any resolution.
     pub fn metrics_days(&self) -> i64 {
-        METRIC_RES.iter().map(|&r| self.metrics_secs(r) / 86400).max().unwrap_or(0)
+        let daily = DAILY_METRICS.iter().map(|m| self.days(m.0)).max().unwrap_or(0);
+        daily.max(self.bucket_1h_hours / 24)
     }
 
-    /// Seconds latency data of a resolution is kept for (`0` = raw probes).
-    pub fn ping_secs(&self, res: i64) -> i64 {
-        86400
-            * match res {
-                0 => self.ping_raw,
-                RES_15M => self.ping_15m,
-                _ => self.ping_hourly,
-            }
+    /// The coarsest bucket kept for at least two days (fewest rows): what daily buckets are built from.
+    fn daily_source(&self) -> i64 {
+        [RES_1H, RES_5M, RES_1M].into_iter().find(|&r| self.bucket_secs(r) >= 2 * RES_1D).unwrap_or(RES_1H)
     }
 }
 
@@ -116,6 +172,11 @@ pub fn pick_res(kept: &[(i64, i64)], back: i64, bucket: i64) -> i64 {
         .or_else(|| covering.first().copied())
         .or_else(|| on.iter().max_by_key(|&&(r, k)| (k, r)).map(|&(r, _)| r))
         .unwrap_or(kept.first().map(|&(r, _)| r).unwrap_or(0))
+}
+
+/// The first `res` bucket at or after `t - keep`: older buckets are partly gone from a source kept `keep` seconds.
+fn covered_from(t: i64, keep: i64, res: i64) -> i64 {
+    (t - keep + res - 1).div_euclid(res) * res
 }
 
 pub fn spawn(meta: Db, mon: Arc<MonDb>, retention: impl Fn() -> Retention + Send + 'static) {
@@ -149,37 +210,42 @@ pub fn spawn(meta: Db, mon: Arc<MonDb>, retention: impl Fn() -> Retention + Send
 /// Rollups and retention for the monitoring store.
 pub async fn compact(db: &Db, r: &Retention) -> Result<()> {
     let t = now();
-    for (res, window) in [(RES_5M, 2 * 3600), (RES_15M, 2 * 3600), (RES_1H, 3 * 3600)] {
-        if r.metrics_secs(res) > 0 {
-            rollup(db, res, RES_1M, t - window, t).await?;
-        }
-    }
-    if r.metrics_1d > 0 {
-        // Days come from the coarsest tier that keeps at least two days, so
-        // yesterday is complete; only buckets the source still fully covers are rebuilt.
-        let src =
-            [RES_1H, RES_15M, RES_5M].into_iter().find(|&res| r.metrics_secs(res) >= 2 * RES_1D).unwrap_or(RES_1M);
-        let covered = (t - r.metrics_secs(src) + RES_1D - 1) / RES_1D * RES_1D;
-        rollup(db, RES_1D, src, (t - 2 * RES_1D).max(covered), t).await?;
-    }
-    for (table, res, window) in [("ping_15m", RES_15M, 2 * 3600), ("ping_hourly", RES_1H, 3 * 3600)] {
-        if r.ping_secs(res) > 0 {
-            ping_rollup(db, table, res, t - window, t).await?;
-        }
+    let minute_from = covered_from(t, r.bucket_secs(RES_1M), RES_1H);
+    rollup(db, RES_5M, (t - 2 * 3600).max(minute_from), t).await?;
+    rollup(db, RES_1H, (t - 3 * 3600).max(minute_from), t).await?;
+    ping_rollup(db, "ping_5m", RES_5M, (t - 2 * 3600).max(minute_from), t).await?;
+    ping_rollup(db, "ping_hourly", RES_1H, (t - 3 * 3600).max(minute_from), t).await?;
+
+    // Yesterday and today, from rows the source still fully covers.
+    let src = r.daily_source();
+    let from = (t - 2 * RES_1D).max(covered_from(t, r.bucket_secs(src), RES_1D));
+    let daily: Vec<&(&str, &str, &str)> = DAILY_METRICS.iter().filter(|m| r.days(m.0) > 0).collect();
+    daily_rollup(db, &daily, src, from, t).await?;
+    if r.days(PING) > 0 {
+        ping_daily(db, src, from, t).await?;
     }
 
     let p = &db.pool;
-    for res in METRIC_RES {
+    for res in [RES_1M, RES_5M, RES_1H] {
         sqlx::query("DELETE FROM metrics WHERE res = $1 AND ts < $2")
             .bind(res)
-            .bind(t - r.metrics_secs(res))
+            .bind(t - r.bucket_secs(res))
             .execute(p)
             .await?;
     }
-    let day = 86400;
-    for (table, res) in [("ping_records", 0), ("ping_15m", RES_15M), ("ping_hourly", RES_1H)] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE ts < $1")).bind(t - r.ping_secs(res)).execute(p).await?;
+    for (table, res) in [("ping_records", RES_1M), ("ping_5m", RES_5M), ("ping_hourly", RES_1H)] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE ts < $1")).bind(t - r.bucket_secs(res)).execute(p).await?;
     }
+    for (metric, ..) in DAILY_METRICS {
+        sqlx::query("DELETE FROM metric_daily WHERE metric = $1 AND ts < $2")
+            .bind(*metric)
+            .bind(t - r.days(metric) * RES_1D)
+            .execute(p)
+            .await?;
+    }
+    sqlx::query("DELETE FROM ping_daily WHERE ts < $1").bind(t - r.days(PING) * RES_1D).execute(p).await?;
+
+    let day = 86400;
     sqlx::query("DELETE FROM ssh_events WHERE ts < $1").bind(t - r.ssh * day).execute(p).await?;
     sqlx::query("DELETE FROM ssh_fail_stats WHERE window_start < $1").bind(t - r.ssh * day).execute(p).await?;
     let old_day = crate::hub::traffic::day_of(t - r.traffic * day);
@@ -195,10 +261,13 @@ pub async fn prune_meta(meta: &Db, r: &Retention) -> Result<()> {
     Ok(())
 }
 
-/// Re-aggregate completed `res`-sized buckets in `[from, to)` from `src`-resolution rows.
-async fn rollup(db: &Db, res: i64, src: i64, from: i64, to: i64) -> Result<()> {
-    let from = from / res * res;
+/// Re-aggregate completed `res`-sized buckets in `[from, to)` from 1-minute rows.
+async fn rollup(db: &Db, res: i64, from: i64, to: i64) -> Result<()> {
+    let from = from.div_euclid(res) * res;
     let to = to / res * res;
+    if from >= to {
+        return Ok(());
+    }
     sqlx::query(
         "INSERT INTO metrics (node_id, res, ts, cpu, cpu_max, mem, swap, disk, net_rx, net_tx, load1, tcp, udp, procs, samples) \
          SELECT node_id, $1, (ts / $1) * $1 AS bts, CAST(AVG(cpu) AS DOUBLE PRECISION), MAX(cpu_max), \
@@ -211,7 +280,7 @@ async fn rollup(db: &Db, res: i64, src: i64, from: i64, to: i64) -> Result<()> {
          tcp=excluded.tcp, udp=excluded.udp, procs=excluded.procs, samples=excluded.samples",
     )
     .bind(res)
-    .bind(src)
+    .bind(RES_1M)
     .bind(from)
     .bind(to)
     .execute(&db.pool)
@@ -219,10 +288,35 @@ async fn rollup(db: &Db, res: i64, src: i64, from: i64, to: i64) -> Result<()> {
     Ok(())
 }
 
+/// Daily buckets of `metrics` in `[from, to)` (whole days) from `src`-resolution rows.
+async fn daily_rollup(db: &Db, metrics: &[&(&str, &str, &str)], src: i64, from: i64, to: i64) -> Result<()> {
+    let (from, to) = (from.div_euclid(RES_1D) * RES_1D, to / RES_1D * RES_1D);
+    if from >= to {
+        return Ok(());
+    }
+    for (metric, avg, peak) in metrics {
+        sqlx::query(&format!(
+            "INSERT INTO metric_daily (node_id, metric, ts, avg_value, max_value) \
+             SELECT node_id, '{metric}', (ts / {RES_1D}) * {RES_1D} AS d, CAST(AVG({avg}) AS DOUBLE PRECISION), \
+             CAST(MAX({peak}) AS DOUBLE PRECISION) FROM metrics WHERE res = $1 AND ts >= $2 AND ts < $3 GROUP BY node_id, d \
+             ON CONFLICT (node_id, metric, ts) DO UPDATE SET avg_value=excluded.avg_value, max_value=excluded.max_value"
+        ))
+        .bind(src)
+        .bind(from)
+        .bind(to)
+        .execute(&db.pool)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Average completed `res`-sized buckets of raw probes in `[from, to)` into `table`.
 async fn ping_rollup(db: &Db, table: &str, res: i64, from: i64, to: i64) -> Result<()> {
-    let from = from / res * res;
+    let from = from.div_euclid(res) * res;
     let to = to / res * res;
+    if from >= to {
+        return Ok(());
+    }
     sqlx::query(&format!(
         "INSERT INTO {table} (node_id, task_id, ts, avg_us, ok, total) \
          SELECT node_id, task_id, (ts / $1) * $1 AS bts, CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
@@ -230,6 +324,33 @@ async fn ping_rollup(db: &Db, table: &str, res: i64, from: i64, to: i64) -> Resu
          ON CONFLICT (node_id, task_id, ts) DO UPDATE SET avg_us=excluded.avg_us, ok=excluded.ok, total=excluded.total"
     ))
     .bind(res)
+    .bind(from)
+    .bind(to)
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
+/// Daily latency buckets in `[from, to)` from the latency table matching `src`.
+async fn ping_daily(db: &Db, src: i64, from: i64, to: i64) -> Result<()> {
+    let (from, to) = (from.div_euclid(RES_1D) * RES_1D, to / RES_1D * RES_1D);
+    if from >= to {
+        return Ok(());
+    }
+    let select = match src {
+        RES_1M => "CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) FROM ping_records".to_string(),
+        res => format!(
+            "CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), CAST(SUM(ok) AS BIGINT), \
+             CAST(SUM(total) AS BIGINT) FROM {}",
+            if res == RES_5M { "ping_5m" } else { "ping_hourly" }
+        ),
+    };
+    sqlx::query(&format!(
+        "INSERT INTO ping_daily (node_id, task_id, ts, avg_us, ok, total) \
+         SELECT node_id, task_id, (ts / {RES_1D}) * {RES_1D} AS d, {select} \
+         WHERE ts >= $1 AND ts < $2 GROUP BY node_id, task_id, d \
+         ON CONFLICT (node_id, task_id, ts) DO UPDATE SET avg_us=excluded.avg_us, ok=excluded.ok, total=excluded.total"
+    ))
     .bind(from)
     .bind(to)
     .execute(&db.pool)
@@ -252,6 +373,7 @@ mod tests {
             .unwrap_or_else(|_| format!("sqlite://{}/t.db?mode=rwc", dir.display()));
         let db = Db::connect_mon(&url).await.unwrap();
         sqlx::query("DELETE FROM metrics WHERE node_id = 7").execute(&db.pool).await.unwrap();
+        sqlx::query("DELETE FROM metric_daily WHERE node_id = 7").execute(&db.pool).await.unwrap();
 
         // One full hour of minute rows ending at the last hour boundary; cpu = minute index.
         let base = now() / 3600 * 3600 - 3600;
@@ -288,53 +410,99 @@ mod tests {
         .fetch_all(&db.pool)
         .await
         .unwrap();
-        // 12 five-minute, 4 fifteen-minute and 1 hourly bucket.
-        assert_eq!(got.len(), 17, "{got:?}");
+        // 12 five-minute buckets and 1 hourly bucket.
+        assert_eq!(got.len(), 13, "{got:?}");
         assert_eq!(got[0], (RES_5M, base, 2.0, 5.0, 100, 300));
-        assert_eq!(got[12], (RES_15M, base, 7.0, 15.0, 100, 900));
-        assert_eq!(got[15], (RES_15M, base + 2700, 52.0, 60.0, 100, 900));
-        assert_eq!(got[16], (RES_1H, base, 29.5, 60.0, 100, 3600));
+        assert_eq!(got[12], (RES_1H, base, 29.5, 60.0, 100, 3600));
 
-        // Shorter retention drops the older 15-minute rows on the next pass.
-        let short = Retention { metrics_15m: 1, ..r };
-        sqlx::query("UPDATE metrics SET ts = ts - 2 * 86400 WHERE node_id = 7 AND res = $1")
-            .bind(RES_15M)
+        // Shorter bucket retention drops older rows on the next pass.
+        sqlx::query("UPDATE metrics SET ts = ts - 3 * 86400 WHERE node_id = 7 AND res = $1")
+            .bind(RES_5M)
             .execute(&db.pool)
             .await
             .unwrap();
-        compact(&db, &short).await.unwrap();
+        compact(&db, &r).await.unwrap();
         let n: i64 = sqlx::query_scalar(
             "SELECT CAST(COUNT(*) AS BIGINT) FROM metrics WHERE node_id = 7 AND res = $1 AND ts < $2",
         )
-        .bind(RES_15M)
+        .bind(RES_5M)
         .bind(base - 86400)
         .fetch_one(&db.pool)
         .await
         .unwrap();
         assert_eq!(n, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        // A tier turned off is neither built nor kept.
-        let off = Retention { metrics_5m: 0, ..r };
-        compact(&db, &off).await.unwrap();
-        let n: i64 = sqlx::query_scalar("SELECT CAST(COUNT(*) AS BIGINT) FROM metrics WHERE node_id = 7 AND res = $1")
-            .bind(RES_5M)
-            .fetch_one(&db.pool)
+    #[tokio::test]
+    async fn daily_buckets_per_metric() {
+        let _lock = crate::db::TEST_DB_LOCK.lock().await;
+        let dir = std::env::temp_dir().join(format!("vespera-daily-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = std::env::var("VESPERA_TEST_DATABASE_URL")
+            .unwrap_or_else(|_| format!("sqlite://{}/t.db?mode=rwc", dir.display()));
+        let db = Db::connect_mon(&url).await.unwrap();
+        sqlx::query("DELETE FROM metric_daily WHERE node_id = 8").execute(&db.pool).await.unwrap();
+        let day = now() / RES_1D * RES_1D - RES_1D;
+        for h in 0..24 {
+            sqlx::query(
+                "INSERT INTO metrics (node_id, res, ts, cpu, cpu_max, mem, swap, disk, net_rx, net_tx, load1, tcp, udp, procs, samples) \
+                 VALUES (8, $1, $2, $3, $4, 100, 0, 0, 0, 0, 0.5, 1, 1, 1, 3600)",
+            )
+            .bind(RES_1H)
+            .bind(day + h * 3600)
+            .bind(h as f64)
+            .bind(h as f64 + 10.0)
+            .execute(&db.pool)
             .await
             .unwrap();
-        assert_eq!(n, 0);
+        }
+        // Memory is not kept per day.
+        let mut r = Retention::default();
+        r.metric_days.insert("mem".into(), 0);
+        compact(&db, &r).await.unwrap();
+        let rows: Vec<(String, f64, f64)> = sqlx::query_as(
+            "SELECT metric, avg_value, max_value FROM metric_daily WHERE node_id = 8 AND ts = $1 ORDER BY metric",
+        )
+        .bind(day)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        assert!(rows.iter().any(|r| r.0 == "cpu" && r.1 == 11.5 && r.2 == 33.0), "{rows:?}");
+        assert!(!rows.iter().any(|r| r.0 == "mem"));
+        sqlx::query("DELETE FROM metrics WHERE node_id = 8").execute(&db.pool).await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
+    fn maps_old_settings() {
+        let old: Retention = serde_json::from_str(
+            r#"{"metrics_1m":2,"metrics_15m":31,"metrics_1h":400,"ping_raw":7,"ping_hourly":200,"ssh":30,"traffic":400,"audit":90}"#,
+        )
+        .unwrap();
+        let r = old.normalized();
+        assert_eq!(r.bucket_1m_minutes, 2880);
+        assert_eq!(r.bucket_5m_minutes, 2880);
+        assert_eq!(r.bucket_1h_hours, 400 * 24);
+        assert_eq!(r.days("cpu"), 400);
+        assert_eq!(r.days(PING), 200);
+        assert_eq!(r.ssh, 30);
+        let json = serde_json::to_value(&r).unwrap();
+        assert!(json.get("metrics_1m").is_none());
+        // Buckets are kept at least as long as the finer ones.
+        let odd =
+            Retention { bucket_1m_minutes: 5000, bucket_5m_minutes: 100, bucket_1h_hours: 1, ..Retention::default() }
+                .normalized();
+        assert_eq!((odd.bucket_5m_minutes, odd.bucket_1h_hours), (5000, 84));
+    }
+
+    #[test]
     fn picks_resolution() {
-        let kept = [(RES_1M, 2 * RES_1D), (RES_5M, 7 * RES_1D), (RES_15M, 31 * RES_1D), (RES_1H, 400 * RES_1D)];
-        assert_eq!(pick_res(&kept, RES_1D, 120), RES_1M);
-        assert_eq!(pick_res(&kept, 7 * RES_1D, 900), RES_15M);
-        assert_eq!(pick_res(&kept, 7 * RES_1D, 600), RES_5M);
-        assert_eq!(pick_res(&kept, 365 * RES_1D, 43200), RES_1H);
-        // Off tiers are skipped; nothing covering falls back to the longest kept.
-        let sparse = [(RES_1M, RES_1D), (RES_5M, 0), (RES_15M, 0), (RES_1H, 30 * RES_1D)];
-        assert_eq!(pick_res(&sparse, 7 * RES_1D, 900), RES_1H);
-        assert_eq!(pick_res(&sparse, 365 * RES_1D, 43200), RES_1H);
+        let kept = [(RES_1M, 10 * 3600), (RES_5M, 50 * 3600), (RES_1H, 25 * RES_1D), (RES_1D, 365 * RES_1D)];
+        assert_eq!(pick_res(&kept, 3600, 60), RES_1M);
+        assert_eq!(pick_res(&kept, RES_1D, 120), RES_5M);
+        assert_eq!(pick_res(&kept, 7 * RES_1D, 900), RES_1H);
+        assert_eq!(pick_res(&kept, 30 * RES_1D, 3600), RES_1D);
+        assert_eq!(pick_res(&kept, 365 * RES_1D, 43200), RES_1D);
     }
 }

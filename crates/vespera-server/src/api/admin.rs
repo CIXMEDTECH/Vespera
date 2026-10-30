@@ -827,7 +827,7 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if !["first", "keep"].contains(&s.offline_position.as_str()) {
         s.offline_position = "last".into();
     }
-    s.retention = s.retention.normalized();
+    s.retention = std::mem::take(&mut s.retention).normalized();
     Ok(())
 }
 

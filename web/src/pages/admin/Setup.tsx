@@ -6,7 +6,8 @@ import { api, type Retention, type SetupInfo, type StorageCfg } from "../../lib/
 import { useI18n } from "../../lib/i18n";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { Button, Field, Input, Switch, cx, errorText, useToast } from "../../components/ui";
-import { LockedNote, RetentionEditor, StoragePicker, describeStorage, presetOf } from "./StorageForms";
+import { LockedNote, StoragePicker, describeStorage } from "./StorageForms";
+import { BucketFields, METRIC_DEFS, retentionSummary } from "./Retention";
 
 const STEPS = [
   { title: "Welcome", icon: Sparkles },
@@ -77,8 +78,6 @@ export default function Setup({ info }: { info: SetupInfo }) {
     }
   };
 
-  const preset = presetOf(retention);
-
   return (
     <div className="flex min-h-screen flex-col">
       <header className="flex h-14 items-center gap-2.5 px-4 sm:px-6">
@@ -141,7 +140,23 @@ export default function Setup({ info }: { info: SetupInfo }) {
                   </StepBody>
                 ) : step === 2 ? (
                   <StepBody title={t("How long to keep history?")} sub={t("Older data is removed automatically. Longer retention needs more disk space.")}>
-                    <RetentionEditor value={retention} onChange={setRetention} />
+                    <BucketFields value={retention} onChange={setRetention} />
+                    <Field
+                      label={t("Daily data of every metric (days)")}
+                      hint={t("Each metric can be set on its own later under System → Database. 0 stops keeping daily data.")}
+                    >
+                      <Input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        value={Math.max(...METRIC_DEFS.map((m) => retention.metric_days[m.key] ?? 0))}
+                        onChange={(e) => {
+                          const d = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          setRetention({ ...retention, metric_days: Object.fromEntries(METRIC_DEFS.map((m) => [m.key, d])) });
+                        }}
+                        className="w-32 font-mono"
+                      />
+                    </Field>
                   </StepBody>
                 ) : step === 3 ? (
                   <StepBody title={t("Your site")}>
@@ -163,7 +178,7 @@ export default function Setup({ info }: { info: SetupInfo }) {
                       <Summary k={t("Monitoring data")} v={describeStorage(info.locked ? info.storage : storage)} onEdit={() => go(1)} mono />
                       <Summary
                         k={t("Data retention")}
-                        v={preset ? t(preset.label) : t("Custom")}
+                        v={retentionSummary(retention, t)}
                         onEdit={() => go(2)}
                       />
                       <Summary k={t("Site name")} v={siteName} onEdit={() => go(3)} />

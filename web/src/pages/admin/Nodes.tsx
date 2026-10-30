@@ -32,7 +32,7 @@ import {
   useToast,
 } from "../../components/ui";
 import { RegionFlag } from "../../components/RegionFlag";
-import { useLongPressReorder } from "../../components/home/reorder";
+import { useDragReorder } from "../../components/reorder";
 import { PageHeader } from "./AdminLayout";
 
 const GB = 1024 ** 3;
@@ -67,7 +67,7 @@ export default function Nodes() {
       qc.invalidateQueries({ queryKey: ["admin-nodes"] });
     }
   };
-  const drag = useLongPressReorder({ ids: (nodes.data ?? []).map((n) => n.uuid), enabled: (nodes.data?.length ?? 0) > 1, onCommit: saveOrder });
+  const drag = useDragReorder({ ids: (nodes.data ?? []).map((n) => n.uuid), enabled: (nodes.data?.length ?? 0) > 1, onCommit: saveOrder });
   const rows = drag.order ? drag.order.flatMap((u) => nodes.data?.find((n) => n.uuid === u) ?? []) : (nodes.data ?? []);
 
   const refreshSoon = () => {
@@ -159,7 +159,7 @@ export default function Nodes() {
                     key={n.id}
                     layout="position"
                     transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                    {...drag.bind(n.uuid)}
+                    {...drag.item(n.uuid)}
                     className={cx("border-b border-line last:border-0", drag.dragging === n.uuid && "relative z-10 bg-panel-2 shadow-lg")}
                   >
                     <td className="py-3 pl-2 align-middle">

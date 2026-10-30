@@ -201,7 +201,7 @@ async fn serve(cfg: Config) -> Result<()> {
     ingest::spawn_flusher(st.clone());
     {
         let st = st.clone();
-        db::compact::spawn(db.clone(), mon.clone(), move || st.settings().retention);
+        db::compact::spawn(db.clone(), mon.clone(), move || st.settings().retention.clone());
     }
     {
         let hub = hub.clone();

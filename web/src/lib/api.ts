@@ -252,17 +252,17 @@ export interface ThemeList {
 export interface MetricSeries {
   res: number;
   ts: number[];
-  cpu: number[];
-  cpu_max: number[];
-  mem: number[];
-  swap: number[];
-  disk: number[];
-  net_rx: number[];
-  net_tx: number[];
-  load1: number[];
-  tcp: number[];
-  udp: number[];
-  procs: number[];
+  cpu: (number | null)[];
+  cpu_max: (number | null)[];
+  mem: (number | null)[];
+  swap: (number | null)[];
+  disk: (number | null)[];
+  net_rx: (number | null)[];
+  net_tx: (number | null)[];
+  load1: (number | null)[];
+  tcp: (number | null)[];
+  udp: (number | null)[];
+  procs: (number | null)[];
 }
 
 export interface PingResponse {
@@ -365,16 +365,14 @@ export interface Settings {
 }
 
 /** Days each kind of data is kept. */
-/** Days each kind of data is kept; 0 turns a rollup tier off. */
+/** How long monitoring data is kept. */
 export interface Retention {
-  metrics_1m: number;
-  metrics_5m: number;
-  metrics_15m: number;
-  metrics_1h: number;
-  metrics_1d: number;
-  ping_raw: number;
-  ping_15m: number;
-  ping_hourly: number;
+  /** Minutes 1-minute buckets (and raw latency probes) are kept. */
+  bucket_1m_minutes: number;
+  bucket_5m_minutes: number;
+  bucket_1h_hours: number;
+  /** Days the daily buckets of each metric are kept; 0 stops keeping it. */
+  metric_days: Record<string, number>;
   ssh: number;
   traffic: number;
   audit: number;

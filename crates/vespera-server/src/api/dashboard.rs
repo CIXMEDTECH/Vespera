@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::auth::AdminUser;
-use crate::db::compact::RES_1M;
+use crate::db::compact::{RES_1H, RES_1M, RES_5M};
 use crate::db::now;
 use crate::error::ApiResult;
 use crate::state::St;
@@ -168,13 +168,15 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
         .collect();
     expiring.sort_by_key(|v| v["expired_at"].as_i64());
 
-    // Per-node averages over the last day.
-    let per_node: Vec<NodeDay> = sqlx::query_as(
+    // Per-node averages over the last day, from the finest buckets still covering it.
+    let keep = &st.settings().retention;
+    let res = [RES_1M, RES_5M].into_iter().find(|&r| keep.bucket_secs(r) >= DAY).unwrap_or(RES_1H);
+    let per_node: Vec<NodeDay> = sqlx::query_as(&format!(
         "SELECT node_id, CAST(AVG(cpu) AS DOUBLE PRECISION), CAST(MAX(cpu_max) AS DOUBLE PRECISION), \
-         CAST(AVG(mem) AS DOUBLE PRECISION), CAST(SUM(net_rx) AS DOUBLE PRECISION) * 60, \
-         CAST(SUM(net_tx) AS DOUBLE PRECISION) * 60 FROM metrics WHERE res = $1 AND ts >= $2 GROUP BY node_id",
-    )
-    .bind(RES_1M)
+         CAST(AVG(mem) AS DOUBLE PRECISION), CAST(SUM(net_rx) AS DOUBLE PRECISION) * {res}, \
+         CAST(SUM(net_tx) AS DOUBLE PRECISION) * {res} FROM metrics WHERE res = $1 AND ts >= $2 GROUP BY node_id"
+    ))
+    .bind(res)
     .bind(since)
     .fetch_all(&mon.pool)
     .await?;
@@ -198,14 +200,14 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
          (SELECT (ts / $1) * $1 AS b, node_id, AVG(net_rx) AS rx, AVG(net_tx) AS tx FROM metrics \
           WHERE res = $2 AND ts >= $3 GROUP BY b, node_id) per_node GROUP BY b ORDER BY b",
     )
-    .bind(BUCKET)
-    .bind(RES_1M)
+    .bind(BUCKET.max(res))
+    .bind(res)
     .bind(since)
     .fetch_all(&mon.pool)
     .await?;
     let (rx24, tx24) = per_node.iter().fold((0.0, 0.0), |(a, b), r| (a + r.4, b + r.5));
     let traffic = json!({
-        "bucket": BUCKET,
+        "bucket": BUCKET.max(res),
         "ts": series.iter().map(|r| r.0).collect::<Vec<_>>(),
         "rx": series.iter().map(|r| r.1.round() as i64).collect::<Vec<_>>(),
         "tx": series.iter().map(|r| r.2.round() as i64).collect::<Vec<_>>(),
