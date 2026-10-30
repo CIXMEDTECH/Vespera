@@ -821,6 +821,9 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     s.home_cards.dedup();
     let mut seen = std::collections::HashSet::new();
     s.card_metrics.retain(|c| crate::state::CARD_METRICS.contains(&c.as_str()) && seen.insert(c.clone()));
+    if !["mem", "disk", "net", "load"].contains(&s.card_spark.as_str()) {
+        s.card_spark = "cpu".into();
+    }
     if !["first", "keep"].contains(&s.offline_position.as_str()) {
         s.offline_position = "last".into();
     }

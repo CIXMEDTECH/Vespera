@@ -74,6 +74,8 @@ pub struct Settings {
     pub card_ping_chart: bool,
     /// What the built-in theme's node cards show (see [`CARD_METRICS`]).
     pub card_metrics: Vec<String>,
+    /// What the trend line on node cards plots: `cpu`, `mem`, `disk`, `net` or `load`.
+    pub card_spark: String,
     /// Push agent releases to nodes automatically.
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
@@ -117,6 +119,7 @@ impl Default for Settings {
             offline_position: "last".into(),
             card_ping_chart: true,
             card_metrics: CARD_METRICS_DEFAULT.iter().map(|s| s.to_string()).collect(),
+            card_spark: "cpu".into(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
             active_theme: "default".into(),

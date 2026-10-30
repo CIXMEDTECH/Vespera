@@ -139,18 +139,24 @@ export default function NodeGlobe({
   const total = nodes.length;
   const located = regions.reduce((s, r) => s + r.total, 0);
   return (
-    <div className="aurora-globe grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="aurora-glass relative flex items-center justify-center overflow-hidden rounded-2xl p-3">
-        <div className="absolute top-3 left-3 z-10 flex gap-1.5 text-[11px] font-medium">
-          <span className="aurora-chip">
-            <span className="size-1.5 rounded-full bg-ok" />
-            {regions.reduce((s, r) => s + r.online, 0)} {t("Online")}
-          </span>
-          {located < total && <span className="aurora-chip text-faint">{t("{n} without location", { n: total - located })}</span>}
-        </div>
+    <div className="aurora-globe aurora-glass flex h-full flex-col rounded-2xl p-3">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium">
+        <span className="aurora-chip">
+          <span className="size-1.5 rounded-full bg-ok" />
+          {regions.reduce((s, r) => s + r.online, 0)} {t("Online")}
+        </span>
+        {located < total && <span className="aurora-chip text-faint">{t("{n} without location", { n: total - located })}</span>}
+        {region && (
+          <button type="button" onClick={() => onRegion(null)} className="ml-auto inline-flex items-center gap-0.5 text-muted hover:text-fg">
+            <X className="size-3" />
+            {t("Clear")}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-1 items-center justify-center py-1">
         <canvas
           ref={canvas}
-          className="aspect-square w-full max-w-[520px] cursor-grab opacity-0 transition-opacity duration-700 active:cursor-grabbing"
+          className="aspect-square w-full max-w-[220px] cursor-grab opacity-0 transition-opacity duration-700 active:cursor-grabbing"
           style={{ touchAction: "pan-y" }}
           onPointerDown={(e) => {
             drag.current = { x: e.clientX, y: e.clientY, phi: angles.current.phi, theta: angles.current.theta };
@@ -167,36 +173,27 @@ export default function NodeGlobe({
           onPointerCancel={() => (drag.current = null)}
         />
       </div>
-      <div className="aurora-glass flex max-h-[560px] min-h-0 flex-col rounded-2xl p-3">
-        <div className="mb-2 flex items-center justify-between px-1 text-xs font-medium text-muted">
-          <span>
-            {t("Regions")} · {regions.length}
-          </span>
-          {region && (
-            <button type="button" onClick={() => onRegion(null)} className="inline-flex items-center gap-0.5 hover:text-fg">
-              <X className="size-3" />
-              {t("Clear")}
-            </button>
-          )}
-        </div>
-        <div className="-mx-1 min-h-0 flex-1 space-y-1 overflow-y-auto px-1">
+      {regions.length > 0 ? (
+        <div className="flex max-h-[60px] flex-wrap gap-1 overflow-y-auto">
           {regions.map((r) => (
             <button
               key={r.code}
               type="button"
+              title={countryName(r.code, lang)}
               onClick={() => onRegion(region === r.code ? null : r.code)}
-              className={cx("aurora-region flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors", region === r.code && "aurora-region-on")}
+              className={cx("aurora-region inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors", region === r.code && "aurora-region-on")}
             >
               <RegionFlag code={r.code} />
-              <span className="min-w-0 flex-1 truncate">{countryName(r.code, lang)}</span>
-              <span className="num text-faint">
-                <span className={r.online ? "text-ok" : "text-bad"}>{r.online}</span> / {r.total}
+              <span className="num">
+                <span className={r.online ? "text-ok" : "text-bad"}>{r.online}</span>
+                <span className="text-faint">/{r.total}</span>
               </span>
             </button>
           ))}
-          {!regions.length && <p className="px-1 py-6 text-center text-xs text-faint">{t("No node has a known location yet.")}</p>}
         </div>
-      </div>
+      ) : (
+        <p className="text-center text-[11px] text-faint">{t("No node has a known location yet.")}</p>
+      )}
     </div>
   );
 }

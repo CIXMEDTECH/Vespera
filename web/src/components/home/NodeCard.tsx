@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { ArrowDown, ArrowUp, Clock3, Cpu, Loader2, TrendingUp } from "lucide-react";
-import { CARD_BARS, CARD_METRICS_DEFAULT, CARD_ROWS, type CardMetric, type PublicNode } from "../../lib/api";
+import { CARD_BARS, CARD_METRICS_DEFAULT, CARD_ROWS, type CardMetric, type CardSpark, type PublicNode } from "../../lib/api";
 import { bytes, date, duration, levelColor, pct, speed, trafficUsed } from "../../lib/format";
 import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -17,7 +17,7 @@ export const CARD_METRIC_LABELS: Record<CardMetric, string> = {
   mem: "Memory",
   disk: "Disk",
   swap: "Swap",
-  spark: "CPU trend",
+  spark: "Trend line",
   net: "Network",
   traffic: "Traffic",
   load: "Load",
@@ -25,6 +25,43 @@ export const CARD_METRIC_LABELS: Record<CardMetric, string> = {
   conns: "Connections",
   procs: "Processes",
 };
+
+/** English labels of what the trend line can plot. */
+export const CARD_SPARK_LABELS: Record<CardSpark, string> = {
+  cpu: "CPU",
+  mem: "Memory",
+  disk: "Disk",
+  net: "Network",
+  load: "Load",
+};
+
+/** Recent values of the chosen metric, from the live feed. */
+function Trend({ history, kind }: { history?: History; kind: CardSpark }) {
+  const { t } = useI18n();
+  const h = history ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
+  const label = (
+    <span className="pointer-events-none absolute top-0 left-1 text-[10px] leading-none text-faint">{t(CARD_SPARK_LABELS[kind])}</span>
+  );
+  if (kind === "net") {
+    const max = Math.max(...h.rx, ...h.tx, 1);
+    return (
+      <div className="relative">
+        {label}
+        <div className="absolute inset-0">
+          <Sparkline values={h.tx} color="var(--info)" height={24} max={max} />
+        </div>
+        <Sparkline values={h.rx} color="var(--ok)" height={24} max={max} />
+      </div>
+    );
+  }
+  const values = { cpu: h.cpu, mem: h.mem, disk: h.disk, load: h.load }[kind];
+  return (
+    <div className="relative">
+      {label}
+      <Sparkline values={values} color="var(--accent)" height={24} max={kind === "load" ? undefined : 100} />
+    </div>
+  );
+}
 
 /** Traffic to show for a node: the current period when visible, else the since-boot counters. */
 export function nodeTraffic(node: PublicNode, live?: LiveNode) {
@@ -140,6 +177,7 @@ export function NodeCard({
   history,
   status,
   metrics = CARD_METRICS_DEFAULT,
+  spark = "cpu",
   onPing,
 }: {
   node: PublicNode;
@@ -148,6 +186,8 @@ export function NodeCard({
   status: NodeStatus;
   /** Items to show; see the card settings under Appearance. */
   metrics?: CardMetric[];
+  /** What the trend line plots. */
+  spark?: CardSpark;
   /** Opens the latency chart; no button when absent. */
   onPing?: () => void;
 }) {
@@ -226,7 +266,7 @@ export function NodeCard({
           )}
           {show.has("spark") && (
             <div className="mt-2 -mx-1">
-              <Sparkline values={history?.cpu ?? []} color="var(--accent)" height={24} max={100} />
+              <Trend history={history} kind={spark} />
             </div>
           )}
           {rows.length > 0 && (

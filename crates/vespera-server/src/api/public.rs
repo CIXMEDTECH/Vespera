@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{ClientIp, session_user};
 use crate::consts;
-use crate::db::compact::{RES_1H, RES_1M, RES_15M, Retention};
+use crate::db::compact::{METRIC_RES, RES_1H, RES_15M, Retention, pick_res};
 use crate::db::models::Node;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
@@ -32,13 +32,14 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "offline_position": s.offline_position,
         "card_ping_chart": s.card_ping_chart,
         "card_metrics": s.card_metrics,
+        "card_spark": s.card_spark,
         "theme": s.active_theme,
         "color_mode": s.color_mode,
         "bg_light": s.bg_light,
         "bg_dark": s.bg_dark,
         "bg_blur": s.bg_blur,
         "bg_overlay": s.bg_overlay,
-        "history_days": s.retention.metrics_1m.max(s.retention.metrics_15m).max(s.retention.metrics_1h),
+        "history_days": s.retention.metrics_days(),
     }))
 }
 
@@ -199,20 +200,16 @@ pub struct RangeQuery {
 
 /// (seconds back, source resolution, bucket size)
 fn metric_range(r: &str, keep: &Retention) -> (i64, i64, i64) {
-    let (back, mut res, bucket) = match r {
-        "6h" => (6 * 3600, RES_1M, 60),
-        "24h" => (86400, RES_1M, 120),
-        "7d" => (7 * 86400, RES_15M, 900),
-        "30d" => (30 * 86400, RES_15M, 3600),
-        "1y" => (365 * 86400, RES_1H, 43200),
-        _ => (3600, RES_1M, 60),
+    let (back, bucket) = match r {
+        "6h" => (6 * 3600, 60),
+        "24h" => (86400, 120),
+        "7d" => (7 * 86400, 900),
+        "30d" => (30 * 86400, 3600),
+        "1y" => (365 * 86400, 43200),
+        _ => (3600, 60),
     };
-    // Fall back to a coarser resolution when the finer one is not kept that long.
-    for coarser in [RES_15M, RES_1H] {
-        if res < coarser && keep.metrics_secs(res) < back {
-            res = coarser;
-        }
-    }
+    let kept: Vec<(i64, i64)> = METRIC_RES.iter().map(|&res| (res, keep.metrics_secs(res))).collect();
+    let res = pick_res(&kept, back, bucket);
     (back, res, bucket.max(res))
 }
 
@@ -315,6 +312,18 @@ pub struct PingResponse {
     series: BTreeMap<i64, PingSeries>,
 }
 
+/// (seconds back, bucket size) of a latency chart range.
+fn ping_range(r: &str) -> (i64, i64) {
+    match r {
+        "6h" => (6 * 3600, 300),
+        "24h" => (86400, 600),
+        "7d" => (7 * 86400, 3600),
+        "30d" => (30 * 86400, 3600),
+        "1y" => (365 * 86400, 43200),
+        _ => (3600, 60),
+    }
+}
+
 pub async fn ping(
     State(st): State<St>,
     headers: HeaderMap,
@@ -330,33 +339,27 @@ pub async fn ping(
         .filter(|t| t.applies_to(node.id))
         .map(|t| PingTaskInfo { id: t.id, name: t.name.clone(), kind: t.kind.clone(), interval_s: t.interval_s })
         .collect();
-    let (back, bucket, hourly) = match q.range.as_str() {
-        "6h" => (6 * 3600, 300, false),
-        "24h" => (86400, 600, false),
-        "7d" => (7 * 86400, 3600, false),
-        "30d" => (30 * 86400, 3600, true),
-        "1y" => (365 * 86400, 43200, true),
-        _ => (3600, 60, false),
-    };
+    let (back, bucket) = ping_range(&q.range);
+    let keep = st.settings().retention;
+    let kept: Vec<(i64, i64)> = [0, RES_15M, RES_1H].iter().map(|&res| (res, keep.ping_secs(res))).collect();
+    let res = pick_res(&kept, back, bucket);
+    let bucket = bucket.max(res);
     let since = now() - back;
     // (task, bucket, avg_us, ok, total)
-    let rows: Vec<(i64, i64, Option<f64>, i64, i64)> = if hourly {
-        sqlx::query_as(
+    let sql = if res > 0 {
+        let table = if res == RES_15M { "ping_15m" } else { "ping_hourly" };
+        format!(
             "SELECT task_id, (ts / $1) * $1 AS b, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), \
-             CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM ping_hourly WHERE node_id = $2 AND ts >= $3 \
-             GROUP BY task_id, b ORDER BY b",
+             CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM {table} WHERE node_id = $2 AND ts >= $3 \
+             GROUP BY task_id, b ORDER BY b"
         )
     } else {
-        sqlx::query_as(
-            "SELECT task_id, (ts / $1) * $1 AS b, CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
-             FROM ping_records WHERE node_id = $2 AND ts >= $3 GROUP BY task_id, b ORDER BY b",
-        )
-    }
-    .bind(bucket)
-    .bind(node.id)
-    .bind(since)
-    .fetch_all(&st.mon().pool)
-    .await?;
+        "SELECT task_id, (ts / $1) * $1 AS b, CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
+         FROM ping_records WHERE node_id = $2 AND ts >= $3 GROUP BY task_id, b ORDER BY b"
+            .to_string()
+    };
+    let rows: Vec<(i64, i64, Option<f64>, i64, i64)> =
+        sqlx::query_as(&sql).bind(bucket).bind(node.id).bind(since).fetch_all(&st.mon().pool).await?;
 
     let mut ts: Vec<i64> = rows.iter().map(|r| r.1).collect();
     ts.sort_unstable();
@@ -378,14 +381,16 @@ pub async fn ping(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::compact::RES_1M;
 
     #[test]
     fn coarser_resolution_when_not_kept() {
         let keep = Retention::default();
         assert_eq!(metric_range("24h", &keep), (86400, RES_1M, 120));
-        let short = Retention { metrics_1m: 1, metrics_15m: 3, ..keep };
+        let short = Retention { metrics_1m: 1, metrics_5m: 0, metrics_15m: 3, ..keep };
         assert_eq!(metric_range("24h", &short), (86400, RES_1M, 120));
         assert_eq!(metric_range("7d", &short), (7 * 86400, RES_1H, 3600));
+        assert_eq!(metric_range("7d", &keep), (7 * 86400, RES_15M, 900));
         let tiny = Retention { metrics_1m: 1, ..keep };
         assert_eq!(metric_range("1y", &tiny).1, RES_1H);
     }

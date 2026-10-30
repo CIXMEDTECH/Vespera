@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ArrowUpCircle, Check, Loader2, Pencil, Plus, RotateCcw, Terminal, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpCircle, Check, GripVertical, Loader2, Pencil, Plus, RotateCcw, Terminal, Trash2 } from "lucide-react";
 import { api, type AdminNode, type AgentReleaseInfo, type TrafficReset } from "../../lib/api";
 import { bytes, date, duration, trafficUsed } from "../../lib/format";
 import { osLabel } from "../../lib/os";
@@ -25,11 +26,13 @@ import {
   Switch,
   Tabs,
   Textarea,
+  cx,
   errorText,
   useConfirm,
   useToast,
 } from "../../components/ui";
 import { RegionFlag } from "../../components/RegionFlag";
+import { useLongPressReorder } from "../../components/home/reorder";
 import { PageHeader } from "./AdminLayout";
 
 const GB = 1024 ** 3;
@@ -46,6 +49,26 @@ export default function Nodes() {
   const [installing, setInstalling] = useState<AdminNode | null>(null);
   const release = useQuery({ queryKey: ["agent-release"], queryFn: () => api.get<AgentReleaseInfo>("/api/admin/agent-release") });
   useEffect(() => live.onMeta(() => qc.invalidateQueries({ queryKey: ["admin-nodes"] })), [qc]);
+
+  // Drag a row by its handle to reorder; saved as weights 1..n (the home page order too).
+  const saveOrder = async (order: string[]) => {
+    const byUuid = new Map((nodes.data ?? []).map((n) => [n.uuid, n]));
+    const next = order.flatMap((u, i) => {
+      const n = byUuid.get(u);
+      return n ? [{ ...n, weight: i + 1 }] : [];
+    });
+    qc.setQueryData(["admin-nodes"], next);
+    try {
+      await api.post("/api/admin/nodes/order", next.map((n) => ({ id: n.id, weight: n.weight })));
+      toast(t("Order saved"));
+      qc.invalidateQueries({ queryKey: ["public-nodes"] });
+    } catch (e) {
+      toast(errorText(e), "bad");
+      qc.invalidateQueries({ queryKey: ["admin-nodes"] });
+    }
+  };
+  const drag = useLongPressReorder({ ids: (nodes.data ?? []).map((n) => n.uuid), enabled: (nodes.data?.length ?? 0) > 1, onCommit: saveOrder });
+  const rows = drag.order ? drag.order.flatMap((u) => nodes.data?.find((n) => n.uuid === u) ?? []) : (nodes.data ?? []);
 
   const refreshSoon = () => {
     qc.invalidateQueries({ queryKey: ["admin-nodes"] });
@@ -116,7 +139,8 @@ export default function Nodes() {
           <table className="w-full text-sm md:min-w-[760px]">
             <thead>
               <tr className="border-b border-line text-left text-xs text-muted">
-                <th className="px-4 py-2.5 font-medium">{t("Name")}</th>
+                <th className="w-8 py-2.5 pl-2" aria-label={t("Order")} />
+                <th className="px-2 py-2.5 font-medium">{t("Name")}</th>
                 <th className="px-3 py-2.5 font-medium">{t("Status")}</th>
                 <th className="hidden px-3 py-2.5 font-medium md:table-cell">IP</th>
                 <th className="hidden px-3 py-2.5 font-medium md:table-cell">{t("System")}</th>
@@ -126,13 +150,28 @@ export default function Nodes() {
               </tr>
             </thead>
             <tbody>
-              {nodes.data.map((n) => {
+              {rows.map((n) => {
                 const l = lv.nodes[n.uuid];
                 const online = l?.online ?? n.online;
                 const used = trafficUsed(n.traffic_limit_type, l?.cycle_rx ?? n.cycle_rx, l?.cycle_tx ?? n.cycle_tx);
                 return (
-                  <tr key={n.id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-3">
+                  <motion.tr
+                    key={n.id}
+                    layout="position"
+                    transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                    {...drag.bind(n.uuid)}
+                    className={cx("border-b border-line last:border-0", drag.dragging === n.uuid && "relative z-10 bg-panel-2 shadow-lg")}
+                  >
+                    <td className="py-3 pl-2 align-middle">
+                      <span
+                        {...drag.handle(n.uuid)}
+                        title={t("Drag to reorder")}
+                        className="inline-flex size-7 items-center justify-center rounded-md text-faint hover:bg-panel-2 hover:text-fg"
+                      >
+                        <GripVertical className="size-4" />
+                      </span>
+                    </td>
+                    <td className="px-2 py-3">
                       <div className="flex items-center gap-2">
                         <RegionFlag code={n.region} />
                         <span className="font-medium">{n.name}</span>
@@ -201,7 +240,7 @@ export default function Nodes() {
                         </IconButton>
                       </div>
                     </td>
-                  </tr>
+                  </motion.tr>
                 );
               })}
             </tbody>

@@ -56,6 +56,7 @@ export interface SiteInfo {
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
   card_metrics: CardMetric[];
+  card_spark: CardSpark;
   theme: string;
   color_mode: ColorMode;
   bg_light: string;
@@ -164,11 +165,14 @@ export interface AgentReleaseInfo {
 export type HomeCard = "time" | "online" | "regions" | "traffic" | "speed";
 export const HOME_CARDS: HomeCard[] = ["time", "online", "regions", "traffic", "speed"];
 
-/** What a node card can show, in display order: usage bars, the CPU sparkline, then detail rows. */
+/** What a node card can show, in display order: usage bars, the trend line, then detail rows. */
 export const CARD_BARS = ["cpu", "mem", "disk", "swap"] as const;
 export const CARD_ROWS = ["net", "traffic", "load", "uptime", "conns", "procs"] as const;
 export type CardMetric = (typeof CARD_BARS)[number] | "spark" | (typeof CARD_ROWS)[number];
 export const CARD_METRICS_DEFAULT: CardMetric[] = ["cpu", "mem", "disk", "spark", "net", "traffic", "load", "uptime"];
+/** What the trend line on a node card plots. */
+export const CARD_SPARKS = ["cpu", "mem", "disk", "net", "load"] as const;
+export type CardSpark = (typeof CARD_SPARKS)[number];
 
 export type TrafficReset = "none" | "monthly" | "days";
 
@@ -353,6 +357,7 @@ export interface Settings {
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
   card_metrics: CardMetric[];
+  card_spark: CardSpark;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
   active_theme: string;
@@ -360,11 +365,15 @@ export interface Settings {
 }
 
 /** Days each kind of data is kept. */
+/** Days each kind of data is kept; 0 turns a rollup tier off. */
 export interface Retention {
   metrics_1m: number;
+  metrics_5m: number;
   metrics_15m: number;
   metrics_1h: number;
+  metrics_1d: number;
   ping_raw: number;
+  ping_15m: number;
   ping_hourly: number;
   ssh: number;
   traffic: number;

@@ -70,6 +70,12 @@ pub const MON_TABLES: &[TableSpec] = &[
         serial: false,
     },
     TableSpec {
+        name: "ping_15m",
+        cols: &[("node_id", I64), ("task_id", I64), ("ts", I64), ("avg_us", OptF64), ("ok", I64), ("total", I64)],
+        key: &["node_id", "task_id", "ts"],
+        serial: false,
+    },
+    TableSpec {
         name: "ping_hourly",
         cols: &[("node_id", I64), ("task_id", I64), ("ts", I64), ("avg_us", OptF64), ("ok", I64), ("total", I64)],
         key: &["node_id", "task_id", "ts"],

@@ -28,7 +28,9 @@ import {
   Input,
   Modal,
   Select,
+  Switch,
   Tabs,
+  Textarea,
   cx,
   errorText,
   useConfirm,
@@ -43,33 +45,98 @@ export const RETENTION_PRESETS: { id: string; label: string; hint: string; value
   {
     id: "light",
     label: "Light",
-    hint: "Smallest database: 1 day of minute data, 90 days of hourly data.",
-    value: { metrics_1m: 1, metrics_15m: 7, metrics_1h: 90, ping_raw: 3, ping_hourly: 90, ssh: 30, traffic: 400, audit: 90 },
+    hint: "Smallest database: 1 day of minute data, 90 days of hourly data, 2 years of daily data.",
+    value: {
+      metrics_1m: 1,
+      metrics_5m: 3,
+      metrics_15m: 7,
+      metrics_1h: 90,
+      metrics_1d: 730,
+      ping_raw: 3,
+      ping_15m: 7,
+      ping_hourly: 90,
+      ssh: 30,
+      traffic: 400,
+      audit: 90,
+    },
   },
   {
     id: "standard",
     label: "Standard",
-    hint: "2 days of minute data, a month of 15-minute data, 400 days of hourly data.",
-    value: { metrics_1m: 2, metrics_15m: 31, metrics_1h: 400, ping_raw: 7, ping_hourly: 400, ssh: 180, traffic: 800, audit: 180 },
+    hint: "2 days of minute data, a week of 5-minute data, a month of 15-minute data, 400 days of hourly data, 5 years of daily data.",
+    value: {
+      metrics_1m: 2,
+      metrics_5m: 7,
+      metrics_15m: 31,
+      metrics_1h: 400,
+      metrics_1d: 1825,
+      ping_raw: 7,
+      ping_15m: 31,
+      ping_hourly: 400,
+      ssh: 180,
+      traffic: 800,
+      audit: 180,
+    },
   },
   {
     id: "long",
     label: "Long-term",
-    hint: "A week of minute data, 3 months of 15-minute data, 2 years of hourly data.",
-    value: { metrics_1m: 7, metrics_15m: 90, metrics_1h: 730, ping_raw: 14, ping_hourly: 730, ssh: 365, traffic: 1100, audit: 365 },
+    hint: "A week of minute data, a month of 5-minute data, 3 months of 15-minute data, 2 years of hourly data, 10 years of daily data.",
+    value: {
+      metrics_1m: 7,
+      metrics_5m: 30,
+      metrics_15m: 90,
+      metrics_1h: 730,
+      metrics_1d: 3650,
+      ping_raw: 14,
+      ping_15m: 90,
+      ping_hourly: 730,
+      ssh: 365,
+      traffic: 1100,
+      audit: 365,
+    },
   },
 ];
 
-const RETENTION_FIELDS: { key: keyof Retention; label: string; max: number; min?: number }[] = [
-  { key: "metrics_1m", label: "CPU / memory / network, per minute", max: 30 },
-  { key: "metrics_15m", label: "CPU / memory / network, per 15 minutes", max: 365 },
-  { key: "metrics_1h", label: "CPU / memory / network, per hour", max: 3650 },
-  { key: "ping_raw", label: "Latency, every probe", max: 90 },
-  { key: "ping_hourly", label: "Latency, hourly averages", max: 3650 },
-  { key: "ssh", label: "SSH logins and failed attempts", max: 3650 },
-  { key: "traffic", label: "Daily traffic totals", max: 3650, min: 62 },
-  { key: "audit", label: "Audit log", max: 3650 },
+interface RetentionField {
+  key: keyof Retention;
+  label: string;
+  max: number;
+  min?: number;
+  /** A rollup tier that can be turned off (kept 0 days). */
+  optional?: boolean;
+}
+
+const RETENTION_GROUPS: { title: string; fields: RetentionField[] }[] = [
+  {
+    title: "CPU / memory / network",
+    fields: [
+      { key: "metrics_1m", label: "Per minute", max: 30 },
+      { key: "metrics_5m", label: "Per 5 minutes", max: 90, optional: true },
+      { key: "metrics_15m", label: "Per 15 minutes", max: 365, optional: true },
+      { key: "metrics_1h", label: "Per hour", max: 3650, optional: true },
+      { key: "metrics_1d", label: "Per day", max: 3650, optional: true },
+    ],
+  },
+  {
+    title: "Latency",
+    fields: [
+      { key: "ping_raw", label: "Every probe", max: 90 },
+      { key: "ping_15m", label: "15-minute averages", max: 365, optional: true },
+      { key: "ping_hourly", label: "Hourly averages", max: 3650, optional: true },
+    ],
+  },
+  {
+    title: "Other",
+    fields: [
+      { key: "ssh", label: "SSH logins and failed attempts", max: 3650 },
+      { key: "traffic", label: "Daily traffic totals", max: 3650, min: 62 },
+      { key: "audit", label: "Audit log", max: 3650 },
+    ],
+  },
 ];
+
+const RETENTION_FIELDS = RETENTION_GROUPS.flatMap((g) => g.fields);
 
 const same = (a: Retention, b: Retention) => RETENTION_FIELDS.every((f) => a[f.key] === b[f.key]);
 
@@ -82,6 +149,7 @@ export function RetentionEditor({ value, onChange }: { value: Retention; onChang
   const { t } = useI18n();
   const preset = presetOf(value);
   const [custom, setCustom] = useState(!preset);
+  const fallback = RETENTION_PRESETS[1].value;
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">
@@ -110,23 +178,44 @@ export function RetentionEditor({ value, onChange }: { value: Retention; onChang
             transition={{ duration: 0.2 }}
             className="overflow-hidden"
           >
-            <div className="grid gap-x-4 gap-y-2.5 pt-1 sm:grid-cols-2">
-              {RETENTION_FIELDS.map((f) => (
-                <label key={f.key} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-muted">{t(f.label)}</span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    <Input
-                      type="number"
-                      min={f.min ?? 1}
-                      max={f.max}
-                      value={value[f.key]}
-                      onChange={(e) => onChange({ ...value, [f.key]: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
-                      className="h-8 w-20 text-right font-mono text-xs"
-                    />
-                    <span className="w-4 text-faint">{t("d")}</span>
-                  </span>
-                </label>
+            <div className="space-y-4 pt-1">
+              {RETENTION_GROUPS.map((g) => (
+                <div key={g.title}>
+                  <div className="mb-2 text-xs font-medium text-fg">{t(g.title)}</div>
+                  <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
+                    {g.fields.map((f) => {
+                      const off = f.optional && value[f.key] === 0;
+                      return (
+                        <div key={f.key} className="flex items-center justify-between gap-3 text-xs">
+                          <span className={cx("text-muted", off && "line-through opacity-60")}>{t(f.label)}</span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {f.optional && (
+                              <Switch
+                                checked={!off}
+                                onChange={(on) => onChange({ ...value, [f.key]: on ? fallback[f.key] : 0 })}
+                              />
+                            )}
+                            <Input
+                              type="number"
+                              min={f.min ?? 1}
+                              max={f.max}
+                              disabled={off}
+                              value={off ? "" : value[f.key]}
+                              placeholder={t("Off")}
+                              onChange={(e) => onChange({ ...value, [f.key]: Math.max(f.optional ? 0 : 1, Math.floor(Number(e.target.value) || 0)) })}
+                              className="h-8 w-20 text-right font-mono text-xs"
+                            />
+                            <span className="w-4 text-faint">{t("d")}</span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
+              <p className="text-xs text-faint">
+                {t("Charts read the coarsest kept resolution that still covers their time range. Daily data is built from the coarsest resolution kept for at least 2 days.")}
+              </p>
             </div>
           </motion.div>
         )}
@@ -475,16 +564,57 @@ function PgForm({ url, onChange }: { url: string; onChange: (url: string) => voi
   );
 }
 
+/** Image choices for the Docker setup; the first is the default. */
+const PG_IMAGES = [
+  { value: "postgres:17", label: "postgres:17 (stable, recommended)" },
+  { value: "postgres:18", label: "postgres:18" },
+  { value: "postgres:17-alpine", label: "postgres:17-alpine (smaller image)" },
+  { value: "postgres:16", label: "postgres:16" },
+];
+
+/** Where the image keeps its data: PostgreSQL 18+ images expect the parent directory to be mounted. */
+function pgDataPath(image: string): string {
+  const major = Number(/:(\d+)/.exec(image)?.[1] ?? 0);
+  return major >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
+}
+
+/** Credentials and port as written in an (edited) compose file or docker run command. */
+function pgFromConfig(text: string): Partial<PgParts> {
+  const env = (k: string) => new RegExp(`POSTGRES_${k}\\s*[:=]\\s*["']?([^"'\\s\\\\]+)`).exec(text)?.[1];
+  const out: Partial<PgParts> = {};
+  const user = env("USER");
+  const password = env("PASSWORD");
+  const database = env("DB");
+  const port = /-p\s+(?:[\d.]+:)?(\d+):5432/.exec(text)?.[1];
+  if (user) out.user = user;
+  if (password) out.password = password;
+  if (database) out.database = database;
+  if (port) out.port = port;
+  return out;
+}
+
 function PgDocker({ onChange }: { onChange: (url: string) => void }) {
   const { t } = useI18n();
-  const [password, setPassword] = useState(() => randomPassword());
   const [mode, setMode] = useState<"compose" | "run">("compose");
+  const [preset, setPreset] = useState(PG_IMAGES[0].value);
+  const [customImage, setCustomImage] = useState("");
+  const [user, setUser] = useState("vespera");
+  const [database, setDatabase] = useState("vespera");
+  const [password, setPassword] = useState(() => randomPassword());
+  const [dir, setDir] = useState("./postgres");
+  const [volume, setVolume] = useState("vespera-pg");
+  const [container, setContainer] = useState("vespera-postgres");
   const [host, setHost] = useState("127.0.0.1");
-  const url =
-    mode === "compose"
-      ? buildPgUrl({ ...PG_DEFAULTS, host: "postgres", password, sslmode: "disable" })
-      : buildPgUrl({ ...PG_DEFAULTS, host, password, sslmode: "disable" });
-  useEffect(() => onChange(url), [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [port, setPort] = useState("5432");
+  /** The config as edited by hand; null while it follows the fields. */
+  const [edited, setEdited] = useState<string | null>(null);
+  const image = preset === "custom" ? customImage.trim() || "postgres:17" : preset;
+  const data = pgDataPath(image);
+  const field = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setEdited(null);
+  };
+
   const compose = `services:
   vespera:
     # ... keep your existing settings, and add:
@@ -493,56 +623,129 @@ function PgDocker({ onChange }: { onChange: (url: string) => void }) {
         condition: service_healthy
 
   postgres:
-    image: postgres:17-alpine
-    container_name: vespera-postgres
+    image: ${image}
+    container_name: ${container}
     restart: unless-stopped
     environment:
-      POSTGRES_USER: vespera
+      POSTGRES_USER: ${user}
       POSTGRES_PASSWORD: ${password}
-      POSTGRES_DB: vespera
+      POSTGRES_DB: ${database}
     volumes:
-      - ./postgres:/var/lib/postgresql/data
+      - ${dir}:${data}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vespera"]
+      test: ["CMD-SHELL", "pg_isready -U ${user} -d ${database}"]
       interval: 5s
       timeout: 5s
       retries: 10`;
-  const run = `docker run -d --name vespera-postgres --restart unless-stopped \\
-  -e POSTGRES_USER=vespera -e POSTGRES_PASSWORD=${password} -e POSTGRES_DB=vespera \\
-  -p ${host === "127.0.0.1" ? "127.0.0.1:" : ""}5432:5432 -v vespera-pg:/var/lib/postgresql/data \\
-  postgres:17-alpine`;
+  const run = `docker run -d --name ${container} --restart unless-stopped \\
+  -e POSTGRES_USER=${user} -e POSTGRES_PASSWORD=${password} -e POSTGRES_DB=${database} \\
+  -p ${host === "127.0.0.1" ? "127.0.0.1:" : ""}${port}:5432 -v ${volume}:${data} \\
+  ${image}`;
+  const generated = mode === "compose" ? compose : run;
+  const text = edited ?? generated;
+
+  const parts: PgParts = {
+    ...PG_DEFAULTS,
+    user,
+    password,
+    database,
+    host: mode === "compose" ? "postgres" : host,
+    port: mode === "compose" ? "5432" : port,
+    sslmode: "disable",
+    ...(edited ? pgFromConfig(edited) : {}),
+  };
+  if (mode === "compose") parts.port = "5432";
+  const url = buildPgUrl(parts);
+  useEffect(() => onChange(url), [url]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="space-y-3 text-xs">
       <div className="grid gap-2 sm:grid-cols-2">
-        <OptionCard active={mode === "compose"} onClick={() => setMode("compose")} title={t("Same docker-compose.yml")}>
+        <OptionCard active={mode === "compose"} onClick={() => field(setMode)("compose")} title={t("Same docker-compose.yml")}>
           {t("Add a postgres service next to vespera. They talk over the compose network; nothing is exposed.")}
         </OptionCard>
-        <OptionCard active={mode === "run"} onClick={() => setMode("run")} title={t("Separate container")}>
+        <OptionCard active={mode === "run"} onClick={() => field(setMode)("run")} title={t("Separate container")}>
           {t("Start PostgreSQL with docker run, for a panel that is not in the same compose file.")}
         </OptionCard>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted">{t("Generated password")}</span>
-        <code className="rounded border border-line bg-panel px-1.5 py-0.5 font-mono">{password}</code>
-        <Button size="sm" variant="ghost" onClick={() => setPassword(randomPassword())}>
-          <Dices className="size-3.5" />
-          {t("Regenerate")}
-        </Button>
-      </div>
-      {mode === "run" && (
-        <Field label={t("Address the panel uses to reach it")} hint={t("127.0.0.1 when the panel runs directly on this host; otherwise this server's address.")}>
-          <Input value={host} onChange={(e) => setHost(e.target.value.trim() || "127.0.0.1")} className="font-mono text-xs" />
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Image")} hint={t("PostgreSQL 17 is the mature stable release. Data from one major version cannot be opened by another without an upgrade.")}>
+          <Select value={preset} onChange={(e) => field(setPreset)(e.target.value)} className="font-mono text-xs">
+            {PG_IMAGES.map((i) => (
+              <option key={i.value} value={i.value}>
+                {t(i.label)}
+              </option>
+            ))}
+            <option value="custom">{t("Custom image…")}</option>
+          </Select>
         </Field>
-      )}
+        {preset === "custom" ? (
+          <Field label={t("Custom image")}>
+            <Input value={customImage} placeholder="postgres:17.6" onChange={(e) => field(setCustomImage)(e.target.value)} className="font-mono text-xs" />
+          </Field>
+        ) : (
+          <Field label={t("Container name")}>
+            <Input value={container} onChange={(e) => field(setContainer)(e.target.value.trim() || "vespera-postgres")} className="font-mono text-xs" />
+          </Field>
+        )}
+        <Field label={t("User")}>
+          <Input value={user} onChange={(e) => field(setUser)(e.target.value.trim() || "vespera")} className="font-mono text-xs" />
+        </Field>
+        <Field label={t("Database")}>
+          <Input value={database} onChange={(e) => field(setDatabase)(e.target.value.trim() || "vespera")} className="font-mono text-xs" />
+        </Field>
+        <Field label={t("Password")}>
+          <div className="flex gap-2">
+            <Input value={password} onChange={(e) => field(setPassword)(e.target.value.trim())} className="min-w-0 font-mono text-xs" />
+            <Button size="sm" variant="ghost" className="h-9 shrink-0" onClick={() => field(setPassword)(randomPassword())} title={t("Regenerate")}>
+              <Dices className="size-3.5" />
+            </Button>
+          </div>
+        </Field>
+        <Field label={mode === "compose" ? t("Data directory") : t("Data volume")} hint={mode === "compose" ? t("Relative to docker-compose.yml.") : undefined}>
+          {mode === "compose" ? (
+            <Input value={dir} onChange={(e) => field(setDir)(e.target.value.trim() || "./postgres")} className="font-mono text-xs" />
+          ) : (
+            <Input value={volume} onChange={(e) => field(setVolume)(e.target.value.trim() || "vespera-pg")} className="font-mono text-xs" />
+          )}
+        </Field>
+        {mode === "run" && (
+          <>
+            <Field label={t("Address the panel uses to reach it")} hint={t("127.0.0.1 when the panel runs directly on this host; otherwise this server's address.")}>
+              <Input value={host} onChange={(e) => field(setHost)(e.target.value.trim() || "127.0.0.1")} className="font-mono text-xs" />
+            </Field>
+            <Field label={t("Host port")}>
+              <Input value={port} inputMode="numeric" onChange={(e) => field(setPort)(e.target.value.replace(/\D/g, "") || "5432")} className="font-mono text-xs" />
+            </Field>
+          </>
+        )}
+      </div>
+
       <ol className="list-decimal space-y-2 pl-4 text-muted">
         <li>
-          {mode === "compose" ? t("Merge this into docker-compose.yml:") : t("Run this on the server:")}
+          <div className="flex items-center justify-between gap-2">
+            <span>{mode === "compose" ? t("Merge this into docker-compose.yml (you can edit it here):") : t("Run this on the server (you can edit it here):")}</span>
+            {edited !== null && (
+              <Button size="sm" variant="ghost" onClick={() => setEdited(null)}>
+                <RefreshCw className="size-3.5" />
+                {t("Reset to generated")}
+              </Button>
+            )}
+          </div>
           <div className="relative mt-1.5">
-            <Code>{mode === "compose" ? compose : run}</Code>
+            <Textarea
+              value={text}
+              spellCheck={false}
+              rows={mode === "compose" ? 20 : 5}
+              onChange={(e) => setEdited(e.target.value === generated ? null : e.target.value)}
+              className="font-mono text-xs leading-relaxed"
+            />
             <div className="absolute top-2 right-2">
-              <CopyButton text={mode === "compose" ? compose : run} />
+              <CopyButton text={text} />
             </div>
           </div>
+          {edited !== null && <p className="mt-1 text-faint">{t("Edited by hand. User, password, database and port for the connection URL are read from it.")}</p>}
         </li>
         <li>
           {mode === "compose" ? (
@@ -556,7 +759,7 @@ function PgDocker({ onChange }: { onChange: (url: string) => void }) {
         <li>{t("The connection URL below is already filled in. Test the connection, then continue.")}</li>
       </ol>
       <div className="flex items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5">
-        <code className="min-w-0 flex-1 truncate font-mono">{url.replace(password, "••••")}</code>
+        <code className="min-w-0 flex-1 truncate font-mono">{parts.password ? url.replace(encodeURIComponent(parts.password), "••••") : url}</code>
         <CopyButton text={url} />
       </div>
     </div>
@@ -585,6 +788,7 @@ const TABLE_LABELS: Record<string, string> = {
   metrics: "CPU / memory / network",
   traffic_daily: "Daily traffic totals",
   ping_records: "Latency, every probe",
+  ping_15m: "Latency, 15-minute averages",
   ping_hourly: "Latency, hourly averages",
   ssh_events: "SSH logins",
   ssh_fail_stats: "SSH failed attempts",

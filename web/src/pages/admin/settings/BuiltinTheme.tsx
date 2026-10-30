@@ -1,8 +1,8 @@
-import { CARD_BARS, CARD_ROWS, HOME_CARDS, type CardMetric, type HomeCard, type Settings } from "../../../lib/api";
+import { CARD_BARS, CARD_ROWS, CARD_SPARKS, HOME_CARDS, type CardMetric, type CardSpark, type HomeCard, type Settings } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { Field, Select, Switch } from "../../../components/ui";
 import { HOME_CARD_LABELS } from "../../../components/home/Summary";
-import { CARD_METRIC_LABELS } from "../../../components/home/NodeCard";
+import { CARD_METRIC_LABELS, CARD_SPARK_LABELS } from "../../../components/home/NodeCard";
 import { Section, SettingsForm, type Setter } from "./SettingsForm";
 
 /** Settings of the built-in theme (stored in the site settings, served by `/api/public/info`). */
@@ -56,7 +56,27 @@ export default function BuiltinThemeSettings() {
 
             <Section title={t("Node cards")} sub={t("What each card on the home page shows. A traffic quota bar is added for nodes with a limit.")}>
               <MetricGroup title={t("Usage bars")} items={CARD_BARS} d={d} set={set} />
-              <MetricGroup title={t("Details")} items={["spark", ...CARD_ROWS]} d={d} set={set} />
+              <div className="space-y-2.5">
+                <MetricGroup title={t("Details")} items={CARD_ROWS} d={d} set={set} />
+                <Field label={t("Trend line")} hint={t("Recent live values, drawn under the usage bars.")}>
+                  <Select
+                    value={d.card_metrics.includes("spark") ? d.card_spark : "off"}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const rest = d.card_metrics.filter((x) => x !== "spark");
+                      set("card_metrics", v === "off" ? rest : [...rest, "spark"]);
+                      if (v !== "off") set("card_spark", v as CardSpark);
+                    }}
+                  >
+                    <option value="off">{t("Off")}</option>
+                    {CARD_SPARKS.map((s) => (
+                      <option key={s} value={s}>
+                        {t(CARD_SPARK_LABELS[s])}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
             </Section>
 
           </>

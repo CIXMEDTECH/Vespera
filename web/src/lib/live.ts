@@ -43,6 +43,10 @@ interface Frame {
 /** Recent values per node for sparklines (newest last). */
 export interface History {
   cpu: number[];
+  /** Memory and disk use in percent. */
+  mem: number[];
+  disk: number[];
+  load: number[];
   rx: number[];
   tx: number[];
 }
@@ -169,9 +173,13 @@ class LiveStore {
       const history = { ...this.state.history };
       for (const [uuid, n] of Object.entries(f.nodes)) {
         if (!n.r) continue;
-        const h = history[uuid] ?? { cpu: [], rx: [], tx: [] };
+        const h = history[uuid] ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
+        const pct = (v: number, total: number) => (total > 0 ? (v / total) * 100 : 0);
         history[uuid] = {
           cpu: [...h.cpu, n.r.cpu].slice(-HISTORY),
+          mem: [...h.mem, pct(n.r.mem, n.r.mem_total)].slice(-HISTORY),
+          disk: [...h.disk, pct(n.r.disk, n.r.disk_total)].slice(-HISTORY),
+          load: [...h.load, n.r.load[0] ?? 0].slice(-HISTORY),
           rx: [...h.rx, n.r.rx].slice(-HISTORY),
           tx: [...h.tx, n.r.tx].slice(-HISTORY),
         };

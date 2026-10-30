@@ -226,6 +226,18 @@ CREATE INDEX IF NOT EXISTS idx_ssh_fail_ts ON ssh_fail_stats (window_start)
     r#"
 CREATE TABLE IF NOT EXISTS store_identity (id TEXT NOT NULL)
 "#,
+    // v3: 15-minute latency averages
+    r#"
+CREATE TABLE IF NOT EXISTS ping_15m (
+    node_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    ts BIGINT NOT NULL,
+    avg_us DOUBLE PRECISION,
+    ok BIGINT NOT NULL,
+    total BIGINT NOT NULL,
+    PRIMARY KEY (node_id, task_id, ts)
+)
+"#,
 ];
 
 pub async fn run_meta(db: &Db) -> Result<()> {

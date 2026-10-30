@@ -60,7 +60,7 @@ export function SettingsForm({
       </div>
     );
 
-  const set: Setter = (k, v) => setD({ ...d, [k]: v });
+  const set: Setter = (k, v) => setD((cur) => (cur ? { ...cur, [k]: v } : cur));
   const dirty = JSON.stringify(d) !== JSON.stringify(settings.data);
   const save = async () => {
     setBusy(true);

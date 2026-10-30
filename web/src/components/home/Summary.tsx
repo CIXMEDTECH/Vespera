@@ -68,7 +68,8 @@ export function Clock() {
   );
 }
 
-export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryData }) {
+/** `narrow`: laid out for a column beside something else (two tiles per row until wide screens). */
+export function SummaryGrid({ cards, data, narrow }: { cards: HomeCard[]; data: SummaryData; narrow?: boolean }) {
   const { t } = useI18n();
   const shown = cards.filter((c) => c !== "time");
   if (shown.length === 0) return null;
@@ -120,7 +121,13 @@ export function SummaryGrid({ cards, data }: { cards: HomeCard[]; data: SummaryD
     <div
       className={cx(
         "summary-grid grid gap-px overflow-hidden rounded-2xl border border-line bg-line",
-        shown.length === 1 ? "grid-cols-1" : shown.length === 3 ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-2 lg:grid-cols-4",
+        shown.length === 1
+          ? "grid-cols-1"
+          : narrow
+            ? "grid-cols-2 self-start 2xl:grid-cols-4"
+            : shown.length === 3
+              ? "grid-cols-2 lg:grid-cols-3"
+              : "grid-cols-2 lg:grid-cols-4",
       )}
     >
       {shown.map((c) => items[c as Exclude<HomeCard, "time">])}
