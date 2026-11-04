@@ -2,7 +2,9 @@ mod admin;
 mod auth;
 mod backup;
 mod dashboard;
+mod maintenance;
 mod public;
+mod status;
 mod ws;
 
 use axum::Router;
@@ -35,7 +37,9 @@ pub fn router(st: St) -> Router {
         .route("/api/public/nodes", get(public::nodes))
         .route("/api/public/nodes/{uuid}/metrics", get(public::metrics))
         .route("/api/public/nodes/{uuid}/ping", get(public::ping))
+        .route("/api/public/ping-overview", get(public::ping_overview))
         .route("/api/public/theme", get(public::theme))
+        .route("/api/status/{slug}", get(status::public))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
@@ -43,6 +47,12 @@ pub fn router(st: St) -> Router {
         .route("/api/auth/2fa/setup", post(auth::totp_setup))
         .route("/api/auth/2fa/enable", post(auth::totp_enable))
         .route("/api/auth/2fa/disable", post(auth::totp_disable))
+        .route("/api/auth/passkeys", get(auth::passkeys_list))
+        .route("/api/auth/passkeys/{id}", delete(auth::passkey_delete))
+        .route("/api/auth/passkey/register/options", post(auth::passkey_register_options))
+        .route("/api/auth/passkey/register/verify", post(auth::passkey_register_verify))
+        .route("/api/auth/passkey/login/options", post(auth::passkey_login_options))
+        .route("/api/auth/passkey/login/verify", post(auth::passkey_login_verify))
         .route("/api/admin/nodes", get(admin::nodes_list).post(admin::node_create))
         .route("/api/admin/nodes/order", post(admin::nodes_order))
         .route("/api/admin/nodes/upgrade-all", post(admin::nodes_upgrade_all))
@@ -56,7 +66,12 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/nodes/{id}/traffic/reset", post(admin::node_traffic_reset))
         .route("/api/admin/nodes/{id}/traffic/calibrate", post(admin::node_traffic_calibrate))
         .route("/api/admin/ping-tasks", get(admin::ping_list).post(admin::ping_create))
+        .route("/api/admin/ping-tasks/test", post(admin::ping_test))
         .route("/api/admin/ping-tasks/{id}", put(admin::ping_update).delete(admin::ping_delete))
+        .route("/api/admin/status-pages", get(status::list).post(status::create))
+        .route("/api/admin/status-pages/{id}", put(status::update).delete(status::delete))
+        .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
+        .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
         .route("/api/admin/channels", get(admin::channels_list).post(admin::channel_create))
         .route("/api/admin/channels/{id}", put(admin::channel_update).delete(admin::channel_delete))
         .route("/api/admin/channels/{id}/test", post(admin::channel_test))

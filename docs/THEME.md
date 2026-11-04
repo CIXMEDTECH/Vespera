@@ -90,7 +90,8 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /api/public/theme` | 当前主题的 `short`、`version`，以及合并了默认值之后的 `config` |
 | `GET /api/public/nodes` | 节点列表：名称、分组、标签、系统信息、`region`（国家代码）、计费和流量字段（受设置控制，可能不返回）、`ipv4`/`ipv6`（仅在开启“访客可见 IP”时返回） |
 | `GET /api/public/nodes/{uuid}/metrics?range=live\|1h\|6h\|24h\|7d\|30d\|1y` | 历史数据，列式格式：`ts[]`、`cpu[]`、`mem[]`、`net_rx[]` 等 |
-| `GET /api/public/nodes/{uuid}/ping?range=1h\|6h\|24h\|7d\|30d\|1y` | 延迟数据：`tasks[]`、`ts[]`，以及 `series[task_id].avg/loss` |
+| `GET /api/public/nodes/{uuid}/ping?range=1h\|6h\|24h\|7d\|30d\|1y` | 延迟数据：`tasks[]`、`ts[]`、`series[task_id].avg/loss`，以及 `latest[task_id]`（最后一次探测的 `ts` 和 `rtt_ms`，`rtt_ms` 为 `null` 表示丢包；面板重启后尚未收到探测的任务没有这一项） |
+| `GET /api/public/ping-overview` | 延迟总览：`tasks[]`，以及 `nodes[]`（`uuid`、`name`、`region`、`online`、`cells[task_id]`，含 `latest`、24 小时 `avg_ms` 和 `loss`） |
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
 

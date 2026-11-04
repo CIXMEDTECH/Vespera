@@ -408,20 +408,86 @@ pub async fn ping_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<PingTask
     )
 }
 
+fn validate_ping_target(kind: &str, target: &str) -> ApiResult<PingKind> {
+    let Some(parsed) = PingKind::parse(kind) else {
+        return Err(ApiError::bad_request("kind must be icmp, tcp or http"));
+    };
+    if parsed == PingKind::Tcp && !target.contains(':') {
+        return Err(ApiError::bad_request("tcp target must be host:port"));
+    }
+    Ok(parsed)
+}
+
 fn validate_ping(e: &mut PingTaskEdit) -> ApiResult<()> {
     e.name = e.name.trim().to_string();
     e.target = e.target.trim().to_string();
     if e.name.is_empty() || e.target.is_empty() {
         return Err(ApiError::bad_request("name and target are required"));
     }
-    if PingKind::parse(&e.kind).is_none() {
-        return Err(ApiError::bad_request("kind must be icmp, tcp or http"));
-    }
-    if e.kind == "tcp" && !e.target.contains(':') {
-        return Err(ApiError::bad_request("tcp target must be host:port"));
-    }
+    validate_ping_target(&e.kind, &e.target)?;
     e.interval_s = if e.interval_s <= 0 { 60 } else { e.interval_s.clamp(5, 86400) };
     Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct PingTestReq {
+    kind: String,
+    target: String,
+    #[serde(default)]
+    all_nodes: bool,
+    #[serde(default)]
+    node_ids: Vec<i64>,
+}
+
+#[derive(Serialize)]
+pub struct PingTestResult {
+    node_id: i64,
+    name: String,
+    /// `ok`, `failed`, `offline`, `unsupported` (agent too old) or `timeout`.
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtt_ms: Option<f64>,
+}
+
+/// Measure a target once from the selected nodes, before saving a task.
+pub async fn ping_test(
+    State(st): State<St>,
+    _u: AdminUser,
+    Json(req): Json<PingTestReq>,
+) -> ApiResult<Json<Vec<PingTestResult>>> {
+    let target = req.target.trim();
+    if target.is_empty() {
+        return Err(ApiError::bad_request("target is required"));
+    }
+    let kind = validate_ping_target(&req.kind, target)?;
+    let mut nodes: Vec<(i64, i64, String, bool, bool)> = st.hub.with(|m| {
+        m.iter()
+            .filter(|(id, _)| models::node_selected(req.all_nodes, &req.node_ids, **id))
+            .map(|(id, l)| {
+                let probes = l.features.iter().any(|f| f == vespera_proto::FEATURE_PROBE);
+                (*id, l.node.weight, l.node.name.clone(), l.online, probes)
+            })
+            .collect()
+    });
+    nodes.sort_by(|a, b| (a.1, &a.2).cmp(&(b.1, &b.2)));
+    let results = nodes.into_iter().map(|(node_id, _, name, online, probes)| {
+        let st = st.clone();
+        async move {
+            let (status, rtt_ms) = if !online {
+                ("offline", None)
+            } else if !probes {
+                ("unsupported", None)
+            } else {
+                match st.probe(node_id, kind, target).await {
+                    Some(Some(us)) => ("ok", Some((us as f64 / 10.0).round() / 100.0)),
+                    Some(None) => ("failed", None),
+                    None => ("timeout", None),
+                }
+            };
+            PingTestResult { node_id, name, status, rtt_ms }
+        }
+    });
+    Ok(Json(futures_util::future::join_all(results).await))
 }
 
 pub async fn ping_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<PingTaskEdit>) -> JsonResult {
@@ -594,6 +660,18 @@ fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
         p["duration_s"] = json!(duration.clamp(60, crate::alert::MAX_LOAD_WINDOW));
         let ratio = p.get("ratio").and_then(Value::as_f64).unwrap_or(0.8);
         p["ratio"] = json!(ratio.clamp(0.01, 1.0));
+    }
+    if e.kind == "ping" {
+        let p = &mut e.params;
+        if p.get("task_id").and_then(Value::as_i64).unwrap_or(0) <= 0 {
+            return Err(ApiError::bad_request("pick a ping task"));
+        }
+        let loss = p.get("metric").and_then(Value::as_str) == Some("loss");
+        p["metric"] = json!(if loss { "loss" } else { "latency" });
+        let threshold = p.get("threshold").and_then(Value::as_f64).unwrap_or(if loss { 20.0 } else { 200.0 });
+        p["threshold"] = json!(if loss { threshold.clamp(0.0, 100.0) } else { threshold.max(0.0) });
+        let duration = p.get("duration_s").and_then(Value::as_i64).unwrap_or(300);
+        p["duration_s"] = json!(duration.clamp(60, crate::hub::PING_RING_SECS));
     }
     if e.kind == "traffic_report" {
         let weekday = e.params.get("weekday").and_then(Value::as_i64).unwrap_or(1);

@@ -270,6 +270,76 @@ export interface PingResponse {
   tasks: { id: number; name: string; kind: string; interval_s: number }[];
   ts: number[];
   series: Record<string, { avg: (number | null)[]; loss: (number | null)[] }>;
+  /** The last probe of each task; `rtt_ms` is null when it got no answer. */
+  latest: Record<string, { ts: number; rtt_ms: number | null }>;
+}
+
+export interface PingTestResult {
+  node_id: number;
+  name: string;
+  status: "ok" | "failed" | "offline" | "unsupported" | "timeout";
+  rtt_ms?: number;
+}
+
+export interface PingOverview {
+  tasks: { id: number; name: string; kind: string; interval_s: number }[];
+  nodes: {
+    uuid: string;
+    name: string;
+    region: string | null;
+    online: boolean;
+    cells: Record<string, { latest?: { ts: number; rtt_ms: number | null }; avg_ms: number | null; loss: number | null }>;
+  }[];
+}
+
+export interface StatusPageConfig {
+  id: number;
+  slug: string;
+  title: string;
+  description: string;
+  node_ids: number[];
+  task_ids: number[];
+  show_latency: boolean;
+  enabled: boolean;
+}
+
+export interface StatusNode {
+  name: string;
+  region: string | null;
+  status: "up" | "down" | "maintenance";
+  uptime_24h: number | null;
+  uptime_30d: number | null;
+  uptime_90d: number | null;
+  days: { ts: number; uptime: number | null; down_s: number; planned: boolean }[];
+  pings: { task: string; rtt_ms: number | null; loss: number | null }[];
+}
+
+export interface StatusPageData {
+  site_name: string;
+  title: string;
+  description: string;
+  updated_at: number;
+  overall: "ok" | "partial" | "down" | "maintenance";
+  nodes: StatusNode[];
+  incidents: { node: string; started_at: number; ended_at: number | null; maintenance: boolean }[];
+  maintenance: { name: string; starts_at: number; ends_at: number }[];
+}
+
+export interface MaintenanceWindow {
+  id: number;
+  name: string;
+  all_nodes: boolean;
+  node_ids: number[];
+  starts_at: number;
+  ends_at: number;
+}
+
+export interface Passkey {
+  id: string;
+  name: string;
+  rp_id: string;
+  created_at: number;
+  last_used: number | null;
 }
 
 export interface PingTask {
@@ -294,7 +364,7 @@ export interface Channel {
 export interface Rule {
   id: number;
   name: string;
-  kind: "offline" | "load" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login" | "traffic_report";
+  kind: "offline" | "load" | "ping" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login" | "traffic_report";
   params: Record<string, unknown>;
   all_nodes: boolean;
   node_ids: number[];

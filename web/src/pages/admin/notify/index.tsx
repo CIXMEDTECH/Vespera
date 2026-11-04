@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router";
 import { useI18n } from "../../../lib/i18n";
 import { PageHeader } from "../AdminLayout";
 import Channels from "./Channels";
+import Maintenance from "./Maintenance";
 import Rules from "./Rules";
 import Ssh from "./Ssh";
 import TrafficReports from "./TrafficReports";
@@ -15,6 +16,7 @@ export default function Notify() {
       <Route path="channels" element={<Channels />} />
       <Route path="rules" element={<Rules />} />
       <Route path="load" element={<Navigate to="../rules" replace />} />
+      <Route path="maintenance" element={<Maintenance />} />
       <Route path="reports" element={<TrafficReports />} />
       <Route
         path="ssh"

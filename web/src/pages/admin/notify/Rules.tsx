@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Pencil, Plus, Trash2 } from "lucide-react";
-import type { Rule } from "../../../lib/api";
+import { api, type PingTask, type Rule } from "../../../lib/api";
 import { duration } from "../../../lib/format";
 import { useI18n } from "../../../lib/i18n";
 import { Badge, Button, Card, Empty, IconButton, Spinner, Switch } from "../../../components/ui";
@@ -9,7 +9,7 @@ import { PageHeader } from "../AdminLayout";
 import { RULE_LABEL, RuleEditor, RuleTargets, metricLabel, useNotifyData, useRuleActions } from "./shared";
 
 /** Kinds managed on this page; traffic reports have their own. */
-const KINDS: Rule["kind"][] = ["offline", "load", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
+const KINDS: Rule["kind"][] = ["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
 
 export default function Rules() {
   const { t } = useI18n();
@@ -23,7 +23,7 @@ export default function Rules() {
     <>
       <PageHeader
         title={t("Event rules")}
-        sub={t("Offline, high load, expiry, traffic quota and login events. Rules without a channel use all enabled channels.")}
+        sub={t("Offline, high load, latency, expiry, traffic quota and login events. Rules without a channel use all enabled channels.")}
         right={
           <Button variant="primary" onClick={() => setEdit("new")}>
             <Plus className="size-4" />
@@ -48,6 +48,7 @@ export default function Rules() {
                   <div className="mt-0.5 flex flex-wrap gap-1.5 text-xs text-faint">
                     <Badge tone="accent">{t(RULE_LABEL[r.kind])}</Badge>
                     {r.kind === "load" && <LoadCondition rule={r} />}
+                    {r.kind === "ping" && <PingCondition rule={r} />}
                     <RuleTargets rule={r} channels={channels.data ?? []} />
                   </div>
                 </div>
@@ -87,6 +88,21 @@ function LoadCondition({ rule }: { rule: Rule }) {
     <span className="num">
       {metricLabel(t, (rule.params.metric as string) ?? "cpu")} &gt; {num("threshold", 90)} ·{" "}
       {t("{ratio}% of {duration}", { ratio: Math.round(num("ratio", 0.8) * 100), duration: duration(num("duration_s", 300)) })}
+    </span>
+  );
+}
+
+/** "Google · Latency > 200 ms · 5m" for a latency rule. */
+function PingCondition({ rule }: { rule: Rule }) {
+  const { t } = useI18n();
+  const tasks = useQuery({ queryKey: ["ping-tasks"], queryFn: () => api.get<PingTask[]>("/api/admin/ping-tasks") });
+  const task = tasks.data?.find((x) => x.id === rule.params.task_id);
+  const loss = rule.params.metric === "loss";
+  if (tasks.data && !task) return <span className="text-bad">{t("Deleted task")}</span>;
+  return (
+    <span className="num">
+      {task?.name} · {t(loss ? "Packet loss" : "Latency")} &gt; {String(rule.params.threshold ?? (loss ? 20 : 200))}
+      {loss ? "%" : " ms"} · {duration(Number(rule.params.duration_s ?? 300))}
     </span>
   );
 }

@@ -105,6 +105,15 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
+export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode }) {
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted select-none hover:text-fg">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-3.5 cursor-pointer accent-[var(--accent)]" />
+      {label}
+    </label>
+  );
+}
+
 export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cx("block space-y-1.5", className)}>

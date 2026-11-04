@@ -352,12 +352,32 @@ pub struct PingSeries {
     loss: Vec<Option<f64>>,
 }
 
+/// The last probe of a task.
+#[derive(Serialize)]
+pub struct PingLatest {
+    ts: i64,
+    /// `None`: it got no answer.
+    rtt_ms: Option<f64>,
+}
+
+impl PingLatest {
+    fn of(l: &Live, task: i64) -> Option<Self> {
+        l.pings.get(&task)?.back().map(|(ts, rtt)| Self { ts: *ts, rtt_ms: rtt.map(rtt_ms) })
+    }
+}
+
+fn rtt_ms(us: u32) -> f64 {
+    (us as f64 / 10.0).round() / 100.0
+}
+
 #[derive(Serialize)]
 pub struct PingResponse {
     bucket: i64,
     tasks: Vec<PingTaskInfo>,
     ts: Vec<i64>,
     series: BTreeMap<i64, PingSeries>,
+    /// Absent for tasks not heard from since the panel started.
+    latest: BTreeMap<i64, PingLatest>,
 }
 
 /// (seconds back, bucket size) of a latency chart range.
@@ -388,24 +408,12 @@ pub async fn ping(
         .map(|t| PingTaskInfo { id: t.id, name: t.name.clone(), kind: t.kind.clone(), interval_s: t.interval_s })
         .collect();
     let (back, bucket) = ping_range(&q.range);
-    let keep = st.settings().retention.clone();
-    // Raw probes are kept like 1-minute buckets; 0 stands for them here.
-    let kept = [
-        (0, keep.bucket_secs(RES_1M)),
-        (RES_5M, keep.bucket_secs(RES_5M)),
-        (RES_1H, keep.bucket_secs(RES_1H)),
-        (RES_1D, keep.days(PING) * RES_1D),
-    ];
-    let res = pick_res(&kept, back, bucket);
+    let res = ping_res(&st.settings().retention, back, bucket);
     let bucket = bucket.max(res);
     let since = now() - back;
     // (task, bucket, avg_us, ok, total)
     let sql = if res > 0 {
-        let table = match res {
-            RES_5M => "ping_5m",
-            RES_1H => "ping_hourly",
-            _ => "ping_daily",
-        };
+        let table = ping_table(res);
         format!(
             "SELECT task_id, (ts / $1) * $1 AS b, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), \
              CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM {table} WHERE node_id = $2 AND ts >= $3 \
@@ -433,7 +441,120 @@ pub async fn ping(
         s.avg[i] = avg.map(|v| (v / 10.0).round() / 100.0);
         s.loss[i] = (total > 0).then(|| 1.0 - ok as f64 / total as f64);
     }
-    Ok(Json(PingResponse { bucket, tasks, ts, series }))
+    let latest = st.hub.with(|m| {
+        let live = m.get(&node.id);
+        tasks.iter().filter_map(|t| Some((t.id, PingLatest::of(live?, t.id)?))).collect()
+    });
+    Ok(Json(PingResponse { bucket, tasks, ts, series, latest }))
+}
+
+/// Which latency tier to read; 0 stands for the raw probes.
+fn ping_res(keep: &Retention, back: i64, bucket: i64) -> i64 {
+    // Raw probes are kept like 1-minute buckets.
+    let kept = [
+        (0, keep.bucket_secs(RES_1M)),
+        (RES_5M, keep.bucket_secs(RES_5M)),
+        (RES_1H, keep.bucket_secs(RES_1H)),
+        (RES_1D, keep.days(PING) * RES_1D),
+    ];
+    pick_res(&kept, back, bucket)
+}
+
+fn ping_table(res: i64) -> &'static str {
+    match res {
+        RES_5M => "ping_5m",
+        RES_1H => "ping_hourly",
+        _ => "ping_daily",
+    }
+}
+
+#[derive(Serialize)]
+pub struct OverviewCell {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest: Option<PingLatest>,
+    /// Over the last 24 hours.
+    avg_ms: Option<f64>,
+    /// Lost share over the last 24 hours, 0..=1.
+    loss: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub struct OverviewNode {
+    uuid: String,
+    name: String,
+    region: Option<String>,
+    online: bool,
+    cells: BTreeMap<i64, OverviewCell>,
+}
+
+#[derive(Serialize)]
+pub struct PingOverview {
+    tasks: Vec<PingTaskInfo>,
+    nodes: Vec<OverviewNode>,
+}
+
+/// Every visible node against every ping task, for the latency overview.
+pub async fn ping_overview(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+) -> ApiResult<Json<PingOverview>> {
+    let v = viewer(&st, &headers, &ip).await?;
+    let back = 86400;
+    let res = ping_res(&st.settings().retention, back, RES_1H);
+    let sql = if res > 0 {
+        format!(
+            "SELECT node_id, task_id, CAST(SUM(avg_us * ok) / NULLIF(SUM(ok), 0) AS DOUBLE PRECISION), \
+             CAST(SUM(ok) AS BIGINT), CAST(SUM(total) AS BIGINT) FROM {} WHERE ts >= $1 GROUP BY node_id, task_id",
+            ping_table(res)
+        )
+    } else {
+        "SELECT node_id, task_id, CAST(AVG(rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
+         FROM ping_records WHERE ts >= $1 GROUP BY node_id, task_id"
+            .to_string()
+    };
+    let rows: Vec<(i64, i64, Option<f64>, i64, i64)> =
+        sqlx::query_as(&sql).bind(now() - back).fetch_all(&st.mon().pool).await?;
+    let stats: HashMap<(i64, i64), (Option<f64>, i64, i64)> =
+        rows.into_iter().map(|(n, t, avg, ok, total)| ((n, t), (avg, ok, total))).collect();
+
+    let all = st.ping_tasks.read().clone();
+    let mut nodes: Vec<(i64, OverviewNode)> = st.hub.with(|m| {
+        m.iter()
+            .filter(|(_, l)| v.admin || l.node.hidden == 0)
+            .map(|(id, l)| {
+                let cells = all
+                    .iter()
+                    .filter(|t| t.applies_to(*id))
+                    .map(|t| {
+                        let s = stats.get(&(*id, t.id));
+                        let cell = OverviewCell {
+                            latest: PingLatest::of(l, t.id),
+                            avg_ms: s.and_then(|s| s.0).map(|us| (us / 10.0).round() / 100.0),
+                            loss: s.filter(|s| s.2 > 0).map(|s| 1.0 - s.1 as f64 / s.2 as f64),
+                        };
+                        (t.id, cell)
+                    })
+                    .collect();
+                let node = OverviewNode {
+                    uuid: l.node.uuid.clone(),
+                    name: l.node.name.clone(),
+                    region: l.region.clone(),
+                    online: l.online,
+                    cells,
+                };
+                (l.node.weight, node)
+            })
+            .collect()
+    });
+    nodes.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
+    let nodes: Vec<OverviewNode> = nodes.into_iter().map(|(_, n)| n).collect();
+    let tasks = all
+        .iter()
+        .filter(|t| nodes.iter().any(|n| n.cells.contains_key(&t.id)))
+        .map(|t| PingTaskInfo { id: t.id, name: t.name.clone(), kind: t.kind.clone(), interval_s: t.interval_s })
+        .collect();
+    Ok(Json(PingOverview { tasks, nodes }))
 }
 
 #[cfg(test)]

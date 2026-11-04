@@ -11,6 +11,15 @@ export interface SeriesDef {
   values: (number | null)[];
   fill?: boolean;
   dash?: boolean;
+  /** Empty stretches up to this many seconds are drawn over instead of shown as gaps. */
+  gapSecs?: number;
+}
+
+/** Keeps only the gaps of a series that last longer than `secs`. */
+function wideGaps(secs: number): uPlot.Series.GapsRefiner {
+  // Gaps come in canvas pixels of the whole chart.
+  const at = (u: uPlot, px: number) => u.posToVal((px - u.bbox.left) / uPlot.pxRatio, "x");
+  return (u, _series, _i0, _i1, gaps) => gaps.filter(([from, to]) => at(u, to) - at(u, from) > secs);
 }
 
 function cssVar(name: string): string {
@@ -51,6 +60,8 @@ export function TimeChart({
   height = 180,
   yMax,
   yMin = 0,
+  connectGaps = false,
+  smooth = false,
 }: {
   ts: number[];
   series: SeriesDef[];
@@ -58,12 +69,16 @@ export function TimeChart({
   height?: number;
   yMax?: number;
   yMin?: number;
+  /** Draw lines across every gap. */
+  connectGaps?: boolean;
+  /** Draw curves instead of straight segments. */
+  smooth?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const fmtRef = useRef(format);
   fmtRef.current = format;
-  const shape = series.map((s) => `${s.label}|${s.color}|${s.fill}|${s.dash}`).join(",") + `|${yMax}|${height}`;
+  const shape = series.map((s) => `${s.label}|${s.color}|${s.fill}|${s.dash}|${s.gapSecs}`).join(",") + `|${yMax}|${height}|${connectGaps}|${smooth}`;
 
   // (Re)create the plot when the series shape changes or theme flips.
   useEffect(() => {
@@ -106,7 +121,10 @@ export function TimeChart({
               dash: s.dash ? [4, 3] : undefined,
               fill: s.fill ? withAlpha(color, 0.12) : undefined,
               points: { show: false },
-              spanGaps: false,
+              spanGaps: connectGaps,
+              // Left out, not undefined: an undefined key replaces uPlot's default.
+              ...(!connectGaps && s.gapSecs ? { gaps: wideGaps(s.gapSecs) } : {}),
+              ...(smooth ? { paths: uPlot.paths.spline?.() } : {}),
               value: (_u: uPlot, v: number | null) => (v == null ? "–" : fmtRef.current(v)),
             };
           }),
@@ -140,7 +158,9 @@ export function Sparkline({ values, color = "var(--accent)", height = 28, max }:
   if (values.length < 2) return <div style={{ height }} />;
   const w = 100;
   const m = max ?? Math.max(...values, 1e-9);
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${height - (Math.min(v, m) / m) * (height - 2) - 1}`);
+  // Peaks stop short of the top edge, so the line stays clear of whatever sits above it.
+  const top = 3;
+  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${height - (Math.min(v, m) / m) * (height - top - 1) - 1}`);
   return (
     <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
       <polyline points={`0,${height} ${pts.join(" ")} ${w},${height}`} fill={color} opacity={0.12} stroke="none" />

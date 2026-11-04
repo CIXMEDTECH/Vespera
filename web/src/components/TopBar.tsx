@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun } from "lucide-react";
+import { Activity, Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun } from "lucide-react";
 import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { live as liveStore, useLive } from "../lib/live";
@@ -149,6 +149,14 @@ export function TopBar() {
           </Link>
           <ConnectionPill />
           <div className="ml-auto flex items-center gap-1">
+            <Link
+              to="/latency"
+              title={t("Latency overview")}
+              className="topbar-btn inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
+            >
+              <Activity className="size-3.5" />
+              <span className="hidden sm:inline">{t("Latency")}</span>
+            </Link>
             <ThemeLangButtons />
             {me.data ? (
               <Link

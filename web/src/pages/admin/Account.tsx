@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { Route, Routes } from "react-router";
-import { ShieldCheck } from "lucide-react";
-import { api } from "../../lib/api";
+import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
+import { api, type Passkey } from "../../lib/api";
 import { ago, dateTime } from "../../lib/format";
 import { useMe } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
-import { Badge, Button, Card, CardHeader, Code, Field, Input, errorText, useToast } from "../../components/ui";
+import { createPasskey, passkeyCancelled, passkeySupported, type ServerCreation } from "../../lib/webauthn";
+import { Badge, Button, Card, CardHeader, Code, Field, IconButton, Input, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
 interface SessionRow {
@@ -31,6 +32,7 @@ export default function AccountPage() {
             <div className="grid gap-4 lg:grid-cols-2">
               <PasswordCard />
               <TotpCard />
+              <PasskeyCard />
             </div>
           </>
         }
@@ -184,6 +186,84 @@ function TotpCard() {
           <Button variant="primary" onClick={begin}>
             {t("Enable 2FA")}
           </Button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function PasskeyCard() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const qc = useQueryClient();
+  const keys = useQuery({ queryKey: ["passkeys"], queryFn: () => api.get<Passkey[]>("/api/auth/passkeys") });
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["passkeys"] });
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      const options = await api.post<ServerCreation>("/api/auth/passkey/register/options", { password });
+      const credential = await createPasskey(options);
+      await api.post("/api/auth/passkey/register/verify", { name, credential });
+      setName("");
+      setPassword("");
+      refresh();
+    } catch (e) {
+      if (!passkeyCancelled(e)) toast(errorText(e), "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (k: Passkey) => {
+    if (!(await confirm({ title: t("Delete passkey"), body: k.name, confirmText: t("Delete"), danger: true }))) return;
+    try {
+      await api.del(`/api/auth/passkeys/${k.id}`);
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader title={t("Passkeys")} sub={t("Sign in with a fingerprint, face or security key, without a password or 2FA code.")} />
+      {!!keys.data?.length && (
+        <div className="divide-y divide-line border-b border-line">
+          {keys.data.map((k) => (
+            <div key={k.id} className="flex items-center gap-3 px-5 py-2.5 text-sm">
+              <KeyRound className="size-4 shrink-0 text-faint" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{k.name}</div>
+                <div className="truncate text-xs text-faint">
+                  {k.rp_id} · {k.last_used ? t("Used {time}", { time: ago(k.last_used) }) : t("Never used")}
+                </div>
+              </div>
+              <IconButton onClick={() => remove(k)} className="hover:text-bad">
+                <Trash2 className="size-4" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="p-5">
+        {passkeySupported() ? (
+          <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <Field label={t("Name")}>
+              <Input value={name} placeholder={t("e.g. MacBook")} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field label={t("Current password")}>
+              <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+            <Button variant="primary" loading={busy} disabled={!password} onClick={add}>
+              {t("Add passkey")}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">{t("Passkeys need the panel to be opened over HTTPS with a domain name.")}</p>
         )}
       </div>
     </Card>

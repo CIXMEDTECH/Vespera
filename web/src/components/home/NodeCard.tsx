@@ -39,27 +39,29 @@ export const CARD_SPARK_LABELS: Record<CardSpark, string> = {
 function Trend({ history, kind }: { history?: History; kind: CardSpark }) {
   const { t } = useI18n();
   const h = history ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
-  const label = (
-    <span className="pointer-events-none absolute top-0 left-1 text-[10px] leading-none text-faint">{t(CARD_SPARK_LABELS[kind])}</span>
-  );
+  const label = <div className="mb-1 text-[10px] leading-none text-faint">{t(CARD_SPARK_LABELS[kind])}</div>;
   if (kind === "net") {
     const max = Math.max(...h.rx, ...h.tx, 1);
     return (
-      <div className="relative">
+      <>
         {label}
-        <div className="absolute inset-0">
-          <Sparkline values={h.tx} color="var(--info)" height={24} max={max} />
+        <div className="relative -mx-1">
+          <div className="absolute inset-0">
+            <Sparkline values={h.tx} color="var(--info)" height={24} max={max} />
+          </div>
+          <Sparkline values={h.rx} color="var(--ok)" height={24} max={max} />
         </div>
-        <Sparkline values={h.rx} color="var(--ok)" height={24} max={max} />
-      </div>
+      </>
     );
   }
   const values = { cpu: h.cpu, mem: h.mem, disk: h.disk, load: h.load }[kind];
   return (
-    <div className="relative">
+    <>
       {label}
-      <Sparkline values={values} color="var(--accent)" height={24} max={kind === "load" ? undefined : 100} />
-    </div>
+      <div className="-mx-1">
+        <Sparkline values={values} color="var(--accent)" height={24} max={kind === "load" ? undefined : 100} />
+      </div>
+    </>
   );
 }
 
@@ -265,7 +267,7 @@ export function NodeCard({
             </div>
           )}
           {show.has("spark") && (
-            <div className="mt-2 -mx-1">
+            <div className="mt-3">
               <Trend history={history} kind={spark} />
             </div>
           )}

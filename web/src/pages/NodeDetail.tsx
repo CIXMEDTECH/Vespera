@@ -10,7 +10,7 @@ import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { nodeStatus, useLive } from "../lib/live";
 import { TimeChart } from "../components/Chart";
-import { PingChart, PingLegend, PingRangeTabs, usePing, usePingRange } from "../components/PingChart";
+import { PingChart, PingLegend, PingRangeTabs, PingViewOptions, usePing, usePingRange, usePingView } from "../components/PingChart";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
 import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs } from "../components/ui";
@@ -329,18 +329,20 @@ function PingCharts({ uuid }: { uuid: string }) {
   const { t } = useI18n();
   const r = usePingRange();
   const d = usePing(uuid, r.range).data;
+  const view = usePingView();
   // Nodes without any ping task get no card at all.
   if (d && d.tasks.length === 0) return null;
   return (
     <Card className="mt-3">
       <CardHeader title={t("Latency")} right={<PingRangeTabs {...r} />} />
       {d && d.ts.length > 0 && (
-        <div className="px-5 pt-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-3">
           <PingLegend data={d} />
+          <PingViewOptions {...view} />
         </div>
       )}
       <div className="px-3 pt-2 pb-1">
-        <PingChart data={d} />
+        <PingChart data={d} connect={view.connect} smooth={view.smooth} />
       </div>
     </Card>
   );

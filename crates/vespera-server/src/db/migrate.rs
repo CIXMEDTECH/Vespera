@@ -148,6 +148,47 @@ CREATE TABLE geoip_cache (
 UPDATE alert_rules SET node_ids = '[]' WHERE all_nodes <> 0;
 UPDATE ping_tasks SET node_ids = '[]' WHERE all_nodes <> 0
 "#,
+    // v6: passkeys, public status pages, maintenance windows and node outages
+    r#"
+ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
+CREATE TABLE webauthn_credentials (
+    id TEXT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    name TEXT NOT NULL,
+    rp_id TEXT NOT NULL,
+    static_state TEXT NOT NULL,
+    dynamic_state TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_used BIGINT
+);
+CREATE TABLE status_pages (
+    id {PK},
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    node_ids TEXT NOT NULL DEFAULT '[]',
+    task_ids TEXT NOT NULL DEFAULT '[]',
+    show_latency BIGINT NOT NULL DEFAULT 1,
+    enabled BIGINT NOT NULL DEFAULT 1,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE maintenance_windows (
+    id {PK},
+    name TEXT NOT NULL,
+    all_nodes BIGINT NOT NULL DEFAULT 1,
+    node_ids TEXT NOT NULL DEFAULT '[]',
+    starts_at BIGINT NOT NULL,
+    ends_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE node_outages (
+    node_id BIGINT NOT NULL,
+    started_at BIGINT NOT NULL,
+    ended_at BIGINT,
+    maintenance BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (node_id, started_at)
+)
+"#,
 ];
 
 /// Schema version of a fully migrated metadata store.

@@ -12,7 +12,7 @@ use axum::extract::ws::Utf8Bytes;
 use parking_lot::RwLock;
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc};
-use vespera_proto::{BasicInfo, Report, ServerMsg};
+use vespera_proto::{BasicInfo, PingResult, Report, ServerMsg};
 
 use crate::db::compact::RES_1M;
 use crate::db::models::Node;
@@ -22,6 +22,8 @@ use crate::db::writer::{Baseline, MetricRow, TrafficDelta};
 pub const RING_SECS: i64 = 600;
 /// How many per-minute averages are kept in memory (for long alert windows).
 pub const MINUTES_KEPT: usize = 1440;
+/// How long latency probes are kept in memory, per node and task.
+pub const PING_RING_SECS: i64 = 3600;
 
 /// One minute's averages, kept for alert windows longer than the sample ring.
 #[derive(Debug, Clone, Copy)]
@@ -194,6 +196,8 @@ pub struct Live {
     pub ring: VecDeque<Sample>,
     /// Per-minute averages, oldest first, at most [`MINUTES_KEPT`].
     pub minutes: VecDeque<MinuteSample>,
+    /// Recent probes by task, oldest first: `(ts, rtt_us)`.
+    pub pings: HashMap<i64, VecDeque<(i64, Option<u32>)>>,
     /// Optional protocol features announced by the connected agent.
     pub features: Vec<String>,
     /// Last self-update order / result for this node.
@@ -227,6 +231,7 @@ impl Live {
             last_at: 0,
             ring: VecDeque::new(),
             minutes: VecDeque::new(),
+            pings: HashMap::new(),
             features: Vec::new(),
             upgrade: None,
             region: None,
@@ -504,6 +509,26 @@ impl Hub {
     pub fn set_features(&self, id: i64, features: Vec<String>) {
         if let Some(l) = self.nodes.write().get_mut(&id) {
             l.features = features;
+        }
+    }
+
+    /// Remember probe results for current latency and latency alerts.
+    pub fn record_pings(&self, id: i64, results: &[PingResult]) {
+        let mut nodes = self.nodes.write();
+        let Some(l) = nodes.get_mut(&id) else { return };
+        for p in results {
+            let ring = l.pings.entry(p.task_id).or_default();
+            ring.push_back((p.ts, p.rtt_us));
+            while ring.front().is_some_and(|(ts, _)| p.ts - *ts > PING_RING_SECS) {
+                ring.pop_front();
+            }
+        }
+    }
+
+    /// Forget probes of tasks that no longer exist.
+    pub fn retain_pings(&self, known: &[i64]) {
+        for l in self.nodes.write().values_mut() {
+            l.pings.retain(|task, _| known.contains(task));
         }
     }
 

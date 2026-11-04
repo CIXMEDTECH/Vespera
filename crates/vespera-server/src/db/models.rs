@@ -195,6 +195,7 @@ pub async fn node_set_expiry(pool: &AnyPool, id: i64, expired_at: Option<i64>) -
 /// Delete a node from the metadata store and its history from the monitoring store.
 pub async fn node_delete(meta: &AnyPool, mon: &AnyPool, id: i64) -> Result<bool> {
     let r = sqlx::query("DELETE FROM nodes WHERE id=$1").bind(id).execute(meta).await?;
+    sqlx::query("DELETE FROM node_outages WHERE node_id=$1").bind(id).execute(meta).await?;
     let mut tx = mon.begin().await?;
     for table in [
         "metrics",
@@ -479,6 +480,211 @@ pub async fn ping_task_delete(meta: &AnyPool, mon: &AnyPool, id: i64) -> Result<
     }
     tx.commit().await?;
     Ok(r.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
+// status pages
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct StatusPageRow {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub node_ids: String,
+    pub task_ids: String,
+    pub show_latency: i64,
+    pub enabled: i64,
+}
+
+impl StatusPageRow {
+    pub fn node_ids(&self) -> Vec<i64> {
+        serde_json::from_str(&self.node_ids).unwrap_or_default()
+    }
+    pub fn task_ids(&self) -> Vec<i64> {
+        serde_json::from_str(&self.task_ids).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(default)]
+pub struct StatusPageEdit {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub node_ids: Vec<i64>,
+    pub task_ids: Vec<i64>,
+    pub show_latency: bool,
+    pub enabled: bool,
+}
+
+pub async fn status_pages_all(pool: &AnyPool) -> Result<Vec<StatusPageRow>> {
+    Ok(sqlx::query_as::<_, StatusPageRow>("SELECT * FROM status_pages ORDER BY id").fetch_all(pool).await?)
+}
+
+pub async fn status_page_insert(pool: &AnyPool, e: &StatusPageEdit) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO status_pages (slug, title, description, node_ids, task_ids, show_latency, enabled, created_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+    )
+    .bind(&e.slug)
+    .bind(&e.title)
+    .bind(&e.description)
+    .bind(serde_json::to_string(&e.node_ids)?)
+    .bind(serde_json::to_string(&e.task_ids)?)
+    .bind(e.show_latency as i64)
+    .bind(e.enabled as i64)
+    .bind(now())
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn status_page_update(pool: &AnyPool, id: i64, e: &StatusPageEdit) -> Result<bool> {
+    let r = sqlx::query(
+        "UPDATE status_pages SET slug=$1, title=$2, description=$3, node_ids=$4, task_ids=$5, show_latency=$6, \
+         enabled=$7 WHERE id=$8",
+    )
+    .bind(&e.slug)
+    .bind(&e.title)
+    .bind(&e.description)
+    .bind(serde_json::to_string(&e.node_ids)?)
+    .bind(serde_json::to_string(&e.task_ids)?)
+    .bind(e.show_latency as i64)
+    .bind(e.enabled as i64)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+pub async fn status_page_delete(pool: &AnyPool, id: i64) -> Result<bool> {
+    Ok(sqlx::query("DELETE FROM status_pages WHERE id=$1").bind(id).execute(pool).await?.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
+// maintenance windows
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct MaintenanceRow {
+    pub id: i64,
+    pub name: String,
+    pub all_nodes: i64,
+    pub node_ids: String,
+    pub starts_at: i64,
+    pub ends_at: i64,
+}
+
+impl MaintenanceRow {
+    pub fn node_ids(&self) -> Vec<i64> {
+        serde_json::from_str(&self.node_ids).unwrap_or_default()
+    }
+    /// Whether `node_id` is under maintenance at `t`.
+    pub fn covers(&self, node_id: i64, t: i64) -> bool {
+        self.starts_at <= t && t < self.ends_at && node_selected(self.all_nodes != 0, &self.node_ids(), node_id)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(default)]
+pub struct MaintenanceEdit {
+    pub name: String,
+    pub all_nodes: bool,
+    pub node_ids: Vec<i64>,
+    pub starts_at: i64,
+    pub ends_at: i64,
+}
+
+pub async fn maintenance_all(pool: &AnyPool) -> Result<Vec<MaintenanceRow>> {
+    Ok(sqlx::query_as::<_, MaintenanceRow>("SELECT * FROM maintenance_windows ORDER BY starts_at DESC, id DESC")
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn maintenance_insert(pool: &AnyPool, e: &MaintenanceEdit) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO maintenance_windows (name, all_nodes, node_ids, starts_at, ends_at, created_at) \
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+    )
+    .bind(&e.name)
+    .bind(e.all_nodes as i64)
+    .bind(serde_json::to_string(&e.node_ids)?)
+    .bind(e.starts_at)
+    .bind(e.ends_at)
+    .bind(now())
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn maintenance_update(pool: &AnyPool, id: i64, e: &MaintenanceEdit) -> Result<bool> {
+    let r = sqlx::query(
+        "UPDATE maintenance_windows SET name=$1, all_nodes=$2, node_ids=$3, starts_at=$4, ends_at=$5 WHERE id=$6",
+    )
+    .bind(&e.name)
+    .bind(e.all_nodes as i64)
+    .bind(serde_json::to_string(&e.node_ids)?)
+    .bind(e.starts_at)
+    .bind(e.ends_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+pub async fn maintenance_delete(pool: &AnyPool, id: i64) -> Result<bool> {
+    Ok(sqlx::query("DELETE FROM maintenance_windows WHERE id=$1").bind(id).execute(pool).await?.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
+// node outages
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct OutageRow {
+    pub node_id: i64,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub maintenance: i64,
+}
+
+pub async fn outage_open(pool: &AnyPool, node_id: i64, started_at: i64, maintenance: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO node_outages (node_id, started_at, maintenance) VALUES ($1,$2,$3) \
+         ON CONFLICT (node_id, started_at) DO NOTHING",
+    )
+    .bind(node_id)
+    .bind(started_at)
+    .bind(maintenance as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn outage_close(pool: &AnyPool, node_id: i64, ended_at: i64) -> Result<()> {
+    sqlx::query("UPDATE node_outages SET ended_at=$1 WHERE node_id=$2 AND ended_at IS NULL")
+        .bind(ended_at)
+        .bind(node_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Outages still running, as `(node, planned)`.
+pub async fn outages_running(pool: &AnyPool) -> Result<Vec<(i64, bool)>> {
+    let rows: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT node_id, maintenance FROM node_outages WHERE ended_at IS NULL").fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|(id, planned)| (id, planned != 0)).collect())
+}
+
+/// Every outage overlapping the time since `from`, newest first.
+pub async fn outages_since(pool: &AnyPool, from: i64) -> Result<Vec<OutageRow>> {
+    Ok(sqlx::query_as::<_, OutageRow>(
+        "SELECT * FROM node_outages WHERE ended_at IS NULL OR ended_at >= $1 ORDER BY started_at DESC",
+    )
+    .bind(from)
+    .fetch_all(pool)
+    .await?)
 }
 
 // ---------------------------------------------------------------------------
@@ -799,4 +1005,89 @@ pub async fn traffic_daily(pool: &AnyPool, node_id: i64, since_day: i64) -> Resu
         .bind(since_day)
         .fetch_all(pool)
         .await?)
+}
+
+// ---------------------------------------------------------------------------
+// passkeys
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PasskeyRow {
+    pub id: String,
+    pub user_id: i64,
+    pub name: String,
+    pub rp_id: String,
+    pub static_state: String,
+    pub dynamic_state: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+}
+
+/// The stable WebAuthn user handle of a user, created on first use.
+pub async fn user_webauthn_handle(pool: &AnyPool, user_id: i64, new: &str) -> Result<String> {
+    sqlx::query("UPDATE users SET webauthn_handle=$1 WHERE id=$2 AND webauthn_handle IS NULL")
+        .bind(new)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(sqlx::query_scalar("SELECT webauthn_handle FROM users WHERE id=$1").bind(user_id).fetch_one(pool).await?)
+}
+
+pub async fn passkeys_of(pool: &AnyPool, user_id: i64) -> Result<Vec<PasskeyRow>> {
+    Ok(sqlx::query_as::<_, PasskeyRow>("SELECT * FROM webauthn_credentials WHERE user_id=$1 ORDER BY created_at")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn passkey_get(pool: &AnyPool, id: &str) -> Result<Option<PasskeyRow>> {
+    Ok(sqlx::query_as::<_, PasskeyRow>("SELECT * FROM webauthn_credentials WHERE id=$1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?)
+}
+
+pub async fn passkey_insert(pool: &AnyPool, row: &PasskeyRow) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO webauthn_credentials (id, user_id, name, rp_id, static_state, dynamic_state, created_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(&row.id)
+    .bind(row.user_id)
+    .bind(&row.name)
+    .bind(&row.rp_id)
+    .bind(&row.static_state)
+    .bind(&row.dynamic_state)
+    .bind(row.created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn passkey_used(pool: &AnyPool, id: &str, dynamic_state: &str) -> Result<()> {
+    sqlx::query("UPDATE webauthn_credentials SET dynamic_state=$1, last_used=$2 WHERE id=$3")
+        .bind(dynamic_state)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn passkey_delete(pool: &AnyPool, user_id: i64, id: &str) -> Result<bool> {
+    let r = sqlx::query("DELETE FROM webauthn_credentials WHERE id=$1 AND user_id=$2")
+        .bind(id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// The WebAuthn handle of a user, if it has one.
+pub async fn webauthn_handle_of(pool: &AnyPool, user_id: i64) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT webauthn_handle FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+        .flatten())
 }

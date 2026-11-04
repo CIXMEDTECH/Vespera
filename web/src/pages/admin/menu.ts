@@ -4,8 +4,10 @@ import {
   BarChart3,
   Bell,
   BellRing,
+  CalendarClock,
   Database,
   FileClock,
+  Gauge,
   Globe,
   House,
   Info,
@@ -39,6 +41,7 @@ export const MENU: MenuItem[] = [
   { label: "Dashboard", to: "/admin", icon: LayoutDashboard, end: true },
   { label: "Nodes", to: "/admin/nodes", icon: Server },
   { label: "Ping tasks", to: "/admin/ping", icon: Activity },
+  { label: "Status pages", to: "/admin/status-pages", icon: Gauge },
   {
     label: "Notifications",
     to: "/admin/notify",
@@ -46,6 +49,7 @@ export const MENU: MenuItem[] = [
     children: [
       { label: "Channels", to: "/admin/notify/channels", icon: BellRing },
       { label: "Event rules", to: "/admin/notify/rules", icon: ListChecks },
+      { label: "Maintenance windows", to: "/admin/notify/maintenance", icon: CalendarClock },
       { label: "Traffic reports", to: "/admin/notify/reports", icon: BarChart3 },
       { label: "SSH logins", to: "/admin/notify/ssh", icon: KeyRound },
     ],

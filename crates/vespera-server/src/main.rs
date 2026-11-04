@@ -11,11 +11,13 @@ mod geoip;
 mod hub;
 mod ingest;
 mod notify;
+mod passkey;
 mod share;
 mod state;
 mod static_files;
 mod storage_job;
 mod themes;
+mod uptime;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -179,6 +181,13 @@ async fn serve(cfg: Config) -> Result<()> {
         http,
         limiter: Default::default(),
         pending_totp: Mutex::new(Default::default()),
+        passkeys: Default::default(),
+        probes: Mutex::new(Default::default()),
+        probe_seq: Default::default(),
+        maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
+        status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
+        status_cache: Mutex::new(Default::default()),
+        uptime_since: uptime::tracked_since(&db.pool).await?,
         started_at: db::now(),
         release: Default::default(),
         geoip: geoip::GeoIp::new(&cfg.data_dir),

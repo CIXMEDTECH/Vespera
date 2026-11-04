@@ -24,7 +24,7 @@ pub enum AlertEvent {
 }
 
 pub const KINDS: &[&str] =
-    &["offline", "load", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login", "traffic_report"];
+    &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login", "traffic_report"];
 
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
@@ -58,7 +58,7 @@ impl<'a> Rule<'a> {
     }
     /// The custom body for a template kind: recovery messages of load rules have their own.
     fn template(&self, tpl_kind: &str) -> Option<&str> {
-        let key = if tpl_kind == "load_recover" { "recover_template" } else { "template" };
+        let key = if matches!(tpl_kind, "load_recover" | "ping_recover") { "recover_template" } else { "template" };
         self.params.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
     }
 }
@@ -68,6 +68,45 @@ struct RuleState {
     active: bool,
     last_fired: i64,
     marker: i64,
+}
+
+impl RuleState {
+    /// Advance a threshold rule. `Some(true)` means alert, `Some(false)` recovered.
+    fn step(&mut self, over: bool, cooldown: i64, t: i64) -> Option<bool> {
+        if !over {
+            return std::mem::take(&mut self.active).then_some(false);
+        }
+        if self.active || t - self.last_fired < cooldown {
+            return None;
+        }
+        self.active = true;
+        self.last_fired = t;
+        Some(true)
+    }
+}
+
+/// Reconnects shorter than this do not count as an outage.
+const OUTAGE_GRACE: i64 = 60;
+/// Probes a ping rule needs in its window before it judges a node.
+const PING_MIN_SAMPLES: usize = 3;
+
+#[derive(Debug, PartialEq)]
+struct PingStats {
+    /// Average of the probes that got an answer.
+    avg_ms: Option<f64>,
+    /// Lost probes in percent.
+    loss: f64,
+}
+
+/// Latency and loss of the probes since `from`; `None` with too few of them.
+fn ping_stats(ring: &VecDeque<(i64, Option<u32>)>, from: i64) -> Option<PingStats> {
+    let rtts: Vec<Option<u32>> = ring.iter().filter(|(ts, _)| *ts >= from).map(|(_, r)| *r).collect();
+    if rtts.len() < PING_MIN_SAMPLES {
+        return None;
+    }
+    let ok: Vec<u32> = rtts.iter().flatten().copied().collect();
+    let avg_ms = (!ok.is_empty()).then(|| ok.iter().map(|r| *r as f64).sum::<f64>() / ok.len() as f64 / 1000.0);
+    Some(PingStats { avg_ms, loss: 100.0 * (1.0 - ok.len() as f64 / rtts.len() as f64) })
 }
 
 /// (window start, failure count, top source IPs)
@@ -85,10 +124,13 @@ struct Engine {
     report_markers: Option<HashMap<String, String>>,
     started: i64,
     primed: bool,
+    /// Nodes with an outage on record that has not ended, and whether it is planned.
+    outages: HashMap<i64, bool>,
 }
 
 pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
     tokio::spawn(async move {
+        let outages = models::outages_running(&st.meta.pool).await.unwrap_or_default();
         let mut e = Engine {
             st,
             state: HashMap::new(),
@@ -99,6 +141,7 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
             report_markers: None,
             started: now(),
             primed: false,
+            outages: outages.into_iter().collect(),
         };
         let mut fast = tokio::time::interval(Duration::from_secs(10));
         let mut slow = tokio::time::interval(Duration::from_secs(300));
@@ -118,7 +161,10 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
                     }
                     e.on_event(ev);
                 }
-                _ = fast.tick() => e.tick_fast(),
+                _ = fast.tick() => {
+                    e.tick_fast();
+                    e.tick_outages().await;
+                }
                 _ = slow.tick() => e.tick_slow().await,
                 _ = minute.tick() => e.tick_reports().await,
             }
@@ -186,6 +232,14 @@ fn default_template(kind: &str) -> (&'static str, &'static str) {
         "load_recover" => (
             "✅ {node} {metric} 恢复正常",
             "{metric} 已回落，过去 {duration} 内超过阈值 {threshold} 的时间为 {ratio}，平均 {avg}。\n时间：{time}",
+        ),
+        "ping" => (
+            "⚠️ {node} {task} {metric}过高",
+            "任务 {task} 过去 {duration} 的{metric}为 {value}，超过阈值 {threshold}。\n时间：{time}",
+        ),
+        "ping_recover" => (
+            "✅ {node} {task} {metric}恢复正常",
+            "任务 {task} 过去 {duration} 的{metric}为 {value}，已回落到阈值 {threshold} 以下。\n时间：{time}",
         ),
         "expiry" => ("⏰ {node} 即将到期", "节点 {node} 将于 {expire_date} 到期（剩余 {days} 天）。"),
         "expired" => ("⛔ {node} 已到期", "节点 {node} 已于 {expire_date} 到期。"),
@@ -414,6 +468,14 @@ impl Engine {
             }
             AlertEvent::Online(id) => {
                 let since = self.offline_since.remove(&id);
+                if self.outages.remove(&id).is_some() {
+                    let pool = self.st.meta.pool.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = models::outage_close(&pool, id, t).await {
+                            tracing::warn!("cannot close outage: {e:#}");
+                        }
+                    });
+                }
                 for row in rules.iter().filter(|r| r.kind == "offline") {
                     let rule = Rule::parse(row);
                     if self.offline_notified.remove(&(row.id, id)) && rule.bool("notify_recover", true) {
@@ -603,7 +665,10 @@ impl Engine {
                 .offline_since
                 .iter()
                 .filter(|(id, since)| {
-                    rule.applies(**id) && t - **since >= grace && !self.offline_notified.contains(&(row.id, **id))
+                    rule.applies(**id)
+                        && t - **since >= grace
+                        && !self.offline_notified.contains(&(row.id, **id))
+                        && !self.st.in_maintenance(**id, t)
                 })
                 .map(|(id, s)| (*id, *s))
                 .collect();
@@ -632,27 +697,17 @@ impl Engine {
             let ratio = rule.f64("ratio", 0.8).clamp(0.01, 1.0);
             let candidates: Vec<(i64, Option<WindowStats>)> = self.st.hub.with(|m| {
                 m.iter()
-                    .filter(|(id, l)| l.online && rule.applies(**id))
+                    .filter(|(id, l)| l.online && rule.applies(**id) && !self.st.in_maintenance(**id, t))
                     .map(|(id, l)| (*id, window_stats(l, &metric, t, duration, threshold)))
                     .collect()
             });
             for (id, w) in candidates {
                 let Some(w) = w else { continue };
                 let over = w.over >= ratio;
-                let st = self.state.entry((row.id, id)).or_default();
-                let recovered = st.active && !over;
-                if !over {
-                    st.active = false;
-                } else if st.active || t - st.last_fired < row.cooldown_s {
+                let Some(firing) = self.state.entry((row.id, id)).or_default().step(over, row.cooldown_s, t) else {
                     continue;
-                } else {
-                    st.active = true;
-                    st.last_fired = t;
-                }
-                if recovered && !rule.bool("notify_recover", true) {
-                    continue;
-                }
-                if !over && !recovered {
+                };
+                if !firing && !rule.bool("notify_recover", true) {
                     continue;
                 }
                 let unit = metric_unit(&metric);
@@ -674,6 +729,96 @@ impl Engine {
                         "threshold": threshold, "duration_s": duration, "recovered": !over,
                     }),
                 );
+            }
+        }
+
+        // Latency and packet loss of one ping task.
+        for row in rules.iter().filter(|r| r.kind == "ping") {
+            let rule = Rule::parse(row);
+            let tasks = self.st.ping_tasks.read().clone();
+            let Some(task) = tasks.iter().find(|x| x.id == rule.i64("task_id", 0)) else { continue };
+            let loss = rule.params.get("metric").and_then(Value::as_str) == Some("loss");
+            let threshold = rule.f64("threshold", if loss { 20.0 } else { 200.0 });
+            let duration = rule.i64("duration_s", 300).clamp(60, crate::hub::PING_RING_SECS);
+            let candidates: Vec<(i64, Option<PingStats>)> = self.st.hub.with(|m| {
+                m.iter()
+                    .filter(|(id, l)| {
+                        l.online && rule.applies(**id) && task.applies_to(**id) && !self.st.in_maintenance(**id, t)
+                    })
+                    .map(|(id, l)| (*id, l.pings.get(&task.id).and_then(|r| ping_stats(r, t - duration))))
+                    .collect()
+            });
+            for (id, w) in candidates {
+                let Some(w) = w else { continue };
+                // With every probe lost there is no latency to judge; loss rules cover that.
+                let Some(value) = (if loss { Some(w.loss) } else { w.avg_ms }) else { continue };
+                let over = value > threshold;
+                let Some(firing) = self.state.entry((row.id, id)).or_default().step(over, row.cooldown_s, t) else {
+                    continue;
+                };
+                if !firing && !rule.bool("notify_recover", true) {
+                    continue;
+                }
+                let unit = if loss { "%" } else { " ms" };
+                self.fire(
+                    &rule,
+                    if over { "ping" } else { "ping_recover" },
+                    Some(id),
+                    vec![
+                        ("task", task.name.clone()),
+                        ("metric", if loss { "丢包" } else { "延迟" }.to_string()),
+                        ("value", format!("{value:.1}{unit}")),
+                        ("threshold", format!("{threshold}{unit}")),
+                        ("duration", fmt_duration(duration)),
+                    ],
+                    json!({
+                        "task_id": task.id, "metric": if loss { "loss" } else { "latency" }, "value": value,
+                        "threshold": threshold, "duration_s": duration, "recovered": !over,
+                    }),
+                );
+            }
+        }
+    }
+
+    /// Put nodes that stayed away long enough on record as down.
+    async fn tick_outages(&mut self) {
+        let t = now();
+        let due: Vec<(i64, i64)> = self
+            .offline_since
+            .iter()
+            .filter(|(id, since)| t - **since >= OUTAGE_GRACE && !self.outages.contains_key(*id))
+            .map(|(id, since)| (*id, *since))
+            .collect();
+        for (id, since) in due {
+            if self.st.hub.node(id).is_none() {
+                continue;
+            }
+            let planned = self.st.in_maintenance(id, since) || self.st.in_maintenance(id, t);
+            match models::outage_open(&self.st.meta.pool, id, since, planned).await {
+                Ok(()) => {
+                    self.outages.insert(id, planned);
+                }
+                Err(e) => tracing::warn!("cannot record outage: {e:#}"),
+            }
+        }
+        // Still down when the maintenance window ended: from here on it counts.
+        let overrun: Vec<i64> = self
+            .outages
+            .iter()
+            .filter(|(id, planned)| **planned && !self.st.in_maintenance(**id, t))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in overrun {
+            let pool = &self.st.meta.pool;
+            let split = async {
+                models::outage_close(pool, id, t).await?;
+                models::outage_open(pool, id, t, false).await
+            };
+            match split.await {
+                Ok(()) => {
+                    self.outages.insert(id, false);
+                }
+                Err(e) => tracing::warn!("cannot record outage: {e:#}"),
             }
         }
     }
@@ -886,6 +1031,31 @@ fn trusted(rule: &Rule<'_>, ip: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn threshold_rule_steps() {
+        let mut s = RuleState::default();
+        assert_eq!(s.step(false, 60, 100), None);
+        assert_eq!(s.step(true, 60, 100), Some(true));
+        // Still over: one alert per episode.
+        assert_eq!(s.step(true, 60, 500), None);
+        assert_eq!(s.step(false, 60, 510), Some(false));
+        // A new episode inside the cooldown stays quiet until it ends.
+        s.last_fired = 500;
+        assert_eq!(s.step(true, 60, 520), None);
+        assert_eq!(s.step(true, 60, 570), Some(true));
+    }
+
+    #[test]
+    fn ping_window() {
+        let ring: VecDeque<_> =
+            [(0, Some(9_000_000)), (10, Some(10_000)), (20, None), (30, Some(30_000)), (40, None)].into();
+        assert_eq!(ping_stats(&ring, 10), Some(PingStats { avg_ms: Some(20.0), loss: 50.0 }));
+        // Too few probes to judge.
+        assert_eq!(ping_stats(&ring, 25), None);
+        let lost: VecDeque<_> = [(1, None), (2, None), (3, None)].into();
+        assert_eq!(ping_stats(&lost, 0), Some(PingStats { avg_ms: None, loss: 100.0 }));
+    }
 
     #[test]
     fn templates() {

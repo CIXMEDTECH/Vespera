@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
-use vespera_proto::{AgentMsg, ErrorCode, FEATURE_UPGRADE, PROTO_VERSION, ServerMsg, Welcome};
+use vespera_proto::{AgentMsg, ErrorCode, FEATURE_PROBE, FEATURE_UPGRADE, PROTO_VERSION, ServerMsg, Welcome};
 
 use crate::alert::AlertEvent;
 use crate::auth::client_ip;
@@ -81,7 +81,7 @@ async fn session(st: St, node_id: i64, ip: String, socket: WebSocket) -> anyhow:
     .await?;
     send(&mut sink, &ServerMsg::PingTasks(st.ping_tasks_for(node_id))).await?;
     // Older agents ignore this; newer ones answer with their own feature list.
-    send(&mut sink, &ServerMsg::Features(vec![FEATURE_UPGRADE.into()])).await?;
+    send(&mut sink, &ServerMsg::Features(vec![FEATURE_UPGRADE.into(), FEATURE_PROBE.into()])).await?;
 
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(64);
     let (conn_id, old) = st.hub.attach(node_id, tx);
@@ -160,6 +160,7 @@ async fn handle(
             let known: Vec<i64> = st.ping_tasks.read().iter().map(|t| t.id).collect();
             let v: Vec<_> = v.into_iter().filter(|p| known.contains(&p.task_id)).collect();
             if !v.is_empty() {
+                st.hub.record_pings(node_id, &v);
                 st.writer.send(WriteOp::Pings(node_id, v));
             }
         }
@@ -202,6 +203,7 @@ async fn handle(
                 UpgradeStatus { version: r.version, ok: Some(r.ok), message: r.message, at: crate::db::now() },
             );
         }
+        AgentMsg::ProbeResult(r) => st.finish_probe(node_id, r),
         AgentMsg::Hello(_) => {}
     }
     Ok(())

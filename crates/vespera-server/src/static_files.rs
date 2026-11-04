@@ -213,7 +213,11 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
     }
 
     // Themes only replace public pages; admin and login always use the built-in UI.
-    let builtin_route = path == "login" || path == "admin" || path.starts_with("admin/");
+    let builtin_route = path == "login"
+        || path == "admin"
+        || path.starts_with("admin/")
+        || path == "latency"
+        || st.status_pages.read().iter().any(|p| p.slug == path);
     let theme = if builtin_route {
         None
     } else {

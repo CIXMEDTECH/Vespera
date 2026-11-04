@@ -23,7 +23,18 @@ export function selectionSummary(t: (k: string, v?: Record<string, string | numb
  * Pick the nodes a rule or ping task applies to: search, group filter, select all /
  * none / invert, and whether nodes added later are included automatically.
  */
-export function NodeSelector({ nodes, value, onChange }: { nodes: AdminNode[]; value: NodeSelection; onChange: (v: NodeSelection) => void }) {
+export function NodeSelector({
+  nodes,
+  value,
+  onChange,
+  fixedList,
+}: {
+  nodes: AdminNode[];
+  value: NodeSelection;
+  onChange: (v: NodeSelection) => void;
+  /** Exactly the picked nodes: no option to include new ones. */
+  fixedList?: boolean;
+}) {
   const { t } = useI18n();
   const lv = useLive();
   const [q, setQ] = useState("");
@@ -62,11 +73,13 @@ export function NodeSelector({ nodes, value, onChange }: { nodes: AdminNode[]; v
   return (
     <div className="rounded-lg border border-line bg-panel-2/40">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <Switch
-          checked={value.all_nodes}
-          onChange={(v) => emit(checked, v)}
-          label={<span className="text-xs">{t("Include new nodes automatically")}</span>}
-        />
+        {!fixedList && (
+          <Switch
+            checked={value.all_nodes}
+            onChange={(v) => emit(checked, v)}
+            label={<span className="text-xs">{t("Include new nodes automatically")}</span>}
+          />
+        )}
         <span className="ml-auto text-xs text-faint">{t("{n} / {total} selected", { n: checked.size, total: nodes.length })}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">

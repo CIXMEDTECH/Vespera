@@ -13,6 +13,7 @@ import Dashboard from "./Dashboard";
 import Nodes from "./Nodes";
 import PingTasks from "./PingTasks";
 import Notify from "./notify";
+import StatusPages from "./StatusPages";
 import Setup from "./Setup";
 import AccountPage from "./Account";
 import ThemesPage from "./Themes";
@@ -81,6 +82,7 @@ export default function AdminLayout() {
                 <Route index element={<Dashboard />} />
                 <Route path="nodes" element={<Nodes />} />
                 <Route path="ping" element={<PingTasks />} />
+                <Route path="status-pages" element={<StatusPages />} />
                 <Route path="ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
                 <Route path="alerts" element={<Navigate to="/admin/notify/rules" replace />} />
                 <Route path="alerts/ssh" element={<Navigate to="/admin/notify/ssh" replace />} />

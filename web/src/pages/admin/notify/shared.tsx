@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type AdminNode, type Channel, type Rule } from "../../../lib/api";
+import { api, type AdminNode, type Channel, type PingTask, type Rule } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { Button, Field, Input, Modal, Select, Switch, Textarea, errorText, useConfirm, useToast } from "../../../components/ui";
 import { NodeSelector, selectionSummary } from "../../../components/NodeSelector";
@@ -8,6 +8,7 @@ import { NodeSelector, selectionSummary } from "../../../components/NodeSelector
 export const RULE_LABEL: Record<Rule["kind"], string> = {
   offline: "Node offline",
   load: "High load",
+  ping: "Latency / packet loss",
   expiry: "Expiry reminder",
   traffic: "Traffic quota",
   ssh_login: "SSH login",
@@ -19,6 +20,7 @@ export const RULE_LABEL: Record<Rule["kind"], string> = {
 const RULE_VARS: Record<Rule["kind"], string> = {
   offline: "{node} {duration} {time}",
   load: "{node} {metric} {avg} {peak} {ratio} {threshold} {duration} {time}",
+  ping: "{node} {task} {metric} {value} {threshold} {duration} {time}",
   expiry: "{node} {expire_date} {days}",
   traffic: "{node} {used} {limit} {percent} {cycle_start}",
   ssh_login: "{node} {user} {ip} {port} {method} {key_fp} {time}",
@@ -30,8 +32,12 @@ const RULE_VARS: Record<Rule["kind"], string> = {
 /** Saved with new rules, so what the form shows is what the engine uses. */
 const DEFAULT_PARAMS: Partial<Record<Rule["kind"], Record<string, unknown>>> = {
   load: { metric: "cpu", threshold: 90, duration_s: 600, ratio: 0.8, notify_recover: true },
+  ping: { metric: "latency", threshold: 200, duration_s: 300, notify_recover: true },
   traffic_report: { daily: true, weekly: false, monthly: true, hour: 9, weekday: 1 },
 };
+
+/** Rule kinds that watch a value against a threshold. */
+const THRESHOLD_KINDS: Rule["kind"][] = ["load", "ping"];
 
 /** Rule kinds that are not tied to a node. */
 export const GLOBAL_KINDS: Rule["kind"][] = ["admin_login"];
@@ -135,7 +141,7 @@ export function RuleEditor({
   const [params, setParams] = useState<Record<string, unknown>>(rule?.params ?? { ...DEFAULT_PARAMS[kinds[0]] });
   const [nodeSel, setNodeSel] = useState({ all_nodes: rule?.all_nodes ?? true, node_ids: rule?.node_ids ?? [] });
   const [channelIds, setChannelIds] = useState<number[]>(rule?.channel_ids ?? []);
-  const [cooldown, setCooldown] = useState(rule?.cooldown_s ?? (kind === "load" ? 3600 : 0));
+  const [cooldown, setCooldown] = useState(rule?.cooldown_s ?? (THRESHOLD_KINDS.includes(kind) ? 3600 : 0));
   const [enabled, setEnabled] = useState(rule?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const p = (k: string, d: unknown) => (params[k] ?? d) as never;
@@ -186,7 +192,7 @@ export function RuleEditor({
                 const k = e.target.value as Rule["kind"];
                 setKind(k);
                 setParams({ ...DEFAULT_PARAMS[k] });
-                setCooldown(k === "load" ? 3600 : 0);
+                setCooldown(THRESHOLD_KINDS.includes(k) ? 3600 : 0);
               }}
             >
               {kinds.map((k) => (
@@ -237,6 +243,31 @@ export function RuleEditor({
                 max={100}
                 value={Math.round(p("ratio", 0.8) * 100)}
                 onChange={(e) => setP("ratio", Number(e.target.value) / 100)}
+              />
+            </Field>
+            {switches(<Switch checked={p("notify_recover", true)} onChange={(v) => setP("notify_recover", v)} label={t("Notify on recovery")} />)}
+          </>
+        )}
+        {kind === "ping" && (
+          <>
+            <PingTaskField value={p("task_id", 0)} onChange={(v) => setP("task_id", v)} />
+            <Field label={t("Metric")}>
+              <Select
+                value={p("metric", "latency")}
+                onChange={(e) => setParams({ ...params, metric: e.target.value, threshold: e.target.value === "loss" ? 20 : 200 })}
+              >
+                <option value="latency">{t("Latency")} (ms)</option>
+                <option value="loss">{t("Packet loss")} (%)</option>
+              </Select>
+            </Field>
+            {num("threshold", t("Threshold"), 200, { step: 0.1, min: 0 })}
+            <Field label={t("Duration (minutes)")} hint={t("1 to 60 minutes. Averaged over this window, with at least 3 probes.")}>
+              <Input
+                type="number"
+                min={1}
+                max={60}
+                value={Math.round(p("duration_s", 300) / 60)}
+                onChange={(e) => setP("duration_s", Math.round(Number(e.target.value) * 60))}
               />
             </Field>
             {switches(<Switch checked={p("notify_recover", true)} onChange={(v) => setP("notify_recover", v)} label={t("Notify on recovery")} />)}
@@ -300,7 +331,7 @@ export function RuleEditor({
         )}
 
         {kind !== "traffic_report" && (
-          <Field label={t("Cooldown (s)")} hint={kind === "load" ? t("Minimum time between two alerts for the same node.") : undefined}>
+          <Field label={t("Cooldown (s)")} hint={THRESHOLD_KINDS.includes(kind) ? t("Minimum time between two alerts for the same node.") : undefined}>
             <Input type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
           </Field>
         )}
@@ -343,5 +374,28 @@ export function RuleEditor({
         )}
       </div>
     </Modal>
+  );
+}
+
+/** Which ping task a latency rule watches; picks the first one for a new rule. */
+function PingTaskField({ value, onChange }: { value: number; onChange: (id: number) => void }) {
+  const { t } = useI18n();
+  const tasks = useQuery({ queryKey: ["ping-tasks"], queryFn: () => api.get<PingTask[]>("/api/admin/ping-tasks") });
+  const first = tasks.data?.[0]?.id;
+  useEffect(() => {
+    if (!value && first) onChange(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, first]);
+  return (
+    <Field label={t("Ping task")} hint={tasks.data?.length === 0 ? t("Add a ping task first.") : undefined}>
+      <Select value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {!tasks.data?.some((x) => x.id === value) && <option value={value}>{t("Deleted task")}</option>}
+        {tasks.data?.map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.name}
+          </option>
+        ))}
+      </Select>
+    </Field>
   );
 }

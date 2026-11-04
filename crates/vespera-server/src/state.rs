@@ -1,16 +1,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use anyhow::Result;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
-use vespera_proto::{PingKind, PingTask, ServerMsg};
+use tokio::sync::{mpsc, oneshot};
+use vespera_proto::{PingKind, PingTask, ProbeOrder, ProbeResult, ServerMsg};
 
 use crate::alert::AlertEvent;
 use crate::auth::LoginLimiter;
 use crate::db::compact::Retention;
-use crate::db::models::{self, ChannelRow, PingTaskRow, RuleRow};
+use crate::db::models::{self, ChannelRow, MaintenanceRow, PingTaskRow, RuleRow, StatusPageRow};
 use crate::db::storage::StorageCfg;
 use crate::db::writer::Writer;
 use crate::db::{Db, MonDb};
@@ -130,6 +132,12 @@ impl Default for Settings {
 
 const SETTINGS_KEY: &str = "settings";
 
+/// The node asked for a one-off test and where its answer goes.
+type ProbeWaiter = (i64, oneshot::Sender<Option<u32>>);
+
+/// How long a one-off latency test may take; agents give up on a probe after 3s.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// Every summary item the home page knows.
 pub const HOME_CARDS: &[&str] = &["time", "online", "regions", "traffic", "speed"];
 
@@ -187,6 +195,16 @@ pub struct AppState {
     pub limiter: LoginLimiter,
     /// TOTP secrets generated but not yet confirmed, by user id.
     pub pending_totp: Mutex<HashMap<i64, String>>,
+    pub passkeys: crate::passkey::Ceremonies,
+    /// One-off latency tests waiting for their agent: id -> (node, reply).
+    pub probes: Mutex<HashMap<u64, ProbeWaiter>>,
+    pub probe_seq: AtomicU64,
+    pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
+    pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
+    /// Rendered public status pages by slug: (when, body).
+    pub status_cache: Mutex<HashMap<String, (i64, Arc<serde_json::Value>)>>,
+    /// Since when node outages are recorded (unix seconds).
+    pub uptime_since: i64,
     pub started_at: i64,
     pub release: crate::agent_release::Releases,
     pub geoip: crate::geoip::GeoIp,
@@ -241,10 +259,55 @@ impl AppState {
     /// Reload ping tasks and push the new per-node lists to connected agents.
     pub async fn reload_ping_tasks(&self) -> Result<()> {
         *self.ping_tasks.write() = Arc::new(models::ping_tasks_all(&self.meta.pool).await?);
+        let known: Vec<i64> = self.ping_tasks.read().iter().map(|t| t.id).collect();
+        self.hub.retain_pings(&known);
         for (id, tx) in self.hub.senders() {
             let _ = tx.try_send(ServerMsg::PingTasks(self.ping_tasks_for(id)));
         }
         Ok(())
+    }
+
+    pub async fn reload_maintenance(&self) -> Result<()> {
+        *self.maintenance.write() = Arc::new(models::maintenance_all(&self.meta.pool).await?);
+        self.status_cache.lock().clear();
+        Ok(())
+    }
+
+    pub async fn reload_status_pages(&self) -> Result<()> {
+        *self.status_pages.write() = Arc::new(models::status_pages_all(&self.meta.pool).await?);
+        self.status_cache.lock().clear();
+        Ok(())
+    }
+
+    /// Whether alerts about `node_id` are silenced at `t`.
+    pub fn in_maintenance(&self, node_id: i64, t: i64) -> bool {
+        self.maintenance.read().iter().any(|m| m.covers(node_id, t))
+    }
+
+    /// Ask a node's agent to measure a target once. `None` when no answer came:
+    /// the agent went away or took too long.
+    pub async fn probe(&self, node_id: i64, kind: PingKind, target: &str) -> Option<Option<u32>> {
+        let id = self.probe_seq.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.probes.lock().insert(id, (node_id, tx));
+        let order = ProbeOrder { id, kind, target: target.to_string() };
+        let answer = if self.hub.send_to(node_id, ServerMsg::Probe(order)) {
+            tokio::time::timeout(PROBE_TIMEOUT, rx).await.ok().and_then(|r| r.ok())
+        } else {
+            None
+        };
+        self.probes.lock().remove(&id);
+        answer
+    }
+
+    /// An agent answered a test; only the node that was asked counts.
+    pub fn finish_probe(&self, node_id: i64, r: ProbeResult) {
+        let mut probes = self.probes.lock();
+        if probes.get(&r.id).is_some_and(|(n, _)| *n == node_id)
+            && let Some((_, tx)) = probes.remove(&r.id)
+        {
+            let _ = tx.send(r.rtt_us);
+        }
     }
 
     pub fn ping_tasks_for(&self, node_id: i64) -> Vec<PingTask> {

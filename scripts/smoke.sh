@@ -43,6 +43,24 @@ curl -sf "$BASE/api/public/nodes/$UUID/ping?range=1h" >/dev/null || fail "ping a
 curl -sf "$BASE/api/public/nodes/$UUID/metrics?range=24h" >/dev/null || fail "history api"
 curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "fails api"
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
+curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
+
+# One-off latency test: the simulated agent does not announce it.
+T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | json "d[0]['status']")
+[ "$T" = unsupported ] || fail "ping test: $T"
+
+# Latency rule and maintenance window.
+post /api/admin/rules '{"name":"lat","kind":"ping","params":{"task_id":1,"metric":"loss","threshold":50},"all_nodes":true,"enabled":true}' >/dev/null || fail "ping rule"
+NOW=$(date +%s)
+post /api/admin/maintenance "{\"name\":\"m\",\"all_nodes\":true,\"starts_at\":$NOW,\"ends_at\":$((NOW + 3600))}" >/dev/null || fail "maintenance"
+
+# Status page: public, at its own path, without anything private; paths the panel uses are refused.
+post /api/admin/status-pages '{"slug":"status","title":"S","node_ids":[1],"task_ids":[1],"show_latency":true,"enabled":true}' >/dev/null || fail "status page"
+BODY=$(curl -sf "$BASE/api/status/status") || fail "status api"
+[ "$(echo "$BODY" | json "d['nodes'][0]['status']")" = up ] || fail "status page node"
+echo "$BODY" | grep -q '127.0.0.1' && fail "status page leaks the probe target"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/status/nope")" = 404 ] || fail "unknown status page"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -H 'content-type: application/json' -d '{"slug":"admin","title":"x"}' "$BASE/api/admin/status-pages")" = 400 ] || fail "reserved path"
 
 # First-run wizard: pending on a fresh install, done after submitting it.
 get() { curl -sf -b "$COOKIES" "$BASE$1"; }
