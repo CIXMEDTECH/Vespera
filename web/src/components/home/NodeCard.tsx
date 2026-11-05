@@ -1,13 +1,15 @@
 import { Link } from "react-router";
-import { ArrowDown, ArrowUp, Clock3, Cpu, Loader2, TrendingUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock3, Cpu, Loader2, Radar, TrendingUp, X } from "lucide-react";
 import { CARD_BARS, CARD_METRICS_DEFAULT, CARD_ROWS, type CardMetric, type CardSpark, type PublicNode } from "../../lib/api";
 import { bytes, date, duration, levelColor, pct, speed, trafficUsed } from "../../lib/format";
 import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { History, LiveNode, NodeStatus } from "../../lib/live";
 import { osInfo } from "../../lib/os";
+import { usePingTest } from "../../lib/pingTest";
 import { Sparkline } from "../Chart";
 import { OsLogo } from "../OsLogo";
+import { PingTestResults } from "../PingTestResults";
 import { RegionFlag } from "../RegionFlag";
 import { Badge, Bar, cx } from "../ui";
 
@@ -181,6 +183,7 @@ export function NodeCard({
   metrics = CARD_METRICS_DEFAULT,
   spark = "cpu",
   onPing,
+  pingTest = false,
 }: {
   node: PublicNode;
   live?: LiveNode;
@@ -192,8 +195,11 @@ export function NodeCard({
   spark?: CardSpark;
   /** Opens the latency chart; no button when absent. */
   onPing?: () => void;
+  /** Offer the instant latency test. */
+  pingTest?: boolean;
 }) {
   const { t } = useI18n();
+  const test = usePingTest();
   const r = live?.online ? live.r : undefined;
   const os = osInfo(node.os);
   const traffic = nodeTraffic(node, live);
@@ -229,6 +235,18 @@ export function NodeCard({
           )}
         </div>
         <div className="relative z-10 flex shrink-0 items-center gap-1">
+          {pingTest && (
+            <button
+              type="button"
+              onClick={() => test.run(`/api/public/nodes/${node.uuid}/ping-test`)}
+              disabled={status !== "online" || test.testing}
+              title={t("Test latency now")}
+              aria-label={t("Test latency now")}
+              className="inline-flex size-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-40"
+            >
+              {test.testing ? <Loader2 className="size-4 animate-spin" /> : <Radar className="size-4" />}
+            </button>
+          )}
           {onPing && (
             <button
               type="button"
@@ -309,6 +327,18 @@ export function NodeCard({
       ) : (
         <div className="mt-3 flex min-h-[148px] flex-1 items-center justify-center rounded-xl border border-dashed border-line">
           <StatusNote live={live} status={status} />
+        </div>
+      )}
+
+      {test.shown && (
+        <div className="relative z-10 mt-3 border-t border-line pt-2.5">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-muted">{t("Latency now")}</span>
+            <button type="button" onClick={test.clear} aria-label={t("Close")} className="-m-1 rounded p-1 text-faint transition-colors hover:text-fg">
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <PingTestResults test={test} empty={t("No latency tasks on this node")} />
         </div>
       )}
     </div>

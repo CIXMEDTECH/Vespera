@@ -361,6 +361,38 @@ pub async fn sessions_delete_user(pool: &AnyPool, user_id: i64, except: Option<&
     Ok(())
 }
 
+/// Drops expired sessions, then the least recently used past `max` (0: no limit). `keep` always stays.
+pub async fn sessions_trim(pool: &AnyPool, user_id: i64, keep: &str, max: i64) -> Result<()> {
+    sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token_hash <> $2 AND expires_at <= $3")
+        .bind(user_id)
+        .bind(keep)
+        .bind(now())
+        .execute(pool)
+        .await?;
+    if max > 0 {
+        sqlx::query(
+            "DELETE FROM sessions WHERE user_id=$1 AND token_hash <> $2 AND token_hash NOT IN \
+             (SELECT token_hash FROM sessions WHERE user_id=$1 AND token_hash <> $2 \
+             ORDER BY last_seen DESC, created_at DESC LIMIT $3)",
+        )
+        .bind(user_id)
+        .bind(keep)
+        .bind(max - 1)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Applies a shorter session lifetime to the sessions already open.
+pub async fn sessions_cap_ttl(pool: &AnyPool, ttl_secs: i64) -> Result<()> {
+    sqlx::query("UPDATE sessions SET expires_at = last_seen + $1 WHERE expires_at > last_seen + $1")
+        .bind(ttl_secs)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn sessions_list(pool: &AnyPool, user_id: i64) -> Result<Vec<Session>> {
     Ok(sqlx::query_as::<_, Session>(
         "SELECT * FROM sessions WHERE user_id=$1 AND expires_at > $2 ORDER BY last_seen DESC",

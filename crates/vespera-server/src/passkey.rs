@@ -13,10 +13,11 @@ use serde_json::Value;
 use webauthn_rp::bin::{Decode, Encode};
 use webauthn_rp::request::auth::AuthenticationVerificationOptions;
 use webauthn_rp::request::register::{
-    PublicKeyCredentialUserEntity, RegistrationVerificationOptions, USER_HANDLE_MAX_LEN, UserHandle64, Username,
+    CredProtect, PublicKeyCredentialUserEntity, RegistrationVerificationOptions, USER_HANDLE_MAX_LEN, UserHandle64,
+    Username,
 };
 use webauthn_rp::request::{
-    AsciiDomain, BackupReq, FixedCapHashSet, InsertResult, PublicKeyCredentialDescriptor, RpId,
+    AsciiDomain, BackupReq, ExtensionInfo, FixedCapHashSet, InsertResult, PublicKeyCredentialDescriptor, RpId,
 };
 use webauthn_rp::response::register::{CompressedPubKey, DynamicState, StaticState};
 use webauthn_rp::response::{AuthTransports, CredentialId};
@@ -148,6 +149,10 @@ impl Ceremonies {
             .collect();
         let mut options = PublicKeyCredentialCreationOptions::passkey(&site.rp, user, exclude);
         options.timeout = TIMEOUT_MS;
+        // Ask for the strictest policy without enforcing it: browsers refuse authenticators
+        // that lack credProtect when it is enforced, which rules out most platform passkeys.
+        // Login requires user verification either way.
+        options.extensions.cred_protect = CredProtect::UserVerificationRequired(ExtensionInfo::AllowDontEnforceValue);
         let (server, client) = options.start_ceremony().map_err(|_| failed())?;
         started(self.reg.lock().insert_or_replace_all_expired(server))?;
         serde_json::to_value(&client).map_err(|_| failed())
@@ -394,6 +399,15 @@ mod tests {
         let body = a.get(&options, &site.origin, &site.rp_id, UP | UV);
         assert_eq!(LoginAttempt::parse(&body).unwrap().credential_id(), cred.id);
         assert!(login(&c, &site, &a, &cred, &body).is_ok());
+    }
+
+    #[test]
+    fn registration_does_not_enforce_cred_protect() {
+        let site = Site::parse("panel.example.com").unwrap();
+        let options = Ceremonies::default().start_registration(&site, "admin", &new_handle(), &[]).unwrap();
+        assert_eq!(options["extensions"]["credentialProtectionPolicy"], "userVerificationRequired");
+        assert_eq!(options["extensions"]["enforceCredentialProtectionPolicy"], false);
+        assert_eq!(options["authenticatorSelection"]["userVerification"], "required");
     }
 
     #[test]

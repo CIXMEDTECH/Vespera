@@ -41,6 +41,16 @@ function withAlpha(color: string, alpha: number): string {
   return color;
 }
 
+/** Newest value of a series, for the legend while the cursor is off the chart. */
+function latest(u: uPlot, sidx: number): number | null {
+  const values = u.data[sidx] as (number | null | undefined)[];
+  for (let i = values.length - 1; i >= 0; i--) {
+    const v = values[i];
+    if (v != null) return v;
+  }
+  return null;
+}
+
 function timeFmt(span: number) {
   const p = (n: number) => String(n).padStart(2, "0");
   return (_u: uPlot, splits: number[]) =>
@@ -111,7 +121,12 @@ export function TimeChart({
           },
         ],
         series: [
-          { value: (_u, v) => (v == null ? "–" : new Date(v * 1000).toLocaleString()) },
+          {
+            value: (u, v, sidx, idx) => {
+              const shown = idx == null ? latest(u, sidx) : v;
+              return shown == null ? "–" : new Date(shown * 1000).toLocaleString();
+            },
+          },
           ...series.map((s) => {
             const color = resolveColor(s.color);
             return {
@@ -125,7 +140,11 @@ export function TimeChart({
               // Left out, not undefined: an undefined key replaces uPlot's default.
               ...(!connectGaps && s.gapSecs ? { gaps: wideGaps(s.gapSecs) } : {}),
               ...(smooth ? { paths: uPlot.paths.spline?.() } : {}),
-              value: (_u: uPlot, v: number | null) => (v == null ? "–" : fmtRef.current(v)),
+              // Off the chart: the current value. Over a gap: nothing, that moment has no data.
+              value: (u: uPlot, v: number | null, sidx: number, idx: number | null) => {
+                const shown = idx == null ? latest(u, sidx) : v;
+                return shown == null ? "–" : fmtRef.current(shown);
+              },
             };
           }),
         ],

@@ -8,6 +8,19 @@ export class ApiError extends Error {
   }
 }
 
+function parseBody(text: string): unknown {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return text;
+  }
+}
+
+function failure(res: Response, data: unknown): ApiError {
+  const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  return new ApiError(res.status, String(obj.error ?? res.statusText), obj);
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -15,18 +28,38 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body !== undefined ? { "content-type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const text = await res.text();
-  let data: unknown = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = text;
-  }
-  if (!res.ok) {
-    const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-    throw new ApiError(res.status, String(obj.error ?? res.statusText), obj);
-  }
+  const data = parseBody(await res.text());
+  if (!res.ok) throw failure(res, data);
   return data as T;
+}
+
+/** POST to a server-sent events endpoint; resolves when the stream ends. */
+async function stream<T>(path: string, body: unknown, onEvent: (event: T) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) throw failure(res, parseBody(await res.text()));
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const event of events) {
+      const data = event
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim())
+        .join("");
+      if (data) onEvent(JSON.parse(data) as T);
+    }
+  }
 }
 
 export const api = {
@@ -34,6 +67,7 @@ export const api = {
   post: <T>(p: string, body: unknown = {}) => request<T>("POST", p, body),
   put: <T>(p: string, body: unknown) => request<T>("PUT", p, body),
   del: <T>(p: string) => request<T>("DELETE", p),
+  stream,
 };
 
 /** Color scheme for visitors without a saved choice. */
@@ -55,6 +89,7 @@ export interface SiteInfo {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_ping_test_public: boolean;
   card_metrics: CardMetric[];
   card_spark: CardSpark;
   theme: string;
@@ -274,12 +309,17 @@ export interface PingResponse {
   latest: Record<string, { ts: number; rtt_ms: number | null }>;
 }
 
-export interface PingTestResult {
-  node_id: number;
+/** One line of a latency test: a node, or a task of a node. */
+export interface PingTestRow {
+  id: number;
   name: string;
-  status: "ok" | "failed" | "offline" | "unsupported" | "timeout";
+  status: "pending" | "ok" | "failed" | "offline" | "unsupported" | "timeout";
   rtt_ms?: number;
 }
+
+export type PingTestEvent =
+  | { type: "plan"; rows: { id: number; name: string }[] }
+  | { type: "result"; id: number; status: PingTestRow["status"]; rtt_ms?: number };
 
 export interface PingOverview {
   tasks: { id: number; name: string; kind: string; interval_s: number }[];
@@ -426,6 +466,9 @@ export interface Settings {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_ping_test_public: boolean;
+  session_ttl_hours: number;
+  session_max: number;
   card_metrics: CardMetric[];
   card_spark: CardSpark;
   agent_auto_update: boolean;

@@ -408,7 +408,7 @@ pub async fn ping_list(State(st): State<St>, _u: AdminUser) -> Json<Vec<PingTask
     )
 }
 
-fn validate_ping_target(kind: &str, target: &str) -> ApiResult<PingKind> {
+pub(super) fn validate_ping_target(kind: &str, target: &str) -> ApiResult<PingKind> {
     let Some(parsed) = PingKind::parse(kind) else {
         return Err(ApiError::bad_request("kind must be icmp, tcp or http"));
     };
@@ -427,67 +427,6 @@ fn validate_ping(e: &mut PingTaskEdit) -> ApiResult<()> {
     validate_ping_target(&e.kind, &e.target)?;
     e.interval_s = if e.interval_s <= 0 { 60 } else { e.interval_s.clamp(5, 86400) };
     Ok(())
-}
-
-#[derive(Deserialize)]
-pub struct PingTestReq {
-    kind: String,
-    target: String,
-    #[serde(default)]
-    all_nodes: bool,
-    #[serde(default)]
-    node_ids: Vec<i64>,
-}
-
-#[derive(Serialize)]
-pub struct PingTestResult {
-    node_id: i64,
-    name: String,
-    /// `ok`, `failed`, `offline`, `unsupported` (agent too old) or `timeout`.
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rtt_ms: Option<f64>,
-}
-
-/// Measure a target once from the selected nodes, before saving a task.
-pub async fn ping_test(
-    State(st): State<St>,
-    _u: AdminUser,
-    Json(req): Json<PingTestReq>,
-) -> ApiResult<Json<Vec<PingTestResult>>> {
-    let target = req.target.trim();
-    if target.is_empty() {
-        return Err(ApiError::bad_request("target is required"));
-    }
-    let kind = validate_ping_target(&req.kind, target)?;
-    let mut nodes: Vec<(i64, i64, String, bool, bool)> = st.hub.with(|m| {
-        m.iter()
-            .filter(|(id, _)| models::node_selected(req.all_nodes, &req.node_ids, **id))
-            .map(|(id, l)| {
-                let probes = l.features.iter().any(|f| f == vespera_proto::FEATURE_PROBE);
-                (*id, l.node.weight, l.node.name.clone(), l.online, probes)
-            })
-            .collect()
-    });
-    nodes.sort_by(|a, b| (a.1, &a.2).cmp(&(b.1, &b.2)));
-    let results = nodes.into_iter().map(|(node_id, _, name, online, probes)| {
-        let st = st.clone();
-        async move {
-            let (status, rtt_ms) = if !online {
-                ("offline", None)
-            } else if !probes {
-                ("unsupported", None)
-            } else {
-                match st.probe(node_id, kind, target).await {
-                    Some(Some(us)) => ("ok", Some((us as f64 / 10.0).round() / 100.0)),
-                    Some(None) => ("failed", None),
-                    None => ("timeout", None),
-                }
-            };
-            PingTestResult { node_id, name, status, rtt_ms }
-        }
-    });
-    Ok(Json(futures_util::future::join_all(results).await))
 }
 
 pub async fn ping_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<PingTaskEdit>) -> JsonResult {
@@ -815,7 +754,7 @@ pub async fn settings_get(State(st): State<St>, _u: AdminUser) -> Json<Settings>
 
 pub async fn settings_put(
     State(st): State<St>,
-    _u: AdminUser,
+    u: AdminUser,
     ClientIp(ip): ClientIp,
     Json(mut s): Json<Settings>,
 ) -> JsonResult {
@@ -826,7 +765,14 @@ pub async fn settings_put(
     s.active_theme = old.active_theme.clone();
     let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
     let channel_changed = old.agent_channel != s.agent_channel;
+    let (session_ttl, session_max) = (s.session_ttl_secs(), s.session_max);
     st.save_settings(s).await?;
+    if session_ttl < old.session_ttl_secs() {
+        models::sessions_cap_ttl(&st.meta.pool, session_ttl).await?;
+    }
+    if session_max != old.session_max {
+        models::sessions_trim(&st.meta.pool, u.id, &u.token_hash, session_max).await?;
+    }
     if geoip_changed {
         let st = st.clone();
         tokio::spawn(async move {
@@ -906,6 +852,11 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         s.offline_position = "last".into();
     }
     s.retention = std::mem::take(&mut s.retention).normalized();
+    s.session_ttl_hours = match s.session_ttl_hours {
+        h if h <= 0 => crate::state::DEFAULT_SESSION_TTL_HOURS,
+        h => h.min(365 * 24),
+    };
+    s.session_max = s.session_max.clamp(0, 100);
     Ok(())
 }
 
@@ -1076,6 +1027,7 @@ pub struct SessionView {
     user_agent: String,
     created_at: i64,
     last_seen: i64,
+    expires_at: i64,
     current: bool,
 }
 
@@ -1090,17 +1042,32 @@ pub async fn sessions_list(State(st): State<St>, u: AdminUser) -> ApiResult<Json
                 user_agent: s.user_agent,
                 created_at: s.created_at,
                 last_seen: s.last_seen,
+                expires_at: s.expires_at,
             })
             .collect(),
     ))
 }
 
-pub async fn session_delete(State(st): State<St>, u: AdminUser, Path(id): Path<String>) -> JsonResult {
+pub async fn session_delete(
+    State(st): State<St>,
+    u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<String>,
+) -> JsonResult {
     let rows = models::sessions_list(&st.meta.pool, u.id).await?;
-    if !rows.iter().any(|s| s.token_hash == id) {
+    let Some(session) = rows.iter().find(|s| s.token_hash == id) else {
         return Err(ApiError::not_found());
-    }
+    };
     models::session_delete(&st.meta.pool, &id).await?;
+    let detail = format!("user={} ip={}", u.username, session.ip);
+    models::audit(&st.meta.pool, "session_revoked", &detail, &ip).await;
+    ok()
+}
+
+/// Signs out every session of the caller but the one making the request.
+pub async fn sessions_delete_others(State(st): State<St>, u: AdminUser, ClientIp(ip): ClientIp) -> JsonResult {
+    models::sessions_delete_user(&st.meta.pool, u.id, Some(&u.token_hash)).await?;
+    models::audit(&st.meta.pool, "sessions_revoked", &format!("user={}", u.username), &ip).await;
     ok()
 }
 

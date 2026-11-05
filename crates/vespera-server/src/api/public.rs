@@ -31,6 +31,7 @@ pub async fn info(State(st): State<St>) -> Json<Value> {
         "home_cards": s.home_cards,
         "offline_position": s.offline_position,
         "card_ping_chart": s.card_ping_chart,
+        "card_ping_test_public": s.card_ping_test_public,
         "card_metrics": s.card_metrics,
         "card_spark": s.card_spark,
         "theme": s.active_theme,
@@ -177,7 +178,11 @@ pub async fn nodes(
 
 /// Resolve a node uuid, hiding hidden nodes from guests.
 async fn visible_node(st: &St, headers: &HeaderMap, ip: &str, uuid: &str) -> ApiResult<Node> {
-    let v = viewer(st, headers, ip).await?;
+    node_for(st, &viewer(st, headers, ip).await?, uuid)
+}
+
+/// The node `uuid`, unless it is hidden from this viewer.
+pub fn node_for(st: &St, v: &Viewer, uuid: &str) -> ApiResult<Node> {
     let node = st.hub.with(|m| m.values().find(|l| l.node.uuid == uuid).map(|l| l.node.clone()));
     let node = node.ok_or_else(ApiError::not_found)?;
     if node.hidden != 0 && !v.admin {

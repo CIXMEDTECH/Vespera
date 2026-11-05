@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
-import { useNow, usePublicNodes, useSite } from "../lib/hooks";
+import { useMe, useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { useActiveSkin } from "../lib/skin";
 import { nodeStatus, useLive, type LiveState } from "../lib/live";
@@ -42,6 +42,7 @@ export default function Home() {
   // Re-evaluates the post-restart grace period for nodes that have not reconnected yet.
   const now = useNow(5000);
   const site = useSite();
+  const me = useMe();
   const { skin, config } = useActiveSkin();
   const aurora = skin === "aurora";
   const [group, setGroup] = useState("__all");
@@ -204,6 +205,7 @@ export default function Home() {
                             metrics={site.data?.card_metrics}
                             spark={site.data?.card_spark}
                             onPing={site.data?.card_ping_chart === false ? undefined : () => setPing(n)}
+                            pingTest={!!me.data || site.data?.card_ping_test_public === true}
                           />
                         </motion.div>
                       ))}

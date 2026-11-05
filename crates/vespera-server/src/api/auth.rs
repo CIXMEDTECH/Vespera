@@ -7,7 +7,6 @@ use serde_json::json;
 
 use crate::alert::AlertEvent;
 use crate::auth::{self, AdminUser, ClientIp};
-use crate::consts::SESSION_TTL_SECS;
 use crate::db::models::{self, Session};
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
@@ -86,20 +85,23 @@ async fn issue_session(
 ) -> ApiResult<Response> {
     st.limiter.reset(ip);
     let token = auth::random_token(32);
+    let token_hash = auth::sha256_hex(&token);
     let t = now();
+    let settings = st.settings();
     models::session_insert(
         &st.meta.pool,
         &Session {
-            token_hash: auth::sha256_hex(&token),
+            token_hash: token_hash.clone(),
             user_id,
             ip: ip.to_string(),
             user_agent: user_agent.to_string(),
             created_at: t,
             last_seen: t,
-            expires_at: t + SESSION_TTL_SECS,
+            expires_at: t + settings.session_ttl_secs(),
         },
     )
     .await?;
+    models::sessions_trim(&st.meta.pool, user_id, &token_hash, settings.session_max).await?;
     models::audit(&st.meta.pool, audit_action, &format!("user={username}"), ip).await;
     let cookie = auth::session_cookie(&token, auth::is_https(headers));
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok": true, "username": username}))).into_response())

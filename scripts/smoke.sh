@@ -46,7 +46,8 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
 # One-off latency test: the simulated agent does not announce it.
-T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | json "d[0]['status']")
+result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
+T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | result | json "d['status']")
 [ "$T" = unsupported ] || fail "ping test: $T"
 
 # Latency rule and maintenance window.
@@ -128,5 +129,40 @@ post /api/admin/themes/minimal/activate '{}' >/dev/null || fail "theme activate"
 curl -sf "$BASE/" | grep -q 'app.js' || fail "theme not served"
 curl -sf "$BASE/admin" | grep -q '/assets/' || fail "admin must keep the built-in UI"
 post /api/admin/themes/default/activate '{}' >/dev/null
+
+# Latency test on a card: admins only until opened to visitors, then rate limited.
+CARD="$BASE/api/public/nodes/$UUID/ping-test"
+code() { curl -s -o /dev/null -w '%{http_code}' -X POST "$@"; }
+[ "$(code "$CARD")" = 403 ] || fail "card test open to guests"
+post "/api/public/nodes/$UUID/ping-test" '{}' | result | json "d['status']" | grep -q unsupported || fail "card test as admin"
+put_settings "card_ping_test_public=True"
+BODY=$(curl -sf -X POST "$CARD") || fail "card test as guest"
+echo "$BODY" | grep -q '127.0.0.1' && fail "card test leaks the probe target"
+[ "$(curl -sf -X POST "$CARD" | result | json "d['status']")" = unsupported ] || fail "card test replay"
+for _ in 1 2 3 4; do curl -sf -X POST "$CARD" >/dev/null || fail "card test within the limit"; done
+[ "$(code "$CARD")" = 429 ] || fail "card test not rate limited"
+[ "$(code -H 'origin: https://evil.example.net' "$CARD")" = 403 ] || fail "card test accepts other origins"
+put_settings "card_ping_test_public=False"
+
+# Sessions: the least recently used goes past the limit, others can be revoked at once.
+sessions() { get /api/admin/sessions | json "len(d)"; }
+login() { curl -sf -c "$1" -H 'content-type: application/json' -d '{"username":"admin","password":"smoke-pass-123"}' "$BASE/api/auth/login" >/dev/null || fail "login $1"; }
+me() { curl -s -b "$1" -o /dev/null -w '%{http_code}' "$BASE/api/auth/me"; }
+login "$WORK/s1"
+login "$WORK/s2"
+[ "$(sessions)" -ge 3 ] || fail "sessions before the limit: $(sessions)"
+put_settings "session_max=2"
+[ "$(sessions)" = 2 ] || fail "limit on save: $(sessions)"
+[ "$(me "$COOKIES")" = 200 ] || fail "saving the limit ended the current session"
+put_settings "session_max=0"
+login "$WORK/s3"
+[ "$(me "$WORK/s3")" = 200 ] || fail "new session"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/sessions" >/dev/null || fail "revoke others"
+[ "$(sessions)" = 1 ] || fail "others still signed in: $(sessions)"
+[ "$(me "$WORK/s3")" = 401 ] || fail "revoked session still works"
+[ "$(me "$COOKIES")" = 200 ] || fail "revoking others ended the current session"
+put_settings "session_ttl_hours=2"
+LEFT=$(get /api/admin/sessions | json "d[0]['expires_at'] - d[0]['last_seen']")
+[ "$LEFT" -le 7200 ] || fail "shorter lifetime not applied: $LEFT"
 
 echo "SMOKE OK ($N live samples, $E ssh events)"

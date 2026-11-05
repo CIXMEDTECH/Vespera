@@ -12,6 +12,7 @@ mod hub;
 mod ingest;
 mod notify;
 mod passkey;
+mod ping_gate;
 mod share;
 mod state;
 mod static_files;
@@ -184,6 +185,7 @@ async fn serve(cfg: Config) -> Result<()> {
         passkeys: Default::default(),
         probes: Mutex::new(Default::default()),
         probe_seq: Default::default(),
+        ping_gate: Default::default(),
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
         status_cache: Mutex::new(Default::default()),

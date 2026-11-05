@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
+use futures_util::future::{join, join_all};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use vespera_proto::{SshEvent, SshFailSummary};
+use vespera_proto::{PingKind, SshEvent, SshFailSummary};
 
 use crate::db::models::{self, RuleRow};
 use crate::db::now;
@@ -223,7 +224,7 @@ pub fn render(tpl: &str, vars: &[(&str, String)]) -> String {
 
 fn default_template(kind: &str) -> (&'static str, &'static str) {
     match kind {
-        "offline" => ("🔴 {node} 离线", "节点 {node} 已离线 {duration}。\n离线时间：{time}"),
+        "offline" => ("🔴 {node} 离线", "节点 {node} 已离线 {duration}。\n离线时间：{time}\n诊断：{diagnosis}"),
         "online" => ("🟢 {node} 恢复上线", "节点 {node} 已恢复上线，离线时长 {duration}。\n时间：{time}"),
         "load" => (
             "⚠️ {node} {metric} 过高",
@@ -368,6 +369,51 @@ fn compose(
     Composed { event: tpl_kind.to_string(), title, body, data }
 }
 
+/// Other nodes asked about an offline one.
+const DIAGNOSIS_PEERS: usize = 3;
+
+/// What the answers of `asked` nodes, `reachable` of which got through, say about an
+/// offline node. Hedged on purpose: a node nobody reaches may just be behind a firewall.
+fn verdict(asked: usize, reachable: usize) -> String {
+    match (asked, reachable) {
+        (0, _) => "无法判断，没有可用于探测的在线节点或该节点的 IP".to_string(),
+        (_, 0) => format!("{asked} 个节点都连不上这台机器，可能是宕机或网络中断（也可能是防火墙拦截）"),
+        _ => format!("{reachable}/{asked} 个节点仍能连到这台机器，可能是 Agent 进程或它到面板的连接出了问题"),
+    }
+}
+
+/// Ask a few online nodes whether they can still reach `node_id`, by ICMP and by TCP
+/// on `port`, since many machines drop pings.
+async fn diagnose(st: &St, node_id: i64, port: u16) -> String {
+    let ip = st
+        .hub
+        .node(node_id)
+        .and_then(|n| n.ipv4.filter(|ip| !ip.is_empty()).or_else(|| n.ipv6.filter(|ip| !ip.is_empty())));
+    let Some(ip) = ip else { return verdict(0, 0) };
+    let tcp = if ip.contains(':') { format!("[{ip}]:{port}") } else { format!("{ip}:{port}") };
+    let mut peers: Vec<(i64, String, i64)> = st.hub.with(|m| {
+        m.iter()
+            .filter(|(id, l)| {
+                **id != node_id && l.online && l.features.iter().any(|f| f == vespera_proto::FEATURE_PROBE)
+            })
+            .map(|(id, l)| (l.node.weight, l.node.name.clone(), *id))
+            .collect()
+    });
+    peers.sort();
+    peers.truncate(DIAGNOSIS_PEERS);
+    let answers = join_all(
+        peers
+            .iter()
+            .map(|(_, _, peer)| join(st.probe(*peer, PingKind::Icmp, &ip), st.probe(*peer, PingKind::Tcp, &tcp))),
+    )
+    .await;
+    // A peer that said nothing at all knows nothing about the node.
+    let asked = answers.iter().filter(|(icmp, tcp)| icmp.is_some() || tcp.is_some()).count();
+    let reachable =
+        answers.iter().filter(|(icmp, tcp)| matches!(icmp, Some(Some(_))) || matches!(tcp, Some(Some(_)))).count();
+    verdict(asked, reachable)
+}
+
 /// The enabled channels a rule sends to (none selected means all of them).
 fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
     let wanted: Vec<i64> = serde_json::from_str(&row.channel_ids).unwrap_or_default();
@@ -450,6 +496,29 @@ impl Engine {
         });
     }
 
+    /// Like [`Self::fire`], with the other nodes' view of the offline one in the message.
+    fn fire_offline(&self, row: RuleRow, node_id: i64, since: i64, t: i64) {
+        let st = self.st.clone();
+        tokio::spawn(async move {
+            let rule = Rule::parse(&row);
+            let diagnosis = if rule.bool("diagnose", true) {
+                diagnose(&st, node_id, rule.i64("diagnose_port", 22).clamp(1, 65535) as u16).await
+            } else {
+                "未启用".to_string()
+            };
+            let vars = vec![
+                ("duration", fmt_duration(t - since)),
+                ("time", fmt_time(since)),
+                ("diagnosis", diagnosis.clone()),
+            ];
+            let c =
+                compose(&st, &rule, "offline", Some(node_id), vars, json!({"since": since, "diagnosis": diagnosis}));
+            let channels = channels_for(&st, &row);
+            tracing::info!(rule = %row.name, kind = "offline", node = node_id, channels = channels.len(), "alert fired");
+            let _ = deliver(&st, channels, &c).await;
+        });
+    }
+
     fn cooled(&mut self, rule: &RuleRow, node_id: i64, t: i64) -> bool {
         let s = self.state.entry((rule.id, node_id)).or_default();
         if t - s.last_fired < rule.cooldown_s {
@@ -484,7 +553,8 @@ impl Engine {
                             &rule,
                             "online",
                             Some(id),
-                            vec![("duration", fmt_duration(dur))],
+                            // Custom offline templates are used for this message too.
+                            vec![("duration", fmt_duration(dur)), ("diagnosis", "已恢复上线".to_string())],
                             json!({"offline_secs": dur}),
                         );
                     }
@@ -678,13 +748,7 @@ impl Engine {
                     continue;
                 }
                 self.offline_notified.insert((row.id, id));
-                self.fire(
-                    &rule,
-                    "offline",
-                    Some(id),
-                    vec![("duration", fmt_duration(t - since)), ("time", fmt_time(since))],
-                    json!({"since": since}),
-                );
+                self.fire_offline(row.clone(), id, since, t);
             }
         }
 
@@ -1031,6 +1095,20 @@ fn trusted(rule: &Rule<'_>, ip: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_verdicts() {
+        assert!(verdict(0, 0).starts_with("无法判断"));
+        assert!(verdict(3, 0).contains("3 个节点都连不上"));
+        assert!(verdict(3, 1).contains("1/3 个节点仍能连到"));
+    }
+
+    #[test]
+    fn offline_template_carries_the_diagnosis() {
+        let (_, body) = default_template("offline");
+        let text = render(body, &[("diagnosis", verdict(2, 2))]);
+        assert!(text.contains("诊断：2/2 个节点"), "{text}");
+    }
 
     #[test]
     fn threshold_rule_steps() {

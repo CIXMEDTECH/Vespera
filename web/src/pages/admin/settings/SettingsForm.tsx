@@ -27,10 +27,13 @@ export function SettingsForm({
   title,
   sub,
   children,
+  onSaved,
 }: {
   title: string;
   sub?: string;
   children: (d: Settings, set: Setter) => ReactNode;
+  /** After a save went through. */
+  onSaved?: () => void;
 }) {
   const { t } = useI18n();
   const qc = useQueryClient();
@@ -71,6 +74,7 @@ export function SettingsForm({
       qc.invalidateQueries({ queryKey: ["site"] });
       qc.invalidateQueries({ queryKey: ["geoip"] });
       setTimeout(() => qc.invalidateQueries({ queryKey: ["agent-release"] }), 3000);
+      onSaved?.();
     } catch (e) {
       toast(errorText(e), "bad");
     } finally {

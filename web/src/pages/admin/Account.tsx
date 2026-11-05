@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useNavigate } from "react-router";
 import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type Passkey } from "../../lib/api";
 import { ago, dateTime } from "../../lib/format";
 import { useMe } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
+import { live } from "../../lib/live";
 import { createPasskey, passkeyCancelled, passkeySupported, type ServerCreation } from "../../lib/webauthn";
 import { Badge, Button, Card, CardHeader, Code, Field, IconButton, Input, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
+import { Section, SettingsForm } from "./settings/SettingsForm";
 
 interface SessionRow {
   id: string;
@@ -17,6 +19,7 @@ interface SessionRow {
   user_agent: string;
   created_at: number;
   last_seen: number;
+  expires_at: number;
   current: boolean;
 }
 
@@ -37,15 +40,7 @@ export default function AccountPage() {
           </>
         }
       />
-      <Route
-        path="sessions"
-        element={
-          <>
-            <PageHeader title={t("Sessions")} sub={t("Devices signed in to this account.")} />
-            <SessionsCard />
-          </>
-        }
-      />
+      <Route path="sessions" element={<SessionsPage />} />
     </Routes>
   );
 }
@@ -270,17 +265,76 @@ function PasskeyCard() {
   );
 }
 
-function SessionsCard() {
+function SessionsPage() {
   const { t } = useI18n();
   const qc = useQueryClient();
+  return (
+    <SettingsForm title={t("Sessions")} sub={t("Devices signed in to this account.")} onSaved={() => qc.invalidateQueries({ queryKey: ["sessions"] })}>
+      {(d, set) => (
+        <>
+          <Section title={t("Session policy")}>
+            <Field label={t("Stay signed in (hours)")} hint={t("A session ends after this long without activity. 720 hours is 30 days.")}>
+              <Input type="number" min={1} max={8760} value={d.session_ttl_hours} onChange={(e) => set("session_ttl_hours", Number(e.target.value))} />
+            </Field>
+            <Field label={t("Maximum sessions")} hint={t("Signing in past the limit ends the least recently used session. 0 means no limit.")}>
+              <Input type="number" min={0} max={100} value={d.session_max} onChange={(e) => set("session_max", Number(e.target.value))} />
+            </Field>
+          </Section>
+          <SessionsCard />
+        </>
+      )}
+    </SettingsForm>
+  );
+}
+
+function SessionsCard() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const nav = useNavigate();
+  const qc = useQueryClient();
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api.get<SessionRow[]>("/api/admin/sessions") });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["sessions"] });
+  const others = (sessions.data ?? []).filter((s) => !s.current).length;
   const revoke = async (id: string) => {
-    await api.del(`/api/admin/sessions/${id}`);
-    qc.invalidateQueries({ queryKey: ["sessions"] });
+    try {
+      await api.del(`/api/admin/sessions/${id}`);
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  const revokeOthers = async () => {
+    if (!(await confirm({ title: t("Revoke all other sessions"), body: t("Every other device will be signed out."), confirmText: t("Revoke"), danger: true }))) return;
+    try {
+      await api.del("/api/admin/sessions");
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  const signOut = async () => {
+    try {
+      await api.post("/api/auth/logout");
+      await qc.invalidateQueries();
+      live.reconnect();
+      nav("/");
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
   };
   return (
     <Card>
-      <CardHeader title={t("Sessions")} />
+      <CardHeader
+        title={t("Sessions")}
+        right={
+          others > 0 ? (
+            <Button size="sm" onClick={revokeOthers}>
+              {t("Revoke all other sessions")}
+            </Button>
+          ) : undefined
+        }
+      />
       <div className="divide-y divide-line">
         {(sessions.data ?? []).map((s) => (
           <div key={s.id} className="flex items-center gap-3 px-5 py-3 text-sm">
@@ -298,8 +352,15 @@ function SessionsCard() {
               <div className="text-faint">
                 {t("Created")} {dateTime(s.created_at).slice(0, 10)}
               </div>
+              <div className="text-faint">
+                {t("Expires")} {dateTime(s.expires_at).slice(0, 10)}
+              </div>
             </div>
-            {!s.current && (
+            {s.current ? (
+              <Button size="sm" variant="ghost" onClick={signOut}>
+                {t("Sign out")}
+              </Button>
+            ) : (
               <Button size="sm" variant="ghost" onClick={() => revoke(s.id)}>
                 {t("Revoke")}
               </Button>

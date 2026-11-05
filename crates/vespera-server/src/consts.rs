@@ -8,7 +8,8 @@ pub const AGENT_REPO: &str = "CIXMEDTECH/Vespera-Agent";
 pub const SERVER_REPO: &str = "CIXMEDTECH/Vespera";
 
 pub const SESSION_COOKIE: &str = "vespera_session";
-pub const SESSION_TTL_SECS: i64 = 30 * 86400;
+/// Lifetime of the cookie, past the longest session: the server decides when a session ends.
+pub const SESSION_COOKIE_MAX_AGE_SECS: i64 = 366 * 86400;
 
 /// Raw URL of the agent install script on the agent repository's main branch.
 pub fn install_script_url() -> String {

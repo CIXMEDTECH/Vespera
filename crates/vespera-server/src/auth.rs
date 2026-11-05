@@ -15,7 +15,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use totp_rs::{Algorithm, Secret, TOTP};
 
-use crate::consts::{SESSION_COOKIE, SESSION_TTL_SECS};
+use crate::consts::{SESSION_COOKIE, SESSION_COOKIE_MAX_AGE_SECS};
 use crate::db::{models, now};
 use crate::error::ApiError;
 use crate::state::St;
@@ -120,7 +120,7 @@ pub fn is_https(headers: &HeaderMap) -> bool {
 
 pub fn session_cookie(token: &str, secure: bool) -> String {
     format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{}",
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_COOKIE_MAX_AGE_SECS}{}",
         if secure { "; Secure" } else { "" }
     )
 }
@@ -137,7 +137,7 @@ pub async fn session_user(st: &St, headers: &HeaderMap, ip: &str) -> Option<Admi
     let user = models::user_get(&st.meta.pool, session.user_id).await.ok()??;
     let t = now();
     if t - session.last_seen > 300 {
-        let _ = models::session_touch(&st.meta.pool, &hash, ip, t + SESSION_TTL_SECS).await;
+        let _ = models::session_touch(&st.meta.pool, &hash, ip, t + st.settings().session_ttl_secs()).await;
     }
     Some(AdminUser { id: user.id, username: user.username, token_hash: hash })
 }
@@ -151,15 +151,14 @@ pub struct AdminUser {
 
 /// Rejects cross-site state-changing requests: the `Origin` header, when
 /// present, must match `Host`.
-fn same_origin(parts: &Parts) -> bool {
-    if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+pub fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return true;
     }
-    let Some(origin) = parts.headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return true };
-    let host = parts
-        .headers
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return true };
+    let host = headers
         .get("x-forwarded-host")
-        .or_else(|| parts.headers.get(header::HOST))
+        .or_else(|| headers.get(header::HOST))
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let origin_host = origin.split("://").nth(1).unwrap_or(origin);
@@ -170,7 +169,7 @@ impl FromRequestParts<St> for AdminUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &St) -> Result<Self, Self::Rejection> {
-        if !same_origin(parts) {
+        if !same_origin(&parts.method, &parts.headers) {
             return Err(ApiError::forbidden("cross-origin request rejected"));
         }
         let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);

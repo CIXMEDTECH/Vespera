@@ -74,6 +74,8 @@ pub struct Settings {
     pub offline_position: String,
     /// Show a latency chart button on home page cards.
     pub card_ping_chart: bool,
+    /// Let visitors run the latency test on home page cards; admins always can.
+    pub card_ping_test_public: bool,
     /// What the built-in theme's node cards show (see [`CARD_METRICS`]).
     pub card_metrics: Vec<String>,
     /// What the trend line on node cards plots: `cpu`, `mem`, `disk`, `net` or `load`.
@@ -84,6 +86,10 @@ pub struct Settings {
     pub agent_channel: String,
     /// Short name of the public theme; `default` is the built-in UI.
     pub active_theme: String,
+    /// Sessions end after this many hours without activity.
+    pub session_ttl_hours: i64,
+    /// Sessions kept per user; signing in past it ends the least recently used. 0: no limit.
+    pub session_max: i64,
     /// How long monitoring data, SSH events and audit logs are kept.
     pub retention: Retention,
 }
@@ -120,20 +126,39 @@ impl Default for Settings {
             home_cards: HOME_CARDS.iter().map(|s| s.to_string()).collect(),
             offline_position: "last".into(),
             card_ping_chart: true,
+            card_ping_test_public: false,
             card_metrics: CARD_METRICS_DEFAULT.iter().map(|s| s.to_string()).collect(),
             card_spark: "cpu".into(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
             active_theme: "default".into(),
+            session_ttl_hours: DEFAULT_SESSION_TTL_HOURS,
+            session_max: 0,
             retention: Retention::default(),
         }
     }
 }
 
+impl Settings {
+    pub fn session_ttl_secs(&self) -> i64 {
+        self.session_ttl_hours * 3600
+    }
+}
+
 const SETTINGS_KEY: &str = "settings";
+pub const DEFAULT_SESSION_TTL_HOURS: i64 = 30 * 24;
 
 /// The node asked for a one-off test and where its answer goes.
 type ProbeWaiter = (i64, oneshot::Sender<Option<u32>>);
+
+/// Removes a waiter however its test ends, including a caller that went away.
+struct ForgetProbe<'a>(&'a Mutex<HashMap<u64, ProbeWaiter>>, u64);
+
+impl Drop for ForgetProbe<'_> {
+    fn drop(&mut self) {
+        self.0.lock().remove(&self.1);
+    }
+}
 
 /// How long a one-off latency test may take; agents give up on a probe after 3s.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -199,6 +224,7 @@ pub struct AppState {
     /// One-off latency tests waiting for their agent: id -> (node, reply).
     pub probes: Mutex<HashMap<u64, ProbeWaiter>>,
     pub probe_seq: AtomicU64,
+    pub ping_gate: crate::ping_gate::PingGate,
     pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
     /// Rendered public status pages by slug: (when, body).
@@ -290,14 +316,13 @@ impl AppState {
         let id = self.probe_seq.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.probes.lock().insert(id, (node_id, tx));
+        let _forget = ForgetProbe(&self.probes, id);
         let order = ProbeOrder { id, kind, target: target.to_string() };
-        let answer = if self.hub.send_to(node_id, ServerMsg::Probe(order)) {
+        if self.hub.send_to(node_id, ServerMsg::Probe(order)) {
             tokio::time::timeout(PROBE_TIMEOUT, rx).await.ok().and_then(|r| r.ok())
         } else {
             None
-        };
-        self.probes.lock().remove(&id);
-        answer
+        }
     }
 
     /// An agent answered a test; only the node that was asked counts.

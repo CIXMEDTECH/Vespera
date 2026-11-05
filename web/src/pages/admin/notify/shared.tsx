@@ -18,7 +18,7 @@ export const RULE_LABEL: Record<Rule["kind"], string> = {
 };
 
 const RULE_VARS: Record<Rule["kind"], string> = {
-  offline: "{node} {duration} {time}",
+  offline: "{node} {duration} {time} {diagnosis}",
   load: "{node} {metric} {avg} {peak} {ratio} {threshold} {duration} {time}",
   ping: "{node} {task} {metric} {value} {threshold} {duration} {time}",
   expiry: "{node} {expire_date} {days}",
@@ -213,6 +213,13 @@ export function RuleEditor({
             <div className="flex items-end pb-2">
               <Switch checked={p("notify_recover", true)} onChange={(v) => setP("notify_recover", v)} label={t("Notify on recovery")} />
             </div>
+            <div className="flex items-end pb-2">
+              <Switch checked={p("diagnose", true)} onChange={(v) => setP("diagnose", v)} label={t("Check from other nodes")} />
+            </div>
+            {p("diagnose", true) && num("diagnose_port", t("TCP port to check"), 22)}
+            <p className="text-xs text-faint sm:col-span-2">
+              {t("Online nodes try to reach the offline node by ICMP and TCP, and the result goes in the alert. Custom templates need the {diagnosis} variable.")}
+            </p>
           </>
         )}
         {kind === "load" && (

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Radar, Trash2 } from "lucide-react";
-import { api, type AdminNode, type PingTask, type PingTestResult } from "../../lib/api";
+import { api, type AdminNode, type PingTask } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { usePingTest } from "../../lib/pingTest";
 import { Badge, Button, Card, Empty, Field, IconButton, Input, Modal, Select, Spinner, errorText, useConfirm, useToast } from "../../components/ui";
 import { NodeSelector, selectionSummary } from "../../components/NodeSelector";
+import { PingTestResults } from "../../components/PingTestResults";
 import { PageHeader } from "./AdminLayout";
 
 export default function PingTasks() {
@@ -123,18 +125,10 @@ function TaskEditor({ task, nodes, onClose, onSaved }: { task: PingTask | null; 
       setBusy(false);
     }
   };
-  const [testing, setTesting] = useState(false);
-  const [results, setResults] = useState<PingTestResult[] | null>(null);
-  const test = async () => {
-    setTesting(true);
-    try {
-      const { kind, target, all_nodes, node_ids } = d;
-      setResults(await api.post<PingTestResult[]>("/api/admin/ping-tasks/test", { kind, target, all_nodes, node_ids }));
-    } catch (e) {
-      toast(errorText(e), "bad");
-    } finally {
-      setTesting(false);
-    }
+  const pingTest = usePingTest();
+  const test = () => {
+    const { kind, target, all_nodes, node_ids } = d;
+    pingTest.run("/api/admin/ping-tasks/test", { kind, target, all_nodes, node_ids });
   };
   const placeholder = d.kind === "tcp" ? "1.1.1.1:443" : d.kind === "http" ? "https://example.com" : "1.1.1.1";
   return (
@@ -169,44 +163,18 @@ function TaskEditor({ task, nodes, onClose, onSaved }: { task: PingTask | null; 
         <Field label={t("Target")} className="sm:col-span-2">
           <div className="flex gap-2">
             <Input value={d.target} placeholder={placeholder} onChange={(e) => setD({ ...d, target: e.target.value })} className="font-mono" />
-            <Button loading={testing} disabled={!d.target.trim()} onClick={test}>
+            <Button loading={pingTest.testing} disabled={!d.target.trim()} onClick={test}>
               <Radar className="size-4" />
               {t("Test")}
             </Button>
           </div>
         </Field>
-        {results && <TestResults results={results} />}
+        <PingTestResults test={pingTest} empty={t("No nodes selected")} className="max-h-44 rounded-lg border border-line bg-panel-2/40 px-3 py-2 sm:col-span-2 sm:grid-cols-2" />
         <div className="space-y-1.5 sm:col-span-2">
           <span className="text-xs font-medium text-muted">{t("Nodes")}</span>
           <NodeSelector nodes={nodes} value={d} onChange={(v) => setD({ ...d, ...v })} />
         </div>
       </div>
     </Modal>
-  );
-}
-
-/** What each selected agent measured just now. */
-function TestResults({ results }: { results: PingTestResult[] }) {
-  const { t } = useI18n();
-  const label: Record<Exclude<PingTestResult["status"], "ok">, string> = {
-    failed: t("Failed"),
-    offline: t("Offline"),
-    timeout: t("No answer"),
-    unsupported: t("Upgrade the agent to test"),
-  };
-  if (!results.length) return <p className="text-xs text-faint sm:col-span-2">{t("No nodes selected")}</p>;
-  return (
-    <div className="grid max-h-44 gap-x-6 gap-y-1 overflow-y-auto rounded-lg border border-line bg-panel-2/40 px-3 py-2 sm:col-span-2 sm:grid-cols-2">
-      {results.map((r) => (
-        <div key={r.node_id} className="flex min-w-0 items-center justify-between gap-3 text-xs">
-          <span className="truncate text-muted">{r.name}</span>
-          {r.status === "ok" ? (
-            <span className="num shrink-0 font-medium text-ok">{r.rtt_ms!.toFixed(1)} ms</span>
-          ) : (
-            <span className={r.status === "failed" || r.status === "timeout" ? "shrink-0 text-bad" : "shrink-0 text-faint"}>{label[r.status]}</span>
-          )}
-        </div>
-      ))}
-    </div>
   );
 }

@@ -3,6 +3,7 @@ mod auth;
 mod backup;
 mod dashboard;
 mod maintenance;
+mod ping_test;
 mod public;
 mod status;
 mod ws;
@@ -37,6 +38,7 @@ pub fn router(st: St) -> Router {
         .route("/api/public/nodes", get(public::nodes))
         .route("/api/public/nodes/{uuid}/metrics", get(public::metrics))
         .route("/api/public/nodes/{uuid}/ping", get(public::ping))
+        .route("/api/public/nodes/{uuid}/ping-test", post(ping_test::node))
         .route("/api/public/ping-overview", get(public::ping_overview))
         .route("/api/public/theme", get(public::theme))
         .route("/api/status/{slug}", get(status::public))
@@ -66,7 +68,7 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/nodes/{id}/traffic/reset", post(admin::node_traffic_reset))
         .route("/api/admin/nodes/{id}/traffic/calibrate", post(admin::node_traffic_calibrate))
         .route("/api/admin/ping-tasks", get(admin::ping_list).post(admin::ping_create))
-        .route("/api/admin/ping-tasks/test", post(admin::ping_test))
+        .route("/api/admin/ping-tasks/test", post(ping_test::target))
         .route("/api/admin/ping-tasks/{id}", put(admin::ping_update).delete(admin::ping_delete))
         .route("/api/admin/status-pages", get(status::list).post(status::create))
         .route("/api/admin/status-pages/{id}", put(status::update).delete(status::delete))
@@ -81,7 +83,7 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/ssh/events", get(admin::ssh_events))
         .route("/api/admin/ssh/fails", get(admin::ssh_fails))
         .route("/api/admin/settings", get(admin::settings_get).put(admin::settings_put))
-        .route("/api/admin/sessions", get(admin::sessions_list))
+        .route("/api/admin/sessions", get(admin::sessions_list).delete(admin::sessions_delete_others))
         .route("/api/admin/sessions/{id}", delete(admin::session_delete))
         .route("/api/admin/system", get(admin::system))
         .route("/api/admin/dashboard", get(dashboard::dashboard))
