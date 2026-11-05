@@ -132,8 +132,8 @@ jobs:
             VERSION=${{ steps.v.outputs.version }}
             GIT_SHA=${{ steps.v.outputs.sha }}
             BUILD_TIME=${{ steps.v.outputs.build_time }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No type=gha cache: uploading it from the self-hosted runner outlasts the
+          # one-hour upload URL and fails the job, while a cold build takes ~15 minutes.
 
       - name: GitHub release
         if: steps.v.outputs.is_tag == 'true'
