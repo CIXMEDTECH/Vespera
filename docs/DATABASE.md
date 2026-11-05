@@ -48,7 +48,7 @@ CREATE DATABASE "vespera" OWNER "vespera";
 ```yaml
 services:
   vespera:
-    image: ghcr.io/cidmex/vespera:beta
+    image: ghcr.io/cixmedtech/vespera:beta
     # ……原有配置
     depends_on:
       postgres:

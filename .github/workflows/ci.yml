@@ -14,7 +14,7 @@ env:
 
 jobs:
   web:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
           path: web/dist
 
   rust:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     needs: web
     services:
       postgres:
@@ -71,7 +71,7 @@ jobs:
 
   # End-to-end smoke test against both database backends.
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     needs: rust
     strategy:
       matrix:
@@ -107,21 +107,21 @@ jobs:
   # The agent repository keeps a copy of vespera-proto (synced with its
   # scripts/sync-proto.sh). Only warns: the panel is updated first by design.
   proto-sync:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v4
-      - name: Protocol crate matches cidmex/Vespera-Agent@main
+      - name: Protocol crate matches CIXMEDTECH/Vespera-Agent@main
         run: |
-          base=https://raw.githubusercontent.com/cidmex/Vespera-Agent/main
+          base=https://raw.githubusercontent.com/CIXMEDTECH/Vespera-Agent/main
           status=0
           for f in $(git ls-files crates/vespera-proto); do
             if ! remote=$(curl -fsSL "$base/$f"); then
-              echo "::warning::cannot fetch $f from cidmex/Vespera-Agent@main"
+              echo "::warning::cannot fetch $f from CIXMEDTECH/Vespera-Agent@main"
               status=1
             elif ! diff -u <(printf '%s\n' "$remote") <(printf '%s\n' "$(cat "$f")"); then
-              echo "::warning file=$f::differs from cidmex/Vespera-Agent@main; run scripts/sync-proto.sh in the agent repository"
+              echo "::warning file=$f::differs from CIXMEDTECH/Vespera-Agent@main; run scripts/sync-proto.sh in the agent repository"
               status=1
             fi
           done
-          [ "$status" -eq 0 ] && echo "vespera-proto is in sync with cidmex/Vespera-Agent@main"
+          [ "$status" -eq 0 ] && echo "vespera-proto is in sync with CIXMEDTECH/Vespera-Agent@main"
           exit 0

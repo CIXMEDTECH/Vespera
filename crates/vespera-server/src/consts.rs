@@ -3,9 +3,9 @@ pub const GIT_SHA: &str = env!("VESPERA_GIT_SHA");
 pub const BUILD_TIME: &str = env!("VESPERA_BUILD_TIME");
 
 /// GitHub repository of the agent; release binaries and `install.sh` live here.
-pub const AGENT_REPO: &str = "cidmex/Vespera-Agent";
+pub const AGENT_REPO: &str = "CIXMEDTECH/Vespera-Agent";
 /// GitHub repository of the panel itself.
-pub const SERVER_REPO: &str = "cidmex/Vespera";
+pub const SERVER_REPO: &str = "CIXMEDTECH/Vespera";
 
 pub const SESSION_COOKIE: &str = "vespera_session";
 pub const SESSION_TTL_SECS: i64 = 30 * 86400;

@@ -1,6 +1,6 @@
 # Vespera
 
-轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/cidmex/Vespera-Agent)。
+轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/CIXMEDTECH/Vespera-Agent)。
 
 > 当前为 **beta** 版本（`0.1.0-beta.5.2`），接口和数据结构可能还会调整。
 
@@ -42,7 +42,7 @@
 # docker-compose.yml
 services:
   vespera:
-    image: ghcr.io/cidmex/vespera:beta
+    image: ghcr.io/cixmedtech/vespera:beta
     container_name: vespera
     restart: unless-stopped
     ports:
@@ -141,7 +141,7 @@ status.example.com {
 
 ## Agent 自动更新
 
-- **版本检查**：面板每小时请求一次 `api.github.com/repos/cidmex/Vespera-Agent/releases`，按渠道挑选最新版本。`beta` 渠道包含预发布版本，`stable` 渠道只看正式版。
+- **版本检查**：面板每小时请求一次 `api.github.com/repos/CIXMEDTECH/Vespera-Agent/releases`，按渠道挑选最新版本。`beta` 渠道包含预发布版本，`stable` 渠道只看正式版。
 - **推送升级**：开启自动更新时，面板会把升级指令推送给版本较旧的 Agent；也可以在节点列表里点“升级”或“全部升级”。
 - **加速下载**：二进制下载会走“设置 → 系统 → Agent → 下载加速前缀”。校验和优先直接从 GitHub 获取，因此加速镜像无法同时篡改二进制和校验和。
 - **Agent 端**：Agent 校验 SHA256 后原子替换自身，并用原来的参数重新启动。启动时加上 `--disable-auto-update`，Agent 就会拒绝面板的升级指令。

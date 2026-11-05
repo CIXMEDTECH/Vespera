@@ -1,6 +1,6 @@
 services:
   vespera:
-    image: ghcr.io/cidmex/vespera:beta
+    image: ghcr.io/cixmedtech/vespera:beta
     container_name: vespera
     restart: unless-stopped
     ports:

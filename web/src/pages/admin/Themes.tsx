@@ -159,7 +159,7 @@ export default function ThemesPage() {
       <p className="mt-5 text-xs text-faint">
         {t("Only install themes you trust: theme scripts run on the panel's origin.")}{" "}
         <a
-          href="https://github.com/cidmex/Vespera/blob/main/docs/THEME.md"
+          href="https://github.com/CIXMEDTECH/Vespera/blob/main/docs/THEME.md"
           target="_blank"
           rel="noopener"
           className="inline-flex items-center gap-0.5 text-muted hover:text-fg"
