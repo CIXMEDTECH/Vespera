@@ -142,6 +142,13 @@ pub async fn session_user(st: &St, headers: &HeaderMap, ip: &str) -> Option<Admi
     Some(AdminUser { id: user.id, username: user.username, token_hash: hash })
 }
 
+/// Whether a request comes with a live session. Read only, for pages and files that
+/// are no sign of activity.
+pub async fn is_admin(st: &St, headers: &HeaderMap) -> bool {
+    let Some(token) = cookie_token(headers) else { return false };
+    matches!(models::session_get(&st.meta.pool, &sha256_hex(&token)).await, Ok(Some(_)))
+}
+
 #[derive(Debug, Clone)]
 pub struct AdminUser {
     pub id: i64,

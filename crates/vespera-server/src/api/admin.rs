@@ -857,6 +857,10 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         h => h.min(365 * 24),
     };
     s.session_max = s.session_max.clamp(0, 100);
+    s.private_site |= s.strict_private;
+    if !crate::state::CARD_CHARTS.contains(&s.card_chart.as_str()) {
+        s.card_chart = "ping".into();
+    }
     Ok(())
 }
 
@@ -1115,6 +1119,9 @@ pub async fn share_create(
     ClientIp(ip): ClientIp,
     Json(req): Json<ShareReq>,
 ) -> JsonResult {
+    if st.settings().strict_private {
+        return Err(ApiError::bad_request("share links are off while the panel is fully private"));
+    }
     let s = crate::share::create(&st.meta.pool, req.hours).await?;
     models::audit(&st.meta.pool, "share_created", &format!("expires {}", s.expires_at), &ip).await;
     Ok(Json(share_json(Some(s))))

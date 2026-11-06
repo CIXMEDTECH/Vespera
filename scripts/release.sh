@@ -13,7 +13,7 @@ VERSION=$(awk '/^\[workspace.package\]/{f=1;next} /^\[/{f=0} f&&/^version/{gsub(
 [ -n "$VERSION" ] || die "cannot read [workspace.package] version from Cargo.toml"
 WEB=$(python3 -c 'import json;print(json.load(open("web/package.json"))["version"])')
 [ "$VERSION" = "$WEB" ] || die "Cargo.toml says $VERSION but web/package.json says $WEB"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || die "unexpected version format: $VERSION"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+(\.[0-9]+)?)?$ ]] || die "unexpected version format: $VERSION"
 
 [ -z "$(git status --porcelain)" ] || die "working tree has uncommitted changes"
 git fetch --tags --quiet origin

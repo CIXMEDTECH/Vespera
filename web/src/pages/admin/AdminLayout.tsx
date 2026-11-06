@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
+import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, LogOut, Menu, X } from "lucide-react";
 import { api, type SetupInfo } from "../../lib/api";
-import { useMe, useSite } from "../../lib/hooks";
+import { useMe, useSignOut, useSite } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
-import { live } from "../../lib/live";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
 import Dashboard from "./Dashboard";
@@ -33,8 +32,7 @@ const NESTED = ["settings", "notify", "themes"];
 
 export default function AdminLayout() {
   const me = useMe();
-  const nav = useNavigate();
-  const qc = useQueryClient();
+  const logout = useSignOut();
   const loc = useLocation();
   const setup = useQuery({
     queryKey: ["setup"],
@@ -52,12 +50,6 @@ export default function AdminLayout() {
   if (!me.data) return <Navigate to="/login" replace />;
   if (setup.data && !setup.data.done) return <Setup info={setup.data} />;
 
-  const logout = async () => {
-    await api.post("/api/auth/logout");
-    await qc.invalidateQueries();
-    live.reconnect();
-    nav("/");
-  };
 
   return (
     <div className="min-h-screen lg:flex">

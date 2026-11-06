@@ -1,5 +1,6 @@
 //! Public status pages: chosen nodes shown at a custom path, without login.
-//! They are published on purpose, so they ignore `private_site` and `hidden`.
+//! They are published on purpose, so they ignore `private_site` and `hidden`,
+//! but not `strict_private`.
 //! Only what the page shows leaves here: no IPs, hardware or probe targets.
 
 use std::collections::VecDeque;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use serde_json::{Value, json};
 
@@ -105,7 +107,11 @@ pub async fn delete(
 }
 
 /// The page at `slug`, for anyone.
-pub async fn public(State(st): State<St>, Path(slug): Path<String>) -> ApiResult<Json<Arc<Value>>> {
+pub async fn public(State(st): State<St>, headers: HeaderMap, Path(slug): Path<String>) -> ApiResult<Json<Arc<Value>>> {
+    // The one thing that overrides publishing a page.
+    if st.settings().strict_private && !crate::auth::is_admin(&st, &headers).await {
+        return Err(ApiError::not_found());
+    }
     let page = st.status_pages.read().iter().find(|p| p.slug == slug && p.enabled != 0).cloned();
     let page = page.ok_or_else(ApiError::not_found)?;
     let t = now();

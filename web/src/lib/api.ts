@@ -78,6 +78,7 @@ export interface SiteInfo {
   site_description: string;
   version: string;
   private_site: boolean;
+  strict_private: boolean;
   show_billing: boolean;
   show_traffic: boolean;
   default_view: "cards" | "table";
@@ -89,6 +90,7 @@ export interface SiteInfo {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_chart: CardChart;
   card_ping_test_public: boolean;
   card_metrics: CardMetric[];
   card_spark: CardSpark;
@@ -201,6 +203,10 @@ export type HomeCard = "time" | "online" | "regions" | "traffic" | "speed";
 export const HOME_CARDS: HomeCard[] = ["time", "online", "regions", "traffic", "speed"];
 
 /** What a node card can show, in display order: usage bars, the trend line, then detail rows. */
+/** What the chart button on node cards can open. */
+export const CARD_CHARTS = ["ping", "cpu", "mem", "net", "load", "conns", "disk"] as const;
+export type CardChart = (typeof CARD_CHARTS)[number];
+
 export const CARD_BARS = ["cpu", "mem", "disk", "swap"] as const;
 export const CARD_ROWS = ["net", "traffic", "load", "uptime", "conns", "procs"] as const;
 export type CardMetric = (typeof CARD_BARS)[number] | "spark" | (typeof CARD_ROWS)[number];
@@ -451,6 +457,7 @@ export interface Settings {
   font_family: string;
   radius: "none" | "small" | "default" | "large";
   private_site: boolean;
+  strict_private: boolean;
   public_show_ip: boolean;
   show_billing: boolean;
   show_traffic: boolean;
@@ -466,6 +473,7 @@ export interface Settings {
   home_cards: HomeCard[];
   offline_position: "last" | "first" | "keep";
   card_ping_chart: boolean;
+  card_chart: CardChart;
   card_ping_test_public: boolean;
   session_ttl_hours: number;
   session_max: number;
@@ -548,6 +556,7 @@ export interface SetupInfo extends StorageInfo {
   site_name: string;
   panel_url: string;
   private_site: boolean;
+  strict_private: boolean;
 }
 
 export interface Me {

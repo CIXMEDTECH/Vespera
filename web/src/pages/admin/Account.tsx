@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
-import { Route, Routes, useNavigate } from "react-router";
+import { Route, Routes } from "react-router";
 import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type Passkey } from "../../lib/api";
 import { ago, dateTime } from "../../lib/format";
-import { useMe } from "../../lib/hooks";
+import { useMe, useSignOut } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
-import { live } from "../../lib/live";
 import { createPasskey, passkeyCancelled, passkeySupported, type ServerCreation } from "../../lib/webauthn";
 import { Badge, Button, Card, CardHeader, Code, Field, IconButton, Input, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
@@ -291,7 +290,6 @@ function SessionsCard() {
   const { t } = useI18n();
   const toast = useToast();
   const confirm = useConfirm();
-  const nav = useNavigate();
   const qc = useQueryClient();
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api.get<SessionRow[]>("/api/admin/sessions") });
   const refresh = () => qc.invalidateQueries({ queryKey: ["sessions"] });
@@ -313,12 +311,10 @@ function SessionsCard() {
       toast(errorText(e), "bad");
     }
   };
+  const logout = useSignOut();
   const signOut = async () => {
     try {
-      await api.post("/api/auth/logout");
-      await qc.invalidateQueries();
-      live.reconnect();
-      nav("/");
+      await logout();
     } catch (e) {
       toast(errorText(e), "bad");
     }

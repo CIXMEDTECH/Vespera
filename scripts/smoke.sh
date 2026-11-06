@@ -165,4 +165,35 @@ put_settings "session_ttl_hours=2"
 LEFT=$(get /api/admin/sessions | json "d[0]['expires_at'] - d[0]['last_seen']")
 [ "$LEFT" -le 7200 ] || fail "shorter lifetime not applied: $LEFT"
 
+# Card chart: unknown values fall back to latency.
+put_settings "card_chart='nope'"
+[ "$(get /api/admin/settings | json "d['card_chart']")" = ping ] || fail "card chart not validated"
+put_settings "card_chart='cpu'"
+[ "$(curl -sf "$BASE/api/public/info" | json "d['card_chart']")" = cpu ] || fail "card chart not served"
+
+# Fully private: guests get a login page with nothing of the site, admins everything.
+SHARE=$(post /api/admin/share '{"hours":1}' | json "d['path']") || fail "share link"
+curl -s -c "$GUEST" -o /dev/null "$BASE$SHARE"
+put_settings "strict_private=True, custom_head='<meta name=smoke-marker>'"
+[ "$(get /api/admin/settings | json "d['private_site']")" = True ] || fail "fully private must imply private"
+curl -sf "$BASE/" | grep -qE 'Smoke|smoke-marker' && fail "index leaks the site to guests"
+[ "$(curl -sf "$BASE/api/public/info" | json "d['site_name']")" = Vespera ] || fail "info leaks the site name"
+[ -z "$(curl -sf "$BASE/api/public/info" | json "d['version']")" ] || fail "info leaks the version"
+curl -sf -b "$COOKIES" "$BASE/" | grep -q smoke-marker || fail "admin lost the customized index"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/public/info" | json "d['site_name']")" = Smoke ] || fail "admin lost the site name"
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(status "$BASE/api/public/nodes")" = 401 ] || fail "nodes open to guests"
+[ "$(status -H 'connection: upgrade' -H 'upgrade: websocket' -H 'sec-websocket-version: 13' -H 'sec-websocket-key: c21va2Utc21va2Utc21va2U=' "$BASE/api/ws")" = 401 ] || fail "live feed open to guests"
+[ "$(status "$BASE/api/status/status")" = 404 ] || fail "status page open to guests"
+[ "$(status -b "$COOKIES" "$BASE/api/status/status")" = 200 ] || fail "admin cannot preview the status page"
+[ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 401 ] || fail "share cookie still works"
+curl -s -o /dev/null -D - "$BASE$SHARE" | grep -qi '^set-cookie' && fail "share link still sets a cookie"
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"hours":1}' "$BASE/api/admin/share")" = 400 ] || fail "share link created"
+curl -sf "$BASE/api/health" >/dev/null || fail "health check blocked"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/public/nodes" | json "d[0]['online']")" = True ] || fail "agents cut off"
+put_settings "strict_private=False"
+[ "$(status "$BASE/api/status/status")" = 200 ] || fail "status page not back"
+[ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
+put_settings "private_site=False, custom_head=''"
+
 echo "SMOKE OK ($N live samples, $E ssh events)"

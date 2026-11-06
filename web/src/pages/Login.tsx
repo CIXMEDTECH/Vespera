@@ -23,6 +23,11 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
 
   const signedIn = async () => {
+    // A fully private panel served this page without any of the site: load it for real.
+    if (site.data?.strict_private) {
+      window.location.assign("/admin");
+      return;
+    }
     await qc.invalidateQueries();
     live.reconnect();
     nav("/admin");

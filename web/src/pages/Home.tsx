@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
-import { useMe, useNow, usePublicNodes, useSite } from "../lib/hooks";
+import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { useActiveSkin } from "../lib/skin";
 import { nodeStatus, useLive, type LiveState } from "../lib/live";
@@ -10,7 +10,7 @@ import { SiteFooter, TopBar } from "../components/TopBar";
 import { Clock, SummaryGrid, SummaryPicker, useHomeCards } from "../components/home/Summary";
 import { NodeCard, nodeTraffic } from "../components/home/NodeCard";
 import { NodeTable } from "../components/home/NodeTable";
-import { PingDialog } from "../components/home/PingDialog";
+import { NodeChartDialog } from "../components/home/NodeChartDialog";
 import { Card, Empty, Input, Select, Skeleton, Tabs } from "../components/ui";
 
 const NodeGlobe = lazy(() => import("../components/home/NodeGlobe"));
@@ -42,7 +42,6 @@ export default function Home() {
   // Re-evaluates the post-restart grace period for nodes that have not reconnected yet.
   const now = useNow(5000);
   const site = useSite();
-  const me = useMe();
   const { skin, config } = useActiveSkin();
   const aurora = skin === "aurora";
   const [group, setGroup] = useState("__all");
@@ -51,7 +50,7 @@ export default function Home() {
   const [savedView, setView] = useState<View | null>(() => readPref("vespera-view", ["cards", "table"] as const));
   const [sort, setSort] = useState<Sort>(() => readPref("vespera-sort", ["default", "name", "cpu", "traffic"] as const) ?? "default");
   const [cards, toggleCard] = useHomeCards(site.data?.home_cards);
-  const [ping, setPing] = useState<PublicNode | null>(null);
+  const [chart, setChart] = useState<PublicNode | null>(null);
   const view: View = savedView ?? site.data?.default_view ?? "cards";
 
   const list = useMemo(() => nodes.data ?? [], [nodes.data]);
@@ -204,8 +203,8 @@ export default function Home() {
                             status={nodeStatus(live, n.uuid, now)}
                             metrics={site.data?.card_metrics}
                             spark={site.data?.card_spark}
-                            onPing={site.data?.card_ping_chart === false ? undefined : () => setPing(n)}
-                            pingTest={!!me.data || site.data?.card_ping_test_public === true}
+                            chart={site.data?.card_chart}
+                            onChart={site.data?.card_ping_chart === false ? undefined : () => setChart(n)}
                           />
                         </motion.div>
                       ))}
@@ -220,7 +219,7 @@ export default function Home() {
         </div>
       </main>
       <SiteFooter />
-      {ping && <PingDialog uuid={ping.uuid} name={ping.name} open onClose={() => setPing(null)} />}
+      {chart && <NodeChartDialog uuid={chart.uuid} name={chart.name} initial={site.data?.card_chart} onClose={() => setChart(null)} />}
     </div>
   );
 }

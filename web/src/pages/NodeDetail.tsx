@@ -1,23 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
-import { api, type MetricSeries } from "../lib/api";
 import { bytes, date, duration, pct, speed, trafficUsed } from "../lib/format";
 import { osLabel } from "../lib/os";
 import { OsLogo } from "../components/OsLogo";
-import { useNow, usePublicNodes, useSite } from "../lib/hooks";
+import { useNow, usePublicNodes } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { nodeStatus, useLive } from "../lib/live";
-import { TimeChart } from "../components/Chart";
+import { usePingTest } from "../lib/pingTest";
+import { CARD_CHART_LABELS } from "../components/home/NodeCard";
+import { METRIC_KINDS, MetricChart, MetricRangeTabs, useSeries, type MetricRange } from "../components/MetricCharts";
 import { PingChart, PingLegend, PingRangeTabs, PingViewOptions, usePing, usePingRange, usePingView } from "../components/PingChart";
+import { PingTestButton, PingTestPanel } from "../components/PingTestResults";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
-import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot, Tabs } from "../components/ui";
-
-type Range = "live" | "1h" | "6h" | "24h" | "7d" | "30d";
-
-const RANGE_DAYS: Record<Range, number> = { live: 0, "1h": 0, "6h": 0, "24h": 1, "7d": 7, "30d": 30 };
+import { Badge, Bar, Card, CardHeader, Empty, PageIn, Skeleton, StatusDot } from "../components/ui";
 
 export default function NodeDetail() {
   const { uuid = "" } = useParams();
@@ -27,10 +24,9 @@ export default function NodeDetail() {
   const node = nodes.data?.find((n) => n.uuid === uuid);
   const l = live.nodes[uuid];
   const r = l?.online ? l.r : undefined;
-  const [range, setRange] = useState<Range>("live");
+  const [range, setRange] = useState<MetricRange>("live");
   const now = useNow(5000);
   const status = nodeStatus(live, uuid, now);
-  const historyDays = useSite().data?.history_days ?? 400;
 
   if (nodes.isLoading)
     return (
@@ -160,13 +156,7 @@ export default function NodeDetail() {
 
         <div className="mt-6 flex items-center justify-between gap-3">
           <h2 className="page-subtitle text-sm font-semibold">{t("Overview")}</h2>
-          <Tabs
-            value={range}
-            onChange={setRange}
-            items={(["live", "1h", "6h", "24h", "7d", "30d"] as Range[])
-              .filter((v) => RANGE_DAYS[v] <= historyDays)
-              .map((v) => ({ value: v, label: v === "live" ? t("Live") : v }))}
-          />
+          <MetricRangeTabs range={range} onChange={setRange} />
         </div>
         <Charts uuid={uuid} range={range} memTotal={r?.mem_total ?? node.mem_total} />
         <PingCharts uuid={uuid} />
@@ -185,65 +175,6 @@ function Mini({ label, value }: { label: string; value: string }) {
   );
 }
 
-function useSeries(uuid: string, range: Range) {
-  const live = useLive();
-  const q = useQuery({
-    queryKey: ["metrics", uuid, range],
-    queryFn: () => api.get<MetricSeries>(`/api/public/nodes/${uuid}/metrics?range=${range}`),
-    refetchInterval: range === "live" ? false : 60_000,
-  });
-  // In live mode, append each new realtime frame to the fetched ring.
-  const [extra, setExtra] = useState<MetricSeries | null>(null);
-  const lastTs = useRef(0);
-  useEffect(() => {
-    setExtra(null);
-    lastTs.current = 0;
-  }, [uuid, range, q.dataUpdatedAt]);
-  const r = live.nodes[uuid]?.r;
-  useEffect(() => {
-    if (range !== "live" || !q.data || !r) return;
-    const ts = Math.floor(live.ts / 1000);
-    const base = q.data.ts[q.data.ts.length - 1] ?? 0;
-    if (ts <= base || ts <= lastTs.current) return;
-    lastTs.current = ts;
-    setExtra((prev) => {
-      const e = prev ?? emptySeries();
-      const push = <K extends keyof MetricSeries>(k: K, v: number) => (e[k] as number[]).concat(v).slice(-600);
-      return {
-        res: 0,
-        ts: push("ts", ts),
-        cpu: push("cpu", r.cpu),
-        cpu_max: push("cpu_max", r.cpu),
-        mem: push("mem", r.mem),
-        swap: push("swap", r.swap),
-        disk: push("disk", r.disk),
-        net_rx: push("net_rx", r.rx),
-        net_tx: push("net_tx", r.tx),
-        load1: push("load1", r.load[0]),
-        tcp: push("tcp", r.tcp),
-        udp: push("udp", r.udp),
-        procs: push("procs", r.procs),
-      };
-    });
-  }, [live.ts, r, range, q.data]);
-
-  const data = useMemo(() => {
-    if (!q.data) return null;
-    if (!extra) return q.data;
-    const merged = emptySeries();
-    for (const k of Object.keys(merged) as (keyof MetricSeries)[]) {
-      if (k === "res") continue;
-      (merged[k] as number[]) = [...(q.data[k] as number[]), ...(extra[k] as number[])].slice(-600);
-    }
-    return merged;
-  }, [q.data, extra]);
-  return { data, loading: q.isLoading };
-}
-
-function emptySeries(): MetricSeries {
-  return { res: 0, ts: [], cpu: [], cpu_max: [], mem: [], swap: [], disk: [], net_rx: [], net_tx: [], load1: [], tcp: [], udp: [], procs: [] };
-}
-
 function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <Card>
@@ -253,7 +184,7 @@ function ChartCard({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
-function Charts({ uuid, range, memTotal }: { uuid: string; range: Range; memTotal: number }) {
+function Charts({ uuid, range, memTotal }: { uuid: string; range: MetricRange; memTotal: number }) {
   const { t } = useI18n();
   const { data, loading } = useSeries(uuid, range);
   if (loading || !data)
@@ -270,57 +201,13 @@ function Charts({ uuid, range, memTotal }: { uuid: string; range: Range; memTota
         <Empty title={t("No data yet")} />
       </Card>
     );
-  const pctFmt = (v: number) => `${v.toFixed(0)}%`;
   return (
     <div className="mt-3 grid gap-3 lg:grid-cols-2">
-      <ChartCard title="CPU">
-        <TimeChart
-          ts={data.ts}
-          yMax={100}
-          format={pctFmt}
-          series={[
-            { label: "CPU", color: "var(--accent)", values: data.cpu, fill: true },
-            ...(range !== "live" ? [{ label: "max", color: "var(--warn)", values: data.cpu_max, dash: true }] : []),
-          ]}
-        />
-      </ChartCard>
-      <ChartCard title={t("Memory")}>
-        <TimeChart
-          ts={data.ts}
-          yMax={memTotal || undefined}
-          format={(v) => bytes(v, 1)}
-          series={[
-            { label: t("Memory"), color: "var(--info)", values: data.mem, fill: true },
-            { label: t("Swap"), color: "var(--bad)", values: data.swap },
-          ]}
-        />
-      </ChartCard>
-      <ChartCard title={t("Network")}>
-        <TimeChart
-          ts={data.ts}
-          format={speed}
-          series={[
-            { label: t("Upload"), color: "var(--info)", values: data.net_tx, fill: true },
-            { label: t("Download"), color: "var(--ok)", values: data.net_rx, fill: true },
-          ]}
-        />
-      </ChartCard>
-      <ChartCard title={t("Load")}>
-        <TimeChart ts={data.ts} format={(v) => v.toFixed(2)} series={[{ label: "load1", color: "#a77bf3", values: data.load1, fill: true }]} />
-      </ChartCard>
-      <ChartCard title={t("Connections")}>
-        <TimeChart
-          ts={data.ts}
-          format={(v) => v.toFixed(0)}
-          series={[
-            { label: "TCP", color: "var(--accent)", values: data.tcp },
-            { label: "UDP", color: "#2fb9c9", values: data.udp },
-          ]}
-        />
-      </ChartCard>
-      <ChartCard title={t("Disk")}>
-        <TimeChart ts={data.ts} format={(v) => bytes(v, 1)} series={[{ label: t("Disk"), color: "#d9739e", values: data.disk, fill: true }]} />
-      </ChartCard>
+      {METRIC_KINDS.map((kind) => (
+        <ChartCard key={kind} title={t(CARD_CHART_LABELS[kind])}>
+          <MetricChart kind={kind} data={data} range={range} memTotal={memTotal} />
+        </ChartCard>
+      ))}
     </div>
   );
 }
@@ -330,11 +217,21 @@ function PingCharts({ uuid }: { uuid: string }) {
   const r = usePingRange();
   const d = usePing(uuid, r.range).data;
   const view = usePingView();
+  const test = usePingTest();
   // Nodes without any ping task get no card at all.
   if (d && d.tasks.length === 0) return null;
   return (
     <Card className="mt-3">
-      <CardHeader title={t("Latency")} right={<PingRangeTabs {...r} />} />
+      <CardHeader
+        title={t("Latency")}
+        right={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {!!d?.tasks.length && <PingTestButton uuid={uuid} test={test} />}
+            <PingRangeTabs {...r} />
+          </div>
+        }
+      />
+      <PingTestPanel test={test} className="mx-5 mt-3" />
       {d && d.ts.length > 0 && (
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-3">
           <PingLegend data={d} />

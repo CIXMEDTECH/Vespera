@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { api, ApiError, type PingOverview } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { PingDialog } from "../components/home/PingDialog";
+import { NodeChartDialog } from "../components/home/NodeChartDialog";
 import { RegionFlag } from "../components/RegionFlag";
 import { SiteFooter, TopBar } from "../components/TopBar";
 import { Card, Empty, Spinner, StatusDot, cx } from "../components/ui";
@@ -103,7 +103,7 @@ export default function LatencyOverview() {
         </Card>
       </main>
       <SiteFooter />
-      {open && <PingDialog uuid={open.uuid} name={open.name} open onClose={() => setOpen(null)} />}
+      {open && <NodeChartDialog uuid={open.uuid} name={open.name} onClose={() => setOpen(null)} />}
     </div>
   );
 }

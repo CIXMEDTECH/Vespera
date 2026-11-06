@@ -8,6 +8,30 @@ export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => api.get<SiteInfo>("/api/public/info"), staleTime: 60_000 });
 }
 
+/** Whether this viewer may run latency tests. */
+export function useCanPingTest(): boolean {
+  const me = useMe();
+  const site = useSite();
+  return !!me.data || site.data?.card_ping_test_public === true;
+}
+
+/** Signs out. A fully private panel reloads, so nothing of the site stays on screen. */
+export function useSignOut() {
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const site = useSite();
+  return async () => {
+    await api.post("/api/auth/logout");
+    if (site.data?.strict_private) {
+      window.location.assign("/login");
+      return;
+    }
+    await qc.invalidateQueries();
+    live.reconnect();
+    nav("/");
+  };
+}
+
 export function useMe() {
   return useQuery({
     queryKey: ["me"],

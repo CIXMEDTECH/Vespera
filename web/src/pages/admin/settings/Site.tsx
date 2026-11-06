@@ -30,10 +30,25 @@ export default function SiteSettings() {
           </Section>
           <Section title={t("Access")}>
             <div className="space-y-1.5 sm:col-span-2">
-              <Switch checked={d.private_site} onChange={(v) => set("private_site", v)} label={t("Private site")} />
+              <Switch
+                checked={d.private_site}
+                onChange={(v) => {
+                  set("private_site", v);
+                  if (!v) set("strict_private", false);
+                }}
+                label={t("Private site")}
+              />
               <p className="text-xs text-faint">{t("Visitors must sign in to see any page or public API.")}</p>
             </div>
-            {d.private_site && <ShareLink base={d.panel_url} />}
+            {d.private_site && (
+              <div className="space-y-1.5 sm:col-span-2">
+                <Switch checked={d.strict_private} onChange={(v) => set("strict_private", v)} label={t("Fully private")} />
+                <p className="text-xs text-faint">
+                  {t("Non-admins see only a blank login page: no site name, logo or custom code. Status pages return 404 and share links stop working until this is turned off.")}
+                </p>
+              </div>
+            )}
+            {d.private_site && !d.strict_private && <ShareLink base={d.panel_url} />}
           </Section>
           <Section title={t("Visitors")} sub={t("What guests can see, whatever the theme.")}>
             <div className="flex flex-col items-start gap-2.5 sm:col-span-2">
@@ -41,7 +56,7 @@ export default function SiteSettings() {
               <Switch checked={d.show_traffic} onChange={(v) => set("show_traffic", v)} label={t("Show cycle traffic and limits to visitors")} />
               <Switch checked={d.public_show_ip} onChange={(v) => set("public_show_ip", v)} label={t("Show IP addresses to visitors")} />
               <div className="space-y-1">
-                <Switch checked={d.card_ping_test_public} onChange={(v) => set("card_ping_test_public", v)} label={t("Let visitors test latency on node cards")} />
+                <Switch checked={d.card_ping_test_public} onChange={(v) => set("card_ping_test_public", v)} label={t("Let visitors run latency tests")} />
                 <p className="text-xs text-faint">{t("Admins can always test. Visitors are rate limited and only see task names and results.")}</p>
               </div>
             </div>

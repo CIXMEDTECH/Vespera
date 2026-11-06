@@ -8,6 +8,7 @@ use sqlx::AnyPool;
 
 use crate::auth::{random_token, sha256_hex};
 use crate::db::{models, now};
+use crate::state::St;
 
 pub const COOKIE: &str = "vespera_share";
 const TOKEN_KEY: &str = "share_token";
@@ -60,7 +61,12 @@ pub fn valid(token: &str) -> bool {
 }
 
 /// Whether the request carries a valid share cookie.
-pub fn granted(headers: &HeaderMap) -> bool {
+/// Whether a share cookie lets this visitor in: never on a strictly private panel.
+pub fn allowed(st: &St, headers: &HeaderMap) -> bool {
+    !st.settings().strict_private && granted(headers)
+}
+
+fn granted(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::COOKIE)
         .iter()

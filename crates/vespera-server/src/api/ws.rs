@@ -24,7 +24,7 @@ pub async fn browser_ws(
     ws: WebSocketUpgrade,
 ) -> Response {
     let session = session_user(&st, &headers, &ip).await.map(|u| u.token_hash);
-    if st.settings().private_site && session.is_none() && !crate::share::granted(&headers) {
+    if st.settings().private_site && session.is_none() && !crate::share::allowed(&st, &headers) {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
     }
     ws.max_message_size(64 << 10).on_upgrade(move |socket| run(st, socket, session))

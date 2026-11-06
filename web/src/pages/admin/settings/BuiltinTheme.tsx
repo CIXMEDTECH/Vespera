@@ -1,8 +1,8 @@
-import { CARD_BARS, CARD_ROWS, CARD_SPARKS, HOME_CARDS, type CardMetric, type CardSpark, type HomeCard, type Settings } from "../../../lib/api";
+import { CARD_BARS, CARD_CHARTS, CARD_ROWS, CARD_SPARKS, HOME_CARDS, type CardChart, type CardMetric, type CardSpark, type HomeCard, type Settings } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
 import { Field, Select, Switch } from "../../../components/ui";
 import { HOME_CARD_LABELS } from "../../../components/home/Summary";
-import { CARD_METRIC_LABELS, CARD_SPARK_LABELS } from "../../../components/home/NodeCard";
+import { CARD_CHART_LABELS, CARD_METRIC_LABELS, CARD_SPARK_LABELS } from "../../../components/home/NodeCard";
 import { Section, SettingsForm, type Setter } from "./SettingsForm";
 
 /** Settings of the built-in theme (stored in the site settings, served by `/api/public/info`). */
@@ -38,9 +38,23 @@ export default function BuiltinThemeSettings() {
                   <option value="keep">{t("Keep their place")}</option>
                 </Select>
               </Field>
-              <div className="flex items-end pb-2">
-                <Switch checked={d.card_ping_chart} onChange={(v) => set("card_ping_chart", v)} label={t("Latency chart button on cards")} />
-              </div>
+              <Field label={t("Chart button on cards")} hint={t("Which chart the button opens first. The others are one tab away.")}>
+                <Select
+                  value={d.card_ping_chart ? d.card_chart : "off"}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    set("card_ping_chart", v !== "off");
+                    if (v !== "off") set("card_chart", v as CardChart);
+                  }}
+                >
+                  <option value="off">{t("Off")}</option>
+                  {CARD_CHARTS.map((c) => (
+                    <option key={c} value={c}>
+                      {t(CARD_CHART_LABELS[c])}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </Section>
 
             <Section

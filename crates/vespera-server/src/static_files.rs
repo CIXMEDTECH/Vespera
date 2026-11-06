@@ -195,15 +195,21 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
 
+    // Guests of a strictly private panel get the bare built-in UI, without any of this site.
+    let strict = st.settings().strict_private;
+    let guest = strict && !path.starts_with("assets/") && !crate::auth::is_admin(&st, &headers).await;
+
     // Site logo, also used as favicon.
     if (path == "favicon.svg" || path == "logo")
+        && !guest
         && let Some((data, ct)) = custom_logo(&st)
     {
         return file_response(Bytes::from(data), &ct, "public, max-age=300", None);
     }
 
     // A share link: remember it in a cookie and drop it from the address.
-    if let Some(token) = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("share=")))
+    if !strict
+        && let Some(token) = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("share=")))
         && let Some(cookie) = crate::share::cookie(token, crate::auth::is_https(&headers))
     {
         let rest: Vec<&str> = uri.query().unwrap_or("").split('&').filter(|kv| !kv.starts_with("share=")).collect();
@@ -223,9 +229,9 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
     } else {
         match st.themes.active() {
             Some(t) if st.settings().private_site => {
-                let admin = crate::auth::session_user(&st, &headers, "").await.is_some();
+                let admin = crate::auth::is_admin(&st, &headers).await;
                 // Guests on a private site get the built-in UI, which redirects to login.
-                (admin || crate::share::granted(&headers)).then_some(t)
+                (admin || crate::share::allowed(&st, &headers)).then_some(t)
             }
             other => other,
         }
@@ -246,6 +252,12 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
 
     let is_asset = !path.is_empty() && path != "index.html" && Assets::get(path).is_some();
     if !is_asset {
+        if guest {
+            return match Assets::get("index.html") {
+                Some(f) => html_response(&inject(&String::from_utf8_lossy(&f.data), &Settings::neutral(), 0)),
+                None => StatusCode::NOT_FOUND.into_response(),
+            };
+        }
         // SPA route: the (customized) index of the theme or the built-in UI.
         return match index_for(&st, theme.as_deref()) {
             Some(html) => html_response(&html),

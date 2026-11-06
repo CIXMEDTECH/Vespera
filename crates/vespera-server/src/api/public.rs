@@ -6,31 +6,37 @@ use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::auth::{ClientIp, session_user};
+use crate::auth::{ClientIp, is_admin, session_user};
 use crate::consts;
 use crate::db::compact::{PING, RES_1D, RES_1H, RES_1M, RES_5M, Retention, pick_res};
 use crate::db::models::Node;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
 use crate::hub::Live;
-use crate::state::St;
+use crate::state::{Settings, St};
 
-pub async fn info(State(st): State<St>) -> Json<Value> {
-    let s = st.settings();
+pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
+    let real = st.settings();
+    let hidden = real.strict_private && !is_admin(&st, &headers).await;
+    let neutral = Settings::neutral();
+    let s: &Settings = if hidden { &neutral } else { &real };
+    let credits = if hidden { Vec::new() } else { st.geoip.credits() };
     Json(json!({
         "site_name": s.site_name,
         "site_description": s.site_description,
-        "version": consts::VERSION,
+        "version": if hidden { "" } else { consts::VERSION },
         "private_site": s.private_site,
+        "strict_private": s.strict_private,
         "show_billing": s.show_billing,
         "show_traffic": s.show_traffic,
         "default_view": s.default_view,
-        "logo_version": crate::static_files::logo_version(&st),
-        "geoip_attribution": !st.geoip.credits().is_empty(),
-        "geoip_credits": st.geoip.credits().iter().map(|(name, url)| json!({"name": name, "url": url})).collect::<Vec<_>>(),
+        "logo_version": if hidden { 0 } else { crate::static_files::logo_version(&st) },
+        "geoip_attribution": !credits.is_empty(),
+        "geoip_credits": credits.iter().map(|(name, url)| json!({"name": name, "url": url})).collect::<Vec<_>>(),
         "home_cards": s.home_cards,
         "offline_position": s.offline_position,
         "card_ping_chart": s.card_ping_chart,
+        "card_chart": s.card_chart,
         "card_ping_test_public": s.card_ping_test_public,
         "card_metrics": s.card_metrics,
         "card_spark": s.card_spark,
@@ -52,7 +58,7 @@ pub struct Viewer {
 /// Rejects guests on a private site; tells callers whether the viewer is an admin.
 pub async fn viewer(st: &St, headers: &HeaderMap, ip: &str) -> ApiResult<Viewer> {
     let admin = session_user(st, headers, ip).await.is_some();
-    if st.settings().private_site && !admin && !crate::share::granted(headers) {
+    if st.settings().private_site && !admin && !crate::share::allowed(st, headers) {
         return Err(ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "private"));
     }
     Ok(Viewer { admin })

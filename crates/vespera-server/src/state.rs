@@ -48,6 +48,9 @@ pub struct Settings {
     pub radius: String,
     /// Require login for every page and public API.
     pub private_site: bool,
+    /// Beyond `private_site`: guests get a bare login page and nothing else, not even
+    /// status pages, share links or the site's name.
+    pub strict_private: bool,
     /// Show node IP addresses to guests.
     pub public_show_ip: bool,
     /// Show price / expiry to guests.
@@ -74,7 +77,9 @@ pub struct Settings {
     pub offline_position: String,
     /// Show a latency chart button on home page cards.
     pub card_ping_chart: bool,
-    /// Let visitors run the latency test on home page cards; admins always can.
+    /// What the chart button on home page cards opens first (see [`CARD_CHARTS`]).
+    pub card_chart: String,
+    /// Let visitors run the latency test; admins always can.
     pub card_ping_test_public: bool,
     /// What the built-in theme's node cards show (see [`CARD_METRICS`]).
     pub card_metrics: Vec<String>,
@@ -112,6 +117,7 @@ impl Default for Settings {
             font_family: String::new(),
             radius: "default".into(),
             private_site: false,
+            strict_private: false,
             public_show_ip: false,
             show_billing: true,
             show_traffic: true,
@@ -126,6 +132,7 @@ impl Default for Settings {
             home_cards: HOME_CARDS.iter().map(|s| s.to_string()).collect(),
             offline_position: "last".into(),
             card_ping_chart: true,
+            card_chart: "ping".into(),
             card_ping_test_public: false,
             card_metrics: CARD_METRICS_DEFAULT.iter().map(|s| s.to_string()).collect(),
             card_spark: "cpu".into(),
@@ -142,6 +149,11 @@ impl Default for Settings {
 impl Settings {
     pub fn session_ttl_secs(&self) -> i64 {
         self.session_ttl_hours * 3600
+    }
+
+    /// What a guest of a strictly private panel may learn: nothing about this site.
+    pub fn neutral() -> Self {
+        Self { private_site: true, strict_private: true, ..Self::default() }
     }
 }
 
@@ -167,6 +179,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 pub const HOME_CARDS: &[&str] = &["time", "online", "regions", "traffic", "speed"];
 
 /// Every item a node card can show: usage bars, the CPU sparkline and detail rows.
+/// What the chart button on node cards can open.
+pub const CARD_CHARTS: &[&str] = &["ping", "cpu", "mem", "net", "load", "conns", "disk"];
 pub const CARD_METRICS: &[&str] =
     &["cpu", "mem", "disk", "swap", "spark", "net", "traffic", "load", "uptime", "conns", "procs"];
 pub const CARD_METRICS_DEFAULT: &[&str] = &["cpu", "mem", "disk", "spark", "net", "traffic", "load", "uptime"];
