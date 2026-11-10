@@ -6,13 +6,14 @@ mod maintenance;
 mod mutes;
 mod perf;
 mod ping_test;
+mod plugins;
 pub mod public;
 pub mod status;
 mod ws;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use tower_http::compression::CompressionLayer;
 
 use crate::state::St;
@@ -86,6 +87,15 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/status-pages/{id}", put(status::update).delete(status::delete))
         .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
         .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
+        .route("/api/admin/plugins", get(plugins::list).post(plugins::upload).layer(DefaultBodyLimit::max(16 << 20)))
+        .route("/api/admin/plugins/{id}", delete(plugins::delete))
+        .route("/api/admin/plugins/{id}/enable", post(plugins::enable))
+        .route("/api/admin/plugins/{id}/disable", post(plugins::disable))
+        .route("/api/admin/plugins/{id}/reload", post(plugins::reload))
+        .route("/api/admin/plugins/{id}/config", get(plugins::config_get).put(plugins::config_put))
+        .route("/api/admin/plugins/{id}/logs", get(plugins::logs))
+        .route("/api/admin/plugins/{id}/ui-token", post(plugins::ui_token))
+        .route("/api/plugin/{id}/{*rest}", any(plugins::dispatch).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/admin/perf/summary", get(perf::summary))
         .route("/api/admin/perf/cpu", post(perf::cpu))
         .route("/api/admin/mutes", get(mutes::list))

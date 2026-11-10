@@ -212,6 +212,73 @@ put_settings "strict_private=False"
 [ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
 put_settings "private_site=False, custom_head=''"
 
+# Plugins: the example runs once its permissions are approved, behind the right doors;
+# scripts that hang or hog memory are refused.
+pack() { python3 - "$1" "$2" <<'PY'
+import sys, zipfile, os
+src, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w") as z:
+    for root, _, files in os.walk(src):
+        for f in files:
+            p = os.path.join(root, f)
+            z.write(p, os.path.relpath(p, src))
+PY
+}
+upload() { curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -H 'content-type: application/zip' --data-binary "@$1" "$BASE/api/admin/plugins"; }
+plugin() { get /api/admin/plugins | json "[p for p in d if p['id']=='$1'][0]$2"; }
+pack examples/plugin-hello "$WORK/hello.zip"
+[ "$(upload "$WORK/hello.zip")" = 200 ] || fail "plugin upload"
+[ "$(plugin hello "['enabled']")" = False ] || fail "a new plugin must start off"
+[ "$(status "$BASE/api/plugin/hello/ping")" = 404 ] || fail "a disabled plugin answers"
+[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/plugins/hello/enable")" = 409 ] || fail "enabled without approval"
+HASH=$(plugin hello "['approval_hash']")
+post /api/admin/plugins/hello/enable "{\"approve\":\"$HASH\"}" >/dev/null || fail "plugin enable"
+[ "$(plugin hello "['running']")" = True ] || fail "plugin not running"
+[ "$(get /api/plugin/hello/summary | json "d['greeting'], d['nodes']")" = "Hello 1" ] || fail "plugin route"
+[ "$(status "$BASE/api/plugin/hello/summary")" = 401 ] || fail "plugin route open to guests"
+[ "$(curl -sf "$BASE/api/plugin/hello/ping" | json "d['pong'], d['admin']")" = "True False" ] || fail "public plugin route"
+curl -s -D - -o /dev/null "$BASE/api/plugin/hello/ping" | grep -qi '^content-security-policy: sandbox' || fail "plugin answers are not confined"
+[ "$(status -b "$COOKIES" "$BASE/api/plugin/hello/nope")" = 404 ] || fail "unknown plugin route"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"greeting":"Hi there"}' "$BASE/api/admin/plugins/hello/config" >/dev/null || fail "plugin config"
+[ "$(get /api/plugin/hello/summary | json "d['greeting']")" = "Hi there" ] || fail "plugin config not applied"
+get /api/admin/plugins/hello/logs | grep -q 'starting' || fail "plugin logs"
+TOKEN_UI=$(post /api/admin/plugins/hello/ui-token '{}' | json "d['token']") || fail "ui token"
+curl -sf "$BASE/api/plugin/hello/ui/~$TOKEN_UI/index.html" | grep -q '_sdk.js' || fail "plugin page"
+curl -sf "$BASE/api/plugin/hello/ui/~$TOKEN_UI/_sdk.js" | grep -q 'vespera' || fail "plugin sdk"
+[ "$(status "$BASE/api/plugin/hello/ui/~wrong/index.html")" = 404 ] || fail "plugin page without a token"
+[ "$(status --path-as-is "$BASE/api/plugin/hello/ui/~$TOKEN_UI/../main.js")" = 404 ] || fail "plugin page escapes ui/"
+# An upgrade that asks for more is turned off until approved again.
+mkdir -p "$WORK/more" && cp -R examples/plugin-hello/. "$WORK/more/"
+python3 - "$WORK/more/vespera-plugin.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m["permissions"].append("notify"); m["version"] = "1.1.0"
+json.dump(m, open(sys.argv[1], "w"))
+PY
+pack "$WORK/more" "$WORK/more.zip"
+[ "$(upload "$WORK/more.zip")" = 200 ] || fail "plugin upgrade"
+[ "$(plugin hello "['enabled']") $(plugin hello "['needs_approval']")" = "False True" ] || fail "upgrade kept new permissions without approval"
+[ "$(get /api/admin/plugins/hello/config | json "d['values']['greeting']")" = "Hi there" ] || fail "upgrade lost the configuration"
+# Bad scripts.
+bad_plugin() {
+  mkdir -p "$WORK/$1" && printf '{"id":"%s","name":"%s","limits":{"timeout_ms":300,"memory_mb":8}}' "$1" "$1" > "$WORK/$1/vespera-plugin.json"
+  printf '%s' "$2" > "$WORK/$1/main.js"
+  pack "$WORK/$1" "$WORK/$1.zip"
+  [ "$(upload "$WORK/$1.zip")" = 200 ] || fail "$1 upload"
+  H=$(plugin "$1" "['approval_hash']")
+  [ "$(status -b "$COOKIES" -H 'content-type: application/json' -d "{\"approve\":\"$H\"}" "$BASE/api/admin/plugins/$1/enable")" = 400 ] || fail "$1 was enabled"
+  [ "$(plugin "$1" "['enabled']")" = False ] && [ -n "$(plugin "$1" "['last_error']")" ] || fail "$1 not turned off with a reason"
+  curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/$1" >/dev/null || fail "$1 delete"
+}
+bad_plugin hang 'for (;;) {}'
+bad_plugin hog 'const a = []; for (;;) a.push("x".repeat(100000) + a.length);'
+bad_plugin broken 'this is not javascript'
+bad_plugin sneaky 'require("vespera").nodes.list().then(() => { throw 1 }); undefinedFunction();'
+printf 'not a zip' > "$WORK/junk.zip"
+[ "$(upload "$WORK/junk.zip")" = 400 ] || fail "junk accepted as a plugin"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/hello" >/dev/null || fail "plugin delete"
+[ "$(get /api/admin/plugins | json "len(d)")" = 0 ] || fail "plugins left behind"
+curl -sf "$BASE/api/health" >/dev/null || fail "panel died of a plugin"
+
 # Performance page: a summary, and a CPU profile where the build has the sampler.
 [ "$(get /api/admin/perf/summary | json "d['hub']['nodes']")" = 1 ] || fail "perf summary"
 [ "$(status "$BASE/api/admin/perf/summary")" = 401 ] || fail "perf summary open to guests"

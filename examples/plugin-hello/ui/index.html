@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root { --fg: #15171c; --muted: #5f6573; --line: #e4e6eb; --accent: #c7841a; color-scheme: light; }
+      :root.dark { --fg: #e8eaef; --muted: #9aa1ae; --line: #2a2f39; color-scheme: dark; }
+      body { margin: 0; padding: 4px; font: 14px/1.5 system-ui, sans-serif; color: var(--fg); background: transparent; }
+      h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: -0.01em; }
+      p { margin: 0 0 16px; color: var(--muted); }
+      dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0 0 16px; }
+      dt { color: var(--muted); }
+      dd { margin: 0; font-variant-numeric: tabular-nums; }
+      button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+      button:active { transform: scale(0.97); }
+    </style>
+  </head>
+  <body>
+    <h1 id="greeting">…</h1>
+    <p id="about"></p>
+    <dl>
+      <dt id="l-nodes"></dt><dd id="nodes">–</dd>
+      <dt id="l-offline"></dt><dd id="offline">–</dd>
+    </dl>
+    <button id="reset"></button>
+    <!-- Pages run in a sandboxed frame; _sdk.js is how they reach their plugin's routes. -->
+    <script src="_sdk.js"></script>
+    <script>
+      const text = {
+        zh: { about: "这个页面由示例插件提供，数据来自它的 /summary 路由。", nodes: "在线节点", offline: "记录到的离线次数", reset: "清零" },
+        en: { about: "This page comes with the example plugin; the numbers are from its /summary route.", nodes: "Nodes online", offline: "Offline events counted", reset: "Reset" },
+      };
+      const $ = (id) => document.getElementById(id);
+      async function load() {
+        const s = (await vespera.fetch("/summary")).json();
+        $("greeting").textContent = s.greeting;
+        $("nodes").textContent = `${s.online} / ${s.nodes}`;
+        $("offline").textContent = s.offline_events;
+      }
+      vespera.onContext((c) => {
+        const t = text[c.lang] || text.en;
+        $("about").textContent = t.about;
+        $("l-nodes").textContent = t.nodes;
+        $("l-offline").textContent = t.offline;
+        $("reset").textContent = t.reset;
+        document.documentElement.style.setProperty("--accent", c.accent);
+        load();
+      });
+      $("reset").onclick = async () => {
+        await vespera.fetch("/reset", { method: "POST" });
+        load();
+      };
+    </script>
+  </body>
+</html>

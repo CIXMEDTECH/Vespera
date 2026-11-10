@@ -1127,6 +1127,124 @@ pub async fn mute_delete(pool: &AnyPool, node_id: i64) -> Result<bool> {
 }
 
 // ---------------------------------------------------------------------------
+// plugins
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PluginRow {
+    pub id: String,
+    pub version: String,
+    pub enabled: i64,
+    pub builtin: i64,
+    /// Hash of the permissions the admin agreed to; see `plugin::Manifest::approval_hash`.
+    pub approved_hash: String,
+    pub config: String,
+    pub last_error: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
+pub async fn plugins_all(pool: &AnyPool) -> Result<Vec<PluginRow>> {
+    Ok(sqlx::query_as("SELECT * FROM plugins ORDER BY builtin DESC, id").fetch_all(pool).await?)
+}
+
+pub async fn plugin_get(pool: &AnyPool, id: &str) -> Result<Option<PluginRow>> {
+    Ok(sqlx::query_as("SELECT * FROM plugins WHERE id=$1").bind(id).fetch_optional(pool).await?)
+}
+
+/// Record an installed version; an existing row keeps its state and configuration.
+pub async fn plugin_upsert(pool: &AnyPool, id: &str, version: &str, builtin: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO plugins (id, version, builtin, installed_at, updated_at) VALUES ($1,$2,$3,$4,$4) \
+         ON CONFLICT (id) DO UPDATE SET version=excluded.version, builtin=excluded.builtin, updated_at=excluded.updated_at",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(builtin as i64)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn plugin_set_state(
+    pool: &AnyPool,
+    id: &str,
+    enabled: bool,
+    approved_hash: &str,
+    last_error: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE plugins SET enabled=$1, approved_hash=$2, last_error=$3, updated_at=$4 WHERE id=$5")
+        .bind(enabled as i64)
+        .bind(approved_hash)
+        .bind(last_error)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn plugin_set_config(pool: &AnyPool, id: &str, config: &str) -> Result<()> {
+    sqlx::query("UPDATE plugins SET config=$1, updated_at=$2 WHERE id=$3")
+        .bind(config)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Forget a plugin and everything it stored.
+pub async fn plugin_delete(pool: &AnyPool, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM plugin_kv WHERE plugin=$1").bind(id).execute(pool).await?;
+    sqlx::query("DELETE FROM plugins WHERE id=$1").bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_get(pool: &AnyPool, plugin: &str, key: &str) -> Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM plugin_kv WHERE plugin=$1 AND key=$2")
+        .bind(plugin)
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|r| r.0))
+}
+
+pub async fn plugin_kv_set(pool: &AnyPool, plugin: &str, key: &str, value: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO plugin_kv (plugin, key, value, updated_at) VALUES ($1,$2,$3,$4) \
+         ON CONFLICT (plugin, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+    )
+    .bind(plugin)
+    .bind(key)
+    .bind(value)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_delete(pool: &AnyPool, plugin: &str, key: &str) -> Result<()> {
+    sqlx::query("DELETE FROM plugin_kv WHERE plugin=$1 AND key=$2").bind(plugin).bind(key).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_keys(pool: &AnyPool, plugin: &str) -> Result<Vec<String>> {
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT key FROM plugin_kv WHERE plugin=$1 ORDER BY key").bind(plugin).fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+pub async fn plugin_kv_count(pool: &AnyPool, plugin: &str) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as("SELECT CAST(COUNT(*) AS BIGINT) FROM plugin_kv WHERE plugin=$1")
+        .bind(plugin)
+        .fetch_one(pool)
+        .await?;
+    Ok(n)
+}
+
+// ---------------------------------------------------------------------------
 // traffic
 // ---------------------------------------------------------------------------
 

@@ -458,6 +458,16 @@ pub async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -
         error: &error,
     };
     models::alert_event_insert(&st.meta.pool, &event).await;
+    // Plugins hear of every notification but their own.
+    if !c.event.starts_with("plugin:") {
+        let kind = crate::state::base_kind(&c.event);
+        let security = matches!(kind, "ssh_login" | "ssh_bruteforce" | "admin_login");
+        let payload = json!({
+            "kind": c.event, "rule_id": c.rule_id, "node_id": c.node_id, "title": c.title, "body": c.body,
+            "data": c.data, "muted": muted,
+        });
+        st.plugins.emit("alert", payload, security);
+    }
     first_err.map_or(Ok(()), Err)
 }
 
@@ -550,7 +560,36 @@ impl Engine {
         true
     }
 
+    /// Pass what happened on to the plugins that listen for it.
+    fn tell_plugins(&self, ev: &AlertEvent) {
+        let node = |id: &i64| json!({"node_id": id, "node": self.st.hub.node(*id).map(|n| n.name)});
+        let (name, payload, security) = match ev {
+            AlertEvent::Online(id) => ("node.online", node(id), false),
+            AlertEvent::Offline(id) => ("node.offline", node(id), false),
+            AlertEvent::SshLogin(id, e) => {
+                let mut p = node(id);
+                p["user"] = json!(e.user);
+                p["ip"] = json!(e.ip);
+                p["method"] = json!(e.method);
+                p["ts"] = json!(e.ts);
+                ("ssh.login", p, true)
+            }
+            AlertEvent::SshFail(id, s) => {
+                let mut p = node(id);
+                p["count"] = json!(s.count);
+                p["window_secs"] = json!(s.window_secs);
+                p["top_ips"] = json!(s.top_ips);
+                ("ssh.failures", p, true)
+            }
+            AlertEvent::AdminLogin { username, ip, ok, .. } => {
+                ("admin.login", json!({"username": username, "ip": ip, "ok": ok}), true)
+            }
+        };
+        self.st.plugins.emit(name, payload, security);
+    }
+
     fn on_event(&mut self, ev: AlertEvent) {
+        self.tell_plugins(&ev);
         let rules = self.rules();
         let t = now();
         match ev {

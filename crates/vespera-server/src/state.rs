@@ -322,6 +322,7 @@ pub struct AppState {
     pub release: crate::agent_release::Releases,
     pub geoip: crate::geoip::GeoIp,
     pub themes: crate::themes::Themes,
+    pub plugins: crate::plugin::Plugins,
 }
 
 pub type St = Arc<AppState>;

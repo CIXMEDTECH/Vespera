@@ -1,0 +1,26 @@
+{
+  "id": "hello",
+  "name": { "zh": "示例插件", "en": "Hello plugin" },
+  "description": {
+    "zh": "最小的插件示例：配置、存储、定时任务、事件、路由和一个页面。",
+    "en": "A minimal plugin: configuration, storage, a cron job, events, routes and a page."
+  },
+  "author": "Vespera",
+  "version": "1.0.0",
+  "url": "https://github.com/CIXMEDTECH/Vespera/tree/main/examples/plugin-hello",
+  "icon": "hand",
+  "vespera": ">=0.1.0-beta.8",
+  "entry": "main.js",
+  "permissions": ["nodes", "events", "routes", "routes:public"],
+  "public_routes": ["/ping"],
+  "configuration": [
+    { "key": "greeting", "type": "string", "name": { "zh": "问候语", "en": "Greeting" }, "default": "Hello" },
+    {
+      "key": "count_offline",
+      "type": "switch",
+      "name": { "zh": "统计离线次数", "en": "Count nodes going offline" },
+      "default": true
+    }
+  ],
+  "pages": [{ "file": "ui/index.html", "title": { "zh": "示例页面", "en": "Hello" }, "icon": "hand" }]
+}

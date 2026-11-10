@@ -93,6 +93,7 @@ pub async fn summary(State(st): State<St>, _u: AdminUser) -> Json<Value> {
             "alerts": {"len": st.alerts.max_capacity() - st.alerts.capacity(), "max": st.alerts.max_capacity()},
             "geoip": {"len": st.geoip.backlog(), "max": 1024},
         },
+        "plugins": st.plugins.stats(),
         "cpu_profile": {
             "available": unavailable.is_none(),
             "reason": unavailable,

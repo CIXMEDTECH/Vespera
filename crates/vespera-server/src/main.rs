@@ -13,6 +13,7 @@ mod ingest;
 mod notify;
 mod passkey;
 mod ping_gate;
+mod plugin;
 mod rate;
 mod share;
 mod state;
@@ -238,6 +239,7 @@ async fn serve(cfg: Config) -> Result<()> {
         release: Default::default(),
         geoip: geoip::GeoIp::new(&cfg.data_dir),
         themes: themes::Themes::new(&cfg.data_dir),
+        plugins: plugin::Plugins::new(&cfg.data_dir),
         data_dir: cfg.data_dir.clone(),
         admin_path_override: admin_path_override(&cfg),
         meta: db.clone(),
@@ -253,6 +255,7 @@ async fn serve(cfg: Config) -> Result<()> {
         tracing::warn!(theme, "cannot load theme, using the built-in UI: {e:#}");
     }
     alert::spawn(st.clone(), alerts_rx);
+    st.plugins.start_all(&st).await;
     agent_release::spawn(st.clone());
     geoip::spawn(st.clone());
     ingest::spawn_flusher(st.clone());
@@ -286,6 +289,7 @@ async fn serve(cfg: Config) -> Result<()> {
     // Long-lived WebSockets never finish on their own; give requests a moment, then move on.
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 
+    st.plugins.stop_all().await;
     // Persist what is still in memory before exiting.
     let (rows, deltas, bases) = hub.take_flush();
     writer.send(WriteOp::Metrics(rows));

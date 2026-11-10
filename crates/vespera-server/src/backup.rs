@@ -22,7 +22,7 @@ pub const FORMAT: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 const META: &str = "vespera.db";
 const METRICS: &str = "metrics.db";
-const DIRS: &[&str] = &["themes", "branding"];
+const DIRS: &[&str] = &["themes", "branding", "plugins"];
 const PENDING: &str = "restore-pending";
 /// Largest backup accepted for a restore.
 pub const MAX_UPLOAD: u64 = 4 << 30;
