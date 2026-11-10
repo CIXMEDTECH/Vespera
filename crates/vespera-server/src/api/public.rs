@@ -40,6 +40,7 @@ pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
         "card_ping_test_public": s.card_ping_test_public,
         "card_metrics": s.card_metrics,
         "card_spark": s.card_spark,
+        "visitor_info": s.visitor_info && !hidden,
         "theme": s.active_theme,
         "color_mode": s.color_mode,
         "bg_light": s.bg_light,
@@ -48,6 +49,29 @@ pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
         "bg_overlay": s.bg_overlay,
         "history_days": s.retention.metrics_days(),
     }))
+}
+
+/// The caller's own address and where it is from, for the badge on the home page.
+/// Nothing is stored. Off unless the admin turns it on.
+pub async fn visitor(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    if !st.settings().visitor_info {
+        return Err(ApiError::not_found());
+    }
+    viewer(&st, &headers, &ip).await?;
+    if !st.visitor_gate.allow(&ip, std::time::Instant::now()) {
+        return Err(ApiError::new(axum::http::StatusCode::TOO_MANY_REQUESTS, "slow down"));
+    }
+    let g = st.geoip.visitor(&ip).unwrap_or_default();
+    let body = json!({
+        "ip": ip, "country": g.country, "country_name": g.country_name, "region": g.region, "city": g.city,
+        "asn": g.asn, "org": g.org,
+    });
+    Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response())
 }
 
 /// What a request may see of the public API.

@@ -45,6 +45,7 @@ pub fn router(st: St) -> Router {
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/public/info", get(public::info))
+        .route("/api/public/visitor", get(public::visitor))
         .route("/api/public/nodes", get(public::nodes))
         .route("/api/public/nodes/{uuid}/metrics", get(public::metrics))
         .route("/api/public/nodes/{uuid}/ping", get(public::ping))

@@ -98,6 +98,19 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
 
+### 访客信息
+
+站点设置里打开“向访客显示其自己的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
+
+```json
+{ "ip": "203.0.113.7", "country": "JP", "country_name": "Japan", "region": "Tokyo", "city": "Tokyo", "asn": "AS2497", "org": "IIJ" }
+```
+
+- 查不到的字段是 `null`。离线数据库通常只有国家；`asn` 和 `org` 需要 IPinfo 数据库或在线 GeoIP 服务，`region` 和 `city` 只有在线服务提供。
+- 状态码：功能关闭时 `404`，私有站点的未登录访客 `401`，同一地址请求过于频繁（每分钟 20 次）时 `429`。
+- 响应带 `Cache-Control: private, no-store`。面板不保存访客地址，主题也不应该把它发往别处。
+- 建议像内置界面一样默认打码（如 `203.0.**.**`），由访客自己点开，并允许收起。
+
 ## 实时数据 `/api/ws`
 
 连接建立后，服务端先推一帧全量数据（`full: true`），之后每秒推一次增量，只包含有变化的节点：

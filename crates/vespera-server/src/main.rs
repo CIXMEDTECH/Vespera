@@ -13,6 +13,7 @@ mod ingest;
 mod notify;
 mod passkey;
 mod ping_gate;
+mod rate;
 mod share;
 mod state;
 mod static_files;
@@ -228,6 +229,7 @@ async fn serve(cfg: Config) -> Result<()> {
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
         mutes: Default::default(),
+        visitor_gate: rate::IpLimiter::new(20, Duration::from_secs(60)),
         status_cache: Mutex::new(Default::default()),
         ping_overview_cache: Default::default(),
         dashboard_cache: Default::default(),

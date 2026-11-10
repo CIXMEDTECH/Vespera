@@ -73,7 +73,20 @@ export const api = {
 /** Color scheme for visitors without a saved choice. */
 export type ColorMode = "auto" | "light" | "dark";
 
+/** `/api/public/visitor`: the caller's own address and what is known about it. */
+export interface VisitorInfo {
+  ip: string;
+  country: string | null;
+  country_name: string | null;
+  region: string | null;
+  city: string | null;
+  asn: string | null;
+  org: string | null;
+}
+
 export interface SiteInfo {
+  /** The home page may show visitors their own address. */
+  visitor_info?: boolean;
   site_name: string;
   site_description: string;
   version: string;
@@ -507,6 +520,7 @@ export interface Settings {
   public_show_ip: boolean;
   show_billing: boolean;
   show_traffic: boolean;
+  visitor_info: boolean;
   default_view: "cards" | "table";
   geoip_enabled: boolean;
   geoip_provider: GeoProvider;

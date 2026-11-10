@@ -64,6 +64,8 @@ pub struct Settings {
     pub show_billing: bool,
     /// Show cycle traffic and limits to guests.
     pub show_traffic: bool,
+    /// Show visitors their own IP address and where it is from, on the home page.
+    pub visitor_info: bool,
     /// Home page layout when the visitor has no saved preference: `cards` or `table`.
     pub default_view: String,
     /// Look up countries for node and SSH source IPs.
@@ -140,6 +142,7 @@ impl Default for Settings {
             public_show_ip: false,
             show_billing: true,
             show_traffic: true,
+            visitor_info: false,
             default_view: "cards".into(),
             geoip_enabled: true,
             geoip_provider: "dbip".into(),
@@ -303,6 +306,8 @@ pub struct AppState {
     pub ping_gate: crate::ping_gate::PingGate,
     pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
+    /// Keeps one address from hammering `/api/public/visitor`.
+    pub visitor_gate: crate::rate::IpLimiter,
     /// Nodes whose notifications are muted, by node id.
     pub mutes: RwLock<Arc<HashMap<i64, MuteRow>>>,
     /// Rendered public status pages by slug: (when, body).

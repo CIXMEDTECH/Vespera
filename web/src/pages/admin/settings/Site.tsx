@@ -104,6 +104,12 @@ export default function SiteSettings() {
               <Switch checked={d.show_traffic} onChange={(v) => set("show_traffic", v)} label={t("Show cycle traffic and limits to visitors")} />
               <Switch checked={d.public_show_ip} onChange={(v) => set("public_show_ip", v)} label={t("Show IP addresses to visitors")} />
               <div className="space-y-1">
+                <Switch checked={d.visitor_info} onChange={(v) => set("visitor_info", v)} label={t("Show visitors their own IP address")} />
+                <p className="text-xs text-faint">
+                  {t("A small badge on the home page with the visitor's address, region and network. The address starts masked and the badge can be folded away. Nothing is stored. The network (ASN) needs the IPinfo database or an online GeoIP service.")}
+                </p>
+              </div>
+              <div className="space-y-1">
                 <Switch checked={d.card_ping_test_public} onChange={(v) => set("card_ping_test_public", v)} label={t("Let visitors run latency tests")} />
                 <p className="text-xs text-faint">{t("Admins can always test. Visitors are rate limited and only see task names and results.")}</p>
               </div>

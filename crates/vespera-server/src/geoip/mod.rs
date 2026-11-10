@@ -40,6 +40,8 @@ const MAXMIND_MIRRORS: &[&str] = &[
 const REFRESH_AFTER: Duration = Duration::from_secs(30 * 86400);
 /// How long online lookups are reused.
 const CACHE_TTL: i64 = 7 * 86400;
+/// New online lookups a minute spent on visitors' own addresses.
+const VISITOR_LOOKUPS_PER_MINUTE: u32 = 30;
 /// Settings placeholder for a stored secret; sending it back keeps the secret.
 pub const SECRET_MASK: &str = "••••••••";
 
@@ -133,6 +135,8 @@ pub struct GeoIp {
     cfg: RwLock<Config>,
     cache: RwLock<HashMap<String, (GeoInfo, i64)>>,
     inflight: Mutex<HashSet<String>>,
+    /// (minute, online lookups started for visitors in it).
+    visitor_budget: Mutex<(i64, u32)>,
     queue: mpsc::Sender<String>,
     queue_rx: Mutex<Option<mpsc::Receiver<String>>>,
 }
@@ -196,6 +200,7 @@ impl GeoIp {
             cfg: RwLock::new(Config::default()),
             cache: RwLock::new(HashMap::new()),
             inflight: Mutex::new(HashSet::new()),
+            visitor_budget: Mutex::new((0, 0)),
             queue,
             queue_rx: Mutex::new(Some(rx)),
         }
@@ -249,6 +254,41 @@ impl GeoIp {
             }
         }
         self.offline(addr).and_then(|i| i.country)
+    }
+
+    /// What is known about a visitor's own address, without waiting on the network. With
+    /// an online service the answer may be the offline one at first and fuller later;
+    /// strangers only get a few new lookups a minute out of the service's quota.
+    pub fn visitor(&self, ip: &str) -> Option<GeoInfo> {
+        let addr = parse_ip(ip).filter(is_public)?;
+        let (online, fallback) = {
+            let cfg = self.cfg.read();
+            if !cfg.enabled {
+                return None;
+            }
+            (cfg.online(), cfg.fallback)
+        };
+        if online.is_some() {
+            if let Some(info) = self.cached(&addr.to_string()) {
+                return Some(info);
+            }
+            let minute = now() / 60;
+            let within_budget = {
+                let mut b = self.visitor_budget.lock();
+                if b.0 != minute {
+                    *b = (minute, 0);
+                }
+                b.1 += 1;
+                b.1 <= VISITOR_LOOKUPS_PER_MINUTE
+            };
+            if within_budget {
+                self.enqueue(addr.to_string());
+            }
+            if !fallback {
+                return None;
+            }
+        }
+        self.offline(addr)
     }
 
     /// Make sure an online result for `ip` is cached, waiting up to `timeout`.

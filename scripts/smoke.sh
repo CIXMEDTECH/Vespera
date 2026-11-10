@@ -212,6 +212,18 @@ put_settings "strict_private=False"
 [ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
 put_settings "private_site=False, custom_head=''"
 
+# Visitor info: off by default, then the caller's own address, limited per address.
+[ "$(status "$BASE/api/public/visitor")" = 404 ] || fail "visitor info is on by default"
+put_settings "visitor_info=True"
+[ "$(curl -sf "$BASE/api/public/info" | json "d['visitor_info']")" = True ] || fail "info lacks visitor_info"
+[ "$(curl -sf -H 'x-real-ip: 8.8.8.8' "$BASE/api/public/visitor" | json "d['ip']")" = 8.8.8.8 ] || fail "visitor address"
+curl -s -D - -o /dev/null "$BASE/api/public/visitor" | grep -qi 'cache-control: private, no-store' || fail "visitor info may be cached"
+for _ in $(seq 1 25); do curl -s -o /dev/null -H 'x-real-ip: 9.9.9.9' "$BASE/api/public/visitor"; done
+[ "$(status -H 'x-real-ip: 9.9.9.9' "$BASE/api/public/visitor")" = 429 ] || fail "visitor info not rate limited"
+put_settings "private_site=True"
+[ "$(status -H 'x-real-ip: 1.1.1.1' "$BASE/api/public/visitor")" = 401 ] || fail "visitor info open on a private site"
+put_settings "private_site=False, visitor_info=False"
+
 # Admin path: movable, and only pages under it (and signed-in admins) learn where it is.
 curl -sf "$BASE/admin" | grep -q 'vespera-admin-base" content="/admin"' || fail "admin page lacks its base"
 [ "$(status -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$(get /api/admin/settings | python3 -c "import json,sys; d=json.load(sys.stdin); d['admin_path']='status'; print(json.dumps(d))")" "$BASE/api/admin/settings")" = 400 ] || fail "admin path may not take a status page's"
