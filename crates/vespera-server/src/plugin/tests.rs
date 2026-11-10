@@ -100,7 +100,7 @@ fn configuration_defaults() {
     )
     .unwrap();
     let cfg = merged_config(&items, &serde_json::Map::new());
-    assert_eq!(cfg, json!({"greeting": "hi", "to": [], "about": {"all": true, "ids": []}, "reports": []}));
+    assert_eq!(cfg, json!({"greeting": "hi", "to": [], "about": {"all_nodes": true, "node_ids": []}, "reports": []}));
     let stored = json!({"greeting": "yo", "reports": [{"hour": 8}], "gone": 1});
     let cfg = merged_config(&items, stored.as_object().unwrap());
     assert_eq!(cfg["greeting"], "yo");

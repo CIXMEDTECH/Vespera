@@ -225,7 +225,7 @@ pub fn merged_config(items: &[ConfigItem], stored: &serde_json::Map<String, Valu
     for item in items.iter().filter(|i| i.kind != "title" && !i.key.is_empty()) {
         let default = || match item.kind.as_str() {
             "list" | "channels" if item.default.is_null() => json!([]),
-            "nodes" if item.default.is_null() => json!({"all": true, "ids": []}),
+            "nodes" if item.default.is_null() => json!({"all_nodes": true, "node_ids": []}),
             _ => item.default.clone(),
         };
         out.insert(item.key.clone(), stored.get(&item.key).cloned().unwrap_or_else(default));

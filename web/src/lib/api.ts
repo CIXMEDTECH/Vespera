@@ -276,11 +276,44 @@ export function localText(text: LocalText | null | undefined, lang: string): str
 export interface ThemeConfigItem {
   key: string;
   /** `title` starts a group of the items after it. */
-  type: "string" | "number" | "switch" | "select" | "textarea" | "color" | "title";
+  type: "string" | "number" | "switch" | "select" | "textarea" | "color" | "title" | "channels" | "nodes" | "list";
   name: LocalText;
   help?: LocalText | null;
   default: unknown;
   options: (string | { value: string; label?: string })[];
+  /** For `list` (plugins): the fields of one entry. */
+  fields?: ThemeConfigItem[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: LocalText;
+  description: LocalText;
+  author: string;
+  version: string;
+  url: string;
+  icon: string;
+  permissions: string[];
+  http: string[];
+  public_routes: string[];
+  limits: { memory_mb: number; timeout_ms: number };
+  configuration: ThemeConfigItem[];
+  pages: { file: string; title: LocalText; icon: string }[];
+}
+
+export interface PluginInfo {
+  id: string;
+  version: string;
+  /** `null` when the files are missing or broken; see `last_error`. */
+  manifest: PluginManifest | null;
+  enabled: boolean;
+  running: boolean;
+  builtin: boolean;
+  last_error: string;
+  /** What enabling the plugin approves; sent back with the request. */
+  approval_hash: string;
+  needs_approval: boolean;
+  stats: { memory: number; dropped_events: number } | null;
 }
 
 export interface ThemeManifest {

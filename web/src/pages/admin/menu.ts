@@ -18,6 +18,7 @@ import {
   MonitorSmartphone,
   Palette,
   PlugZap,
+  Puzzle,
   Server,
   Settings2,
   ShieldCheck,
@@ -26,10 +27,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { adminPath } from "../../lib/adminBase";
+import { localText } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { pluginIcon, usePlugins } from "../../lib/plugins";
 
 export interface MenuItem {
   /** English label; translated at render time. */
   label: string;
+  /** Shown as it is: the name of something installed, already in the viewer's language. */
+  raw?: boolean;
   to: string;
   icon: LucideIcon;
   /** Only active on an exact match. */
@@ -92,6 +98,31 @@ export const MENU: MenuItem[] = [
   },
   { label: "About", to: adminPath("about"), icon: Info, bottom: true },
 ];
+
+/** The menu with what is installed: plugins get a group of their own, with the pages of the running ones. */
+export function useMenu(): MenuItem[] {
+  const { lang } = useI18n();
+  const plugins = usePlugins();
+  const pages: MenuItem[] = (plugins.data ?? [])
+    .filter((p) => p.running && p.manifest)
+    .flatMap((p) =>
+      p.manifest!.pages.map((page, i) => ({
+        label: localText(page.title, lang),
+        raw: true,
+        to: adminPath(`plugins/${p.id}/page/${i}`),
+        icon: pluginIcon(page.icon || p.manifest!.icon),
+      })),
+    );
+  const group: MenuItem = {
+    label: "Plugins",
+    to: adminPath("plugins"),
+    icon: Puzzle,
+    // `end`: the pages below are entries of their own.
+    children: [{ label: "Installed plugins", to: adminPath("plugins"), icon: Puzzle, end: pages.length > 0 }, ...pages],
+  };
+  const at = MENU.findIndex((m) => m.label === "System");
+  return [...MENU.slice(0, at), group, ...MENU.slice(at)];
+}
 
 /** Whether `path` is inside a menu item (or one of its children). */
 export function matches(item: MenuItem, path: string): boolean {

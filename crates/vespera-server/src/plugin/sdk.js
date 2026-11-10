@@ -43,9 +43,14 @@
     },
     /** Tell the frame how tall the page is; done for you as the page changes size. */
     resize(height) {
-      post({ type: "resize", height: height || document.documentElement.scrollHeight });
+      // The body's own height: the document is never shorter than the frame it is in.
+      const body = document.body;
+      const own = body ? Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom || "0")) : 0;
+      post({ type: "resize", height: height || own });
     },
   };
-  new ResizeObserver(() => window.vespera.resize()).observe(document.documentElement);
+  const watch = () => new ResizeObserver(() => window.vespera.resize()).observe(document.body);
+  if (document.body) watch();
+  else document.addEventListener("DOMContentLoaded", watch);
   post({ type: "ready" });
 })();

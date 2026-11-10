@@ -27,12 +27,15 @@ import AgentSettings from "./settings/Agent";
 import DatabaseSettings from "./settings/Database";
 import GeoIpSettings from "./settings/GeoIp";
 import BackupSettings from "./settings/Backup";
-import { MENU, matches, type MenuItem } from "./menu";
+import { matches, useMenu, type MenuItem } from "./menu";
 
 const Performance = lazy(() => import("./settings/Performance"));
+const PluginsPage = lazy(() => import("./Plugins"));
+const PluginSettings = lazy(() => import("./PluginSettings"));
+const PluginPage = lazy(() => import("./PluginPage"));
 
 /** Sections whose sub-pages animate on their own when switching between them. */
-const NESTED = ["settings", "notify", "themes"];
+const NESTED = ["settings", "notify", "themes", "plugins"];
 
 export default function AdminLayout() {
   const me = useMe();
@@ -94,6 +97,9 @@ export default function AdminLayout() {
                 <Route path="notify/*" element={<Notify />} />
                 <Route path="themes" element={<ThemesPage />} />
                 <Route path="appearance" element={<ThemeGlobal />} />
+                <Route path="plugins" element={<PluginsPage />} />
+                <Route path="plugins/:id/settings" element={<PluginSettings />} />
+                <Route path="plugins/:id/page/:index" element={<PluginPage />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />
                 <Route path="settings" element={<Navigate to={adminPath("settings/site")} replace />} />
                 <Route path="settings/site" element={<SiteSettings />} />
@@ -170,7 +176,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
 /** Two-level navigation; a group opens while one of its pages is shown. */
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const loc = useLocation();
-  const menu = MENU;
+  const menu = useMenu();
   const top = menu.filter((m) => !m.bottom);
   const bottom = menu.filter((m) => m.bottom);
   return (
@@ -212,7 +218,7 @@ function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolea
             />
           )}
           {!nested && <item.icon className="relative size-4" />}
-          <span className="relative truncate">{t(item.label)}</span>
+          <span className="relative truncate">{item.raw ? item.label : t(item.label)}</span>
         </>
       )}
     </NavLink>
@@ -271,9 +277,8 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
   const site = useSite();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
-  const current = MENU
-    .flatMap((m) => m.children ?? [m])
-    .find((m) => matches(m, loc.pathname));
+  const menu = useMenu();
+  const current = menu.flatMap((m) => m.children ?? [m]).find((m) => matches(m, loc.pathname));
   useEffect(() => {
     document.body.style.overflow = open ? "hidden" : "";
     return () => {
@@ -289,7 +294,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
         <a href="/" title={t("View site")} className="shrink-0">
           <Logo className="size-6" />
         </a>
-        <span className="min-w-0 truncate text-sm font-semibold">{current ? t(current.label) : (site.data?.site_name ?? "Vespera")}</span>
+        <span className="min-w-0 truncate text-sm font-semibold">{current ? (current.raw ? current.label : t(current.label)) : (site.data?.site_name ?? "Vespera")}</span>
         <div className="ml-auto flex items-center">
           <ThemeLangButtons />
         </div>
