@@ -824,9 +824,19 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
         s.install_mirror.push('/');
     }
-    s.accent_color = s.accent_color.trim().to_lowercase();
-    if !s.accent_color.is_empty() && !super::valid_hex_color(&s.accent_color) {
-        return Err(ApiError::bad_request("accent color must look like #rrggbb"));
+    s.split_accent();
+    for c in [&mut s.accent_light, &mut s.accent_dark, &mut s.bg_color_light, &mut s.bg_color_dark] {
+        *c = c.trim().to_lowercase();
+        if !c.is_empty() && !super::valid_hex_color(c) {
+            return Err(ApiError::bad_request("colors must look like #rrggbb"));
+        }
+    }
+    // Text keeps its own colors, so a background has to stay on its side of the scale.
+    if !s.bg_color_light.is_empty() && super::luminance(&s.bg_color_light) < 0.6 {
+        return Err(ApiError::bad_request("the light mode background is too dark for dark text"));
+    }
+    if !s.bg_color_dark.is_empty() && super::luminance(&s.bg_color_dark) > 0.12 {
+        return Err(ApiError::bad_request("the dark mode background is too light for light text"));
     }
     if !["light", "dark"].contains(&s.color_mode.as_str()) {
         s.color_mode = "auto".into();

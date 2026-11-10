@@ -31,8 +31,15 @@ pub struct Settings {
     pub custom_head: String,
     /// Extra HTML injected before `</body>` of the web UI.
     pub custom_body: String,
-    /// Accent color override, `#rrggbb`; empty keeps the built-in palette.
+    /// The single accent of releases before beta.8; moved into the two below on load.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub accent_color: String,
+    /// Accent color overrides for light and dark mode, `#rrggbb`; empty keeps the theme's own.
+    pub accent_light: String,
+    pub accent_dark: String,
+    /// Page background overrides for light and dark mode, `#rrggbb`; empty keeps the theme's own.
+    pub bg_color_light: String,
+    pub bg_color_dark: String,
     /// Color scheme for visitors without a saved choice: `auto`, `light` or `dark`.
     pub color_mode: String,
     /// Background image URLs for light and dark mode; empty for none.
@@ -113,6 +120,10 @@ impl Default for Settings {
             custom_head: String::new(),
             custom_body: String::new(),
             accent_color: String::new(),
+            accent_light: String::new(),
+            accent_dark: String::new(),
+            bg_color_light: String::new(),
+            bg_color_dark: String::new(),
             color_mode: "auto".into(),
             bg_light: String::new(),
             bg_dark: String::new(),
@@ -155,6 +166,15 @@ impl Default for Settings {
 impl Settings {
     pub fn session_ttl_secs(&self) -> i64 {
         self.session_ttl_hours * 3600
+    }
+
+    /// Before beta.8 one accent served both modes.
+    pub fn split_accent(&mut self) {
+        let old = std::mem::take(&mut self.accent_color);
+        if !old.is_empty() && self.accent_light.is_empty() && self.accent_dark.is_empty() {
+            self.accent_light = old.clone();
+            self.accent_dark = old;
+        }
     }
 
     /// What a guest of a strictly private panel may learn: nothing about this site.
@@ -299,6 +319,7 @@ impl AppState {
         let mut s: Settings = all.get(SETTINGS_KEY).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
         // Also maps the retention settings of older releases.
         s.retention = std::mem::take(&mut s.retention).normalized();
+        s.split_accent();
         Ok(s)
     }
 

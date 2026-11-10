@@ -19,6 +19,15 @@ pub fn valid_hex_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
+/// Relative luminance (0 black, 1 white) of a `#rrggbb` color.
+pub fn luminance(c: &str) -> f64 {
+    let ch = |i: usize| {
+        let v = f64::from(u8::from_str_radix(c.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0)) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5)
+}
+
 /// An image URL that is safe inside CSS `url("...")`.
 pub fn valid_css_url(u: &str) -> bool {
     (u.starts_with("https://") || u.starts_with("http://") || u.starts_with('/'))

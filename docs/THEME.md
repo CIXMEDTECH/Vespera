@@ -33,7 +33,10 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
   | 变量 | 说明 |
   |---|---|
-  | `--accent` | 主题色 |
+  | `--accent`、`--accent-fg` | 主题色，以及主题色上的文字颜色。浅色与深色模式可以分别设置：浅色的写在 `:root:not(.dark)` 上，深色的写在 `:root.dark` 上 |
+  | `--vespera-bg-color` | 页面背景色，同样按模式分别注入 |
+  | `--vespera-accent-light`、`--vespera-accent-dark` | 两个模式的主题色，始终在 `:root` 上。不用 `.dark` 类切换配色的主题读这两个 |
+  | `--vespera-bg-color-light`、`--vespera-bg-color-dark` | 两个模式的背景色，同上 |
   | `--vespera-font` | 字体族 |
   | `--vespera-radius-scale` | 圆角倍数：`0`、`0.5`、`1.5`（默认不注入，即 `1`） |
   | `--vespera-bg-light`、`--vespera-bg-dark` | 背景图，形如 `url("…")` |

@@ -465,7 +465,11 @@ export interface Settings {
   install_mirror: string;
   custom_head: string;
   custom_body: string;
-  accent_color: string;
+  /** `#rrggbb`, or empty for the theme's own. */
+  accent_light: string;
+  accent_dark: string;
+  bg_color_light: string;
+  bg_color_dark: string;
   color_mode: ColorMode;
   bg_light: string;
   bg_dark: string;

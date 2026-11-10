@@ -73,12 +73,52 @@ fn custom_logo(st: &St) -> Option<(Vec<u8>, String)> {
     Some((data, ct))
 }
 
-/// CSS variables of the global theme settings, for every theme.
+/// Accent and background of one color mode.
+fn mode_vars(accent: &str, bg: &str) -> String {
+    let mut v = String::new();
+    if crate::api::valid_hex_color(accent) {
+        // Text on the accent flips with its brightness.
+        let fg = if crate::api::luminance(accent) > 0.4 { "#17130a" } else { "#ffffff" };
+        v.push_str(&format!("--accent:{accent};--accent-fg:{fg};"));
+    }
+    if crate::api::valid_hex_color(bg) {
+        v.push_str(&format!("--vespera-bg-color:{bg};"));
+    }
+    v
+}
+
+/// The `<style>` with the global theme settings, for every theme.
+fn theme_style(s: &Settings) -> String {
+    let mut css = String::new();
+    let mut shared = style_vars(s);
+    // Both modes by name, for themes that do not switch with a `.dark` class.
+    for (name, value) in [
+        ("--vespera-accent-light", &s.accent_light),
+        ("--vespera-accent-dark", &s.accent_dark),
+        ("--vespera-bg-color-light", &s.bg_color_light),
+        ("--vespera-bg-color-dark", &s.bg_color_dark),
+    ] {
+        if crate::api::valid_hex_color(value) {
+            shared.push_str(&format!("{name}:{value};"));
+        }
+    }
+    if !shared.is_empty() {
+        css.push_str(&format!(":root,.dark{{{shared}}}"));
+    }
+    let light = mode_vars(&s.accent_light, &s.bg_color_light);
+    if !light.is_empty() {
+        css.push_str(&format!(":root:not(.dark){{{light}}}"));
+    }
+    let dark = mode_vars(&s.accent_dark, &s.bg_color_dark);
+    if !dark.is_empty() {
+        css.push_str(&format!(":root.dark{{{dark}}}"));
+    }
+    if css.is_empty() { css } else { format!("<style id=\"vespera-theme-vars\">{css}</style>") }
+}
+
+/// CSS variables of the global theme settings shared by both color modes.
 fn style_vars(s: &Settings) -> String {
     let mut v = String::new();
-    if crate::api::valid_hex_color(&s.accent_color) {
-        v.push_str(&format!("--accent:{};", s.accent_color));
-    }
     if !s.font_family.is_empty() && crate::api::valid_font_family(&s.font_family) {
         v.push_str(&format!("--vespera-font:{};", s.font_family));
     }
@@ -128,10 +168,7 @@ fn inject(html: &str, s: &Settings, logo_version: i64) -> String {
     if !s.site_description.is_empty() {
         head.push_str(&format!("<meta name=\"description\" content=\"{}\">", escape_html(&s.site_description)));
     }
-    let vars = style_vars(s);
-    if !vars.is_empty() {
-        head.push_str(&format!("<style>:root,.dark{{{vars}}}</style>"));
-    }
+    head.push_str(&theme_style(s));
     head.push_str(&s.custom_head);
     if !head.is_empty() {
         html = html.replacen("</head>", &format!("{head}</head>"), 1);
@@ -298,7 +335,9 @@ mod tests {
     fn injection() {
         let s = Settings {
             site_name: "A <b>".into(),
-            accent_color: "#112233".into(),
+            accent_light: "#112233".into(),
+            accent_dark: "#ffcc66".into(),
+            bg_color_dark: "#101418".into(),
             custom_body: "<script>x()</script>".into(),
             ..Default::default()
         };
@@ -308,11 +347,14 @@ mod tests {
             42,
         );
         assert!(html.contains("<title>A &lt;b&gt;</title>"));
-        assert!(html.contains("--accent:#112233"));
+        assert!(html.contains(":root:not(.dark){--accent:#112233;--accent-fg:#ffffff;}"));
+        assert!(html.contains(":root.dark{--accent:#ffcc66;--accent-fg:#17130a;--vespera-bg-color:#101418;}"));
+        assert!(html.contains("--vespera-accent-light:#112233;--vespera-accent-dark:#ffcc66;"));
         assert!(html.contains("favicon.svg?v=42"));
         assert!(html.contains("<script>x()</script></body>"));
         let bad = Settings {
-            accent_color: "red;}</style><script>".into(),
+            accent_light: "red;}</style><script>".into(),
+            bg_color_light: "x;}</style><script>".into(),
             font_family: "x;}</style><script>".into(),
             bg_light: "https://a/b.png\");}</style><script>".into(),
             ..Default::default()
