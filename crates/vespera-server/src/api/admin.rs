@@ -763,6 +763,20 @@ pub async fn settings_put(
     normalize_settings(&mut s)?;
     // The active theme is managed through the theme endpoints.
     s.active_theme = old.active_theme.clone();
+    s.admin_path = s.admin_path.trim().trim_matches('/').to_lowercase();
+    if s.admin_path.is_empty() || st.admin_path_override.is_some() {
+        s.admin_path = old.admin_path.clone();
+    }
+    if s.admin_path != old.admin_path {
+        if !super::status::valid_admin_path(&s.admin_path) {
+            return Err(ApiError::bad_request(
+                "admin path must be 1-48 lowercase letters, digits, dashes or underscores and not one the panel uses",
+            ));
+        }
+        if st.status_pages.read().iter().any(|p| p.slug == s.admin_path) {
+            return Err(ApiError::bad_request("a status page already uses this path"));
+        }
+    }
     let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
     let channel_changed = old.agent_channel != s.agent_channel;
     let update_check_changed = old.update_check != s.update_check;
@@ -1097,6 +1111,8 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
         "uptime_s": now() - st.started_at,
         "agent_repo": consts::AGENT_REPO,
         "server_repo": consts::SERVER_REPO,
+        "admin_path": format!("/{}", st.admin_path()),
+        "admin_path_locked": st.admin_path_override.is_some(),
         "update": {
             "latest": panel.latest, "url": panel.url, "has_update": has_update,
             "checked_at": panel.checked_at, "error": panel.error,

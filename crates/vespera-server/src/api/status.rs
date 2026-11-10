@@ -26,6 +26,13 @@ const INCIDENTS_SHOWN: usize = 20;
 /// First path segments the panel itself uses.
 const RESERVED: &[&str] = &["api", "admin", "login", "node", "latency", "assets", "flags", "logo"];
 
+/// Whether `s` can be the first path segment of the admin UI.
+pub fn valid_admin_path(s: &str) -> bool {
+    (1..=48).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        && (s == crate::state::DEFAULT_ADMIN_PATH || !RESERVED.contains(&s))
+}
+
 pub fn valid_slug(s: &str) -> bool {
     (1..=48).contains(&s.len())
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -53,7 +60,7 @@ fn validate(st: &St, id: Option<i64>, e: &mut StatusPageEdit) -> ApiResult<()> {
             "path must be 1-48 lowercase letters, digits or dashes and not one the panel uses",
         ));
     }
-    if st.status_pages.read().iter().any(|p| p.slug == e.slug && Some(p.id) != id) {
+    if e.slug == st.admin_path() || st.status_pages.read().iter().any(|p| p.slug == e.slug && Some(p.id) != id) {
         return Err(ApiError::bad_request("this path is already in use"));
     }
     Ok(())
@@ -262,5 +269,16 @@ mod tests {
             assert!(!valid_slug(bad), "{bad}");
         }
         assert!(!valid_slug(&"a".repeat(49)));
+    }
+
+    #[test]
+    fn admin_paths() {
+        for ok in ["admin", "console", "my_panel-2", "a"] {
+            assert!(valid_admin_path(ok), "{ok}");
+        }
+        for bad in ["", "api", "login", "node", "assets", "a/b", "A", "a.b", "中文"] {
+            assert!(!valid_admin_path(bad), "{bad}");
+        }
+        assert!(!valid_admin_path(&"a".repeat(49)));
     }
 }

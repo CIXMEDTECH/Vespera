@@ -250,6 +250,7 @@ mod tests {
             database_url: None,
             admin_username: "admin".into(),
             admin_password: None,
+            admin_path: None,
             log: String::new(),
         };
         let s = open(&cfg).await.unwrap();

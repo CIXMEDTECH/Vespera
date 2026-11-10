@@ -27,6 +27,15 @@ pub enum Cmd {
         #[arg(long)]
         username: Option<String>,
     },
+    /// Show, change (--set) or reset (--reset) the path of the admin UI
+    AdminPath {
+        /// One path segment of lowercase letters, digits, dashes or underscores
+        #[arg(long)]
+        set: Option<String>,
+        /// Back to /admin
+        #[arg(long)]
+        reset: bool,
+    },
     /// Exit 0 when the local panel answers /api/health (used by the Docker HEALTHCHECK)
     Healthcheck,
 }
@@ -53,6 +62,10 @@ pub struct Config {
     /// Initial admin password (first start only; random when unset)
     #[arg(long, env = "VESPERA_ADMIN_PASSWORD", hide_env_values = true, global = true)]
     pub admin_password: Option<String>,
+
+    /// Path of the admin UI, e.g. `console` for /console. Overrides the one set in the web UI
+    #[arg(long, env = "VESPERA_ADMIN_PATH", global = true)]
+    pub admin_path: Option<String>,
 
     /// Log filter, e.g. info or vespera=debug
     #[arg(long, env = "VESPERA_LOG", default_value = "info", global = true)]

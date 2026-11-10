@@ -32,8 +32,8 @@ export function SettingsForm({
   title: string;
   sub?: string;
   children: (d: Settings, set: Setter) => ReactNode;
-  /** After a save went through. */
-  onSaved?: () => void;
+  /** After a save went through, with what was saved. */
+  onSaved?: (saved: Settings) => void;
 }) {
   const { t } = useI18n();
   const qc = useQueryClient();
@@ -74,7 +74,7 @@ export function SettingsForm({
       qc.invalidateQueries({ queryKey: ["site"] });
       qc.invalidateQueries({ queryKey: ["geoip"] });
       setTimeout(() => qc.invalidateQueries({ queryKey: ["agent-release"] }), 3000);
-      onSaved?.();
+      onSaved?.(d);
     } catch (e) {
       toast(errorText(e), "bad");
     } finally {

@@ -3,11 +3,13 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-route
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, LogOut, Menu, X } from "lucide-react";
+import { adminPath } from "../../lib/adminBase";
 import { api, type SetupInfo } from "../../lib/api";
 import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
+import Login from "../Login";
 import Dashboard from "./Dashboard";
 import Nodes from "./Nodes";
 import PingTasks from "./PingTasks";
@@ -47,7 +49,8 @@ export default function AdminLayout() {
         <Spinner />
       </div>
     );
-  if (!me.data) return <Navigate to="/login" replace />;
+  // Signing in happens right here, so the admin path works without knowing /login.
+  if (!me.data) return <Login />;
   if (setup.data && !setup.data.done) return <Setup info={setup.data} />;
 
 
@@ -63,7 +66,7 @@ export default function AdminLayout() {
         <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              // Sub-pages of a section (e.g. /admin/alerts/ssh) animate on their own.
+              // Sub-pages of a section (e.g. notify/ssh) animate on their own.
               key={loc.pathname.split("/").slice(2, NESTED.includes(loc.pathname.split("/")[2]) ? 4 : 3).join("/")}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
@@ -75,16 +78,16 @@ export default function AdminLayout() {
                 <Route path="nodes" element={<Nodes />} />
                 <Route path="ping" element={<PingTasks />} />
                 <Route path="status-pages" element={<StatusPages />} />
-                <Route path="ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
-                <Route path="alerts" element={<Navigate to="/admin/notify/rules" replace />} />
-                <Route path="alerts/ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
+                <Route path="ssh" element={<Navigate to={adminPath("notify/ssh")} replace />} />
+                <Route path="alerts" element={<Navigate to={adminPath("notify/rules")} replace />} />
+                <Route path="alerts/ssh" element={<Navigate to={adminPath("notify/ssh")} replace />} />
                 <Route path="notify/*" element={<Notify />} />
                 <Route path="themes" element={<ThemesPage />} />
                 <Route path="appearance" element={<ThemeGlobal />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />
-                <Route path="settings" element={<Navigate to="/admin/settings/site" replace />} />
+                <Route path="settings" element={<Navigate to={adminPath("settings/site")} replace />} />
                 <Route path="settings/site" element={<SiteSettings />} />
-                <Route path="settings/appearance" element={<Navigate to="/admin/themes/default/settings" replace />} />
+                <Route path="settings/appearance" element={<Navigate to={adminPath("themes/default/settings")} replace />} />
                 <Route path="settings/agent" element={<AgentSettings />} />
                 <Route path="settings/database" element={<DatabaseSettings />} />
                 <Route path="settings/geoip" element={<GeoIpSettings />} />
@@ -92,7 +95,7 @@ export default function AdminLayout() {
                 <Route path="account/*" element={<AccountPage />} />
                 <Route path="audit" element={<AuditPage />} />
                 <Route path="about" element={<AboutPage />} />
-                <Route path="*" element={<Navigate to="/admin" replace />} />
+                <Route path="*" element={<Navigate to={adminPath()} replace />} />
               </Routes>
             </motion.div>
           </AnimatePresence>
@@ -120,7 +123,7 @@ function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
           </span>
           {s.update.has_update && (
             <Link
-              to="/admin/about"
+              to={adminPath("about")}
               onClick={onNavigate}
               title={t("Version {version} is available", { version: s.update.latest ?? "" })}
               className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 py-px text-[10px] font-medium text-accent transition-colors hover:bg-accent/25"

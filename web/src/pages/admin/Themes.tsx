@@ -1,3 +1,4 @@
+import { adminPath } from "../../lib/adminBase";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +12,7 @@ function SettingsLink({ short }: { short: string }) {
   const { t } = useI18n();
   return (
     <Link
-      to={`/admin/themes/${short}/settings`}
+      to={adminPath(`themes/${short}/settings`)}
       title={t("Settings")}
       className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg"
     >
@@ -77,7 +78,7 @@ export default function ThemesPage() {
           <>
             {t("Themes replace the public pages. Admin and login always use the built-in UI.")}{" "}
             {t("Branding, colors, fonts and background shared by every theme:")}{" "}
-            <Link to="/admin/appearance" className="text-fg underline-offset-2 hover:underline">
+            <Link to={adminPath("appearance")} className="text-fg underline-offset-2 hover:underline">
               {t("Global theme settings")}
             </Link>
           </>

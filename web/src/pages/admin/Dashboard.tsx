@@ -1,3 +1,4 @@
+import { adminPath } from "../../lib/adminBase";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -125,7 +126,7 @@ export default function Dashboard() {
               <CardHeader
                 title={t("Recent alerts")}
                 right={
-                  <Link to="/admin/audit" className="text-xs text-muted hover:text-fg">
+                  <Link to={adminPath("audit")} className="text-xs text-muted hover:text-fg">
                     {t("Audit log")}
                   </Link>
                 }

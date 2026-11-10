@@ -24,6 +24,7 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
+import { adminPath } from "../../lib/adminBase";
 
 export interface MenuItem {
   /** English label; translated at render time. */
@@ -38,55 +39,55 @@ export interface MenuItem {
 }
 
 export const MENU: MenuItem[] = [
-  { label: "Dashboard", to: "/admin", icon: LayoutDashboard, end: true },
-  { label: "Nodes", to: "/admin/nodes", icon: Server },
-  { label: "Ping tasks", to: "/admin/ping", icon: Activity },
-  { label: "Status pages", to: "/admin/status-pages", icon: Gauge },
+  { label: "Dashboard", to: adminPath(), icon: LayoutDashboard, end: true },
+  { label: "Nodes", to: adminPath("nodes"), icon: Server },
+  { label: "Ping tasks", to: adminPath("ping"), icon: Activity },
+  { label: "Status pages", to: adminPath("status-pages"), icon: Gauge },
   {
     label: "Notifications",
-    to: "/admin/notify",
+    to: adminPath("notify"),
     icon: Bell,
     children: [
-      { label: "Channels", to: "/admin/notify/channels", icon: BellRing },
-      { label: "Event rules", to: "/admin/notify/rules", icon: ListChecks },
-      { label: "Maintenance windows", to: "/admin/notify/maintenance", icon: CalendarClock },
-      { label: "Traffic reports", to: "/admin/notify/reports", icon: BarChart3 },
-      { label: "SSH logins", to: "/admin/notify/ssh", icon: KeyRound },
+      { label: "Channels", to: adminPath("notify/channels"), icon: BellRing },
+      { label: "Event rules", to: adminPath("notify/rules"), icon: ListChecks },
+      { label: "Maintenance windows", to: adminPath("notify/maintenance"), icon: CalendarClock },
+      { label: "Traffic reports", to: adminPath("notify/reports"), icon: BarChart3 },
+      { label: "SSH logins", to: adminPath("notify/ssh"), icon: KeyRound },
     ],
   },
   {
     label: "Appearance",
-    to: "/admin/themes",
+    to: adminPath("themes"),
     icon: Palette,
     children: [
       // Also covers each theme's settings page.
-      { label: "Themes", to: "/admin/themes", icon: Palette },
-      { label: "Global theme settings", to: "/admin/appearance", icon: SwatchBook },
+      { label: "Themes", to: adminPath("themes"), icon: Palette },
+      { label: "Global theme settings", to: adminPath("appearance"), icon: SwatchBook },
     ],
   },
   {
     label: "System",
-    to: "/admin/settings/site",
+    to: adminPath("settings/site"),
     icon: Settings2,
     children: [
-      { label: "Site", to: "/admin/settings/site", icon: House },
-      { label: "Agent", to: "/admin/settings/agent", icon: PlugZap },
-      { label: "Database", to: "/admin/settings/database", icon: Database },
-      { label: "GeoIP", to: "/admin/settings/geoip", icon: Globe },
-      { label: "Backup & restore", to: "/admin/settings/backup", icon: ArchiveRestore },
+      { label: "Site", to: adminPath("settings/site"), icon: House },
+      { label: "Agent", to: adminPath("settings/agent"), icon: PlugZap },
+      { label: "Database", to: adminPath("settings/database"), icon: Database },
+      { label: "GeoIP", to: adminPath("settings/geoip"), icon: Globe },
+      { label: "Backup & restore", to: adminPath("settings/backup"), icon: ArchiveRestore },
     ],
   },
   {
     label: "Account security",
-    to: "/admin/account",
+    to: adminPath("account"),
     icon: ShieldCheck,
     children: [
-      { label: "Account", to: "/admin/account", icon: UserRound, end: true },
-      { label: "Sessions", to: "/admin/account/sessions", icon: MonitorSmartphone },
-      { label: "Audit log", to: "/admin/audit", icon: FileClock },
+      { label: "Account", to: adminPath("account"), icon: UserRound, end: true },
+      { label: "Sessions", to: adminPath("account/sessions"), icon: MonitorSmartphone },
+      { label: "Audit log", to: adminPath("audit"), icon: FileClock },
     ],
   },
-  { label: "About", to: "/admin/about", icon: Info, bottom: true },
+  { label: "About", to: adminPath("about"), icon: Info, bottom: true },
 ];
 
 /** Whether `path` is inside a menu item (or one of its children). */

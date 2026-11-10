@@ -51,6 +51,7 @@ async fn main() -> Result<()> {
         Cmd::Healthcheck => healthcheck(&cli.cfg).await,
         Cmd::ResetPassword { username, password } => reset_password(&cli.cfg, username, password).await,
         Cmd::Disable2fa { username } => disable_2fa(&cli.cfg, username).await,
+        Cmd::AdminPath { set, reset } => admin_path(&cli.cfg, set, reset).await,
     }
 }
 
@@ -93,6 +94,44 @@ async fn disable_2fa(cfg: &Config, username: Option<String>) -> Result<()> {
     models::user_set_totp(&db.pool, user.id, None).await?;
     println!("Two-factor authentication disabled for '{}'", user.username);
     Ok(())
+}
+
+/// Show or change where the admin UI lives, for when the path was forgotten or mistyped.
+async fn admin_path(cfg: &Config, set: Option<String>, reset: bool) -> Result<()> {
+    let db = storage::open_meta(cfg).await?;
+    let mut s = AppState::load_settings(&db).await?;
+    let wanted = if reset { Some(state::DEFAULT_ADMIN_PATH.to_string()) } else { set };
+    if let Some(p) = wanted {
+        let p = p.trim().trim_matches('/').to_lowercase();
+        anyhow::ensure!(
+            api::status::valid_admin_path(&p),
+            "the path must be 1-48 lowercase letters, digits, dashes or underscores and not one the panel uses"
+        );
+        let taken = models::status_pages_all(&db.pool).await?.iter().any(|page| page.slug == p);
+        anyhow::ensure!(!taken, "a status page already uses /{p}");
+        s.admin_path = p;
+        AppState::store_settings(&db, &s).await?;
+        println!("Restart the panel for the change to take effect.");
+    }
+    println!("Admin UI: /{}", s.admin_path);
+    if let Some(env) = cfg.admin_path.as_deref().filter(|p| !p.is_empty()) {
+        println!("VESPERA_ADMIN_PATH is set and wins over it: /{}", env.trim_matches('/'));
+    }
+    Ok(())
+}
+
+/// The admin path from the environment, when it is usable.
+fn admin_path_override(cfg: &Config) -> Option<String> {
+    let p = cfg.admin_path.as_deref()?.trim().trim_matches('/').to_lowercase();
+    if p.is_empty() {
+        return None;
+    }
+    if api::status::valid_admin_path(&p) {
+        Some(p)
+    } else {
+        tracing::warn!("VESPERA_ADMIN_PATH={p:?} is not a usable path, ignoring it");
+        None
+    }
 }
 
 /// First start: create the admin account and a couple of sensible default alert rules.
@@ -197,6 +236,7 @@ async fn serve(cfg: Config) -> Result<()> {
         geoip: geoip::GeoIp::new(&cfg.data_dir),
         themes: themes::Themes::new(&cfg.data_dir),
         data_dir: cfg.data_dir.clone(),
+        admin_path_override: admin_path_override(&cfg),
         meta: db.clone(),
         mon_db: mon.clone(),
         storage: RwLock::new(stores.storage),
@@ -229,7 +269,7 @@ async fn serve(cfg: Config) -> Result<()> {
 
     let app = api::router(st.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await.with_context(|| format!("bind {}", cfg.listen))?;
-    tracing::info!("listening on http://{}", cfg.listen);
+    tracing::info!("listening on http://{}, admin UI at /{}", cfg.listen, st.admin_path());
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(
         async move {

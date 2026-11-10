@@ -162,6 +162,12 @@ fn index_for(st: &St, theme: Option<&crate::themes::LoadedTheme>) -> Option<Arc<
     Some(html)
 }
 
+/// Tell the built-in UI where its admin pages are. Only pages under that path carry it,
+/// so visitors of the public site cannot read the path from the page source.
+fn with_admin_base(html: &str, admin: &str) -> String {
+    html.replacen("<head>", &format!("<head><meta name=\"vespera-admin-base\" content=\"/{admin}\">"), 1)
+}
+
 fn accepts(headers: &HeaderMap, enc: &str) -> bool {
     headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains(enc))
 }
@@ -219,11 +225,10 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
     }
 
     // Themes only replace public pages; admin and login always use the built-in UI.
-    let builtin_route = path == "login"
-        || path == "admin"
-        || path.starts_with("admin/")
-        || path == "latency"
-        || st.status_pages.read().iter().any(|p| p.slug == path);
+    let admin = st.admin_path();
+    let admin_route = path.strip_prefix(admin.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let builtin_route =
+        path == "login" || admin_route || path == "latency" || st.status_pages.read().iter().any(|p| p.slug == path);
     let theme = if builtin_route {
         None
     } else {
@@ -254,12 +259,16 @@ pub async fn serve(State(st): State<St>, method: Method, uri: Uri, headers: Head
     if !is_asset {
         if guest {
             return match Assets::get("index.html") {
-                Some(f) => html_response(&inject(&String::from_utf8_lossy(&f.data), &Settings::neutral(), 0)),
+                Some(f) => {
+                    let html = inject(&String::from_utf8_lossy(&f.data), &Settings::neutral(), 0);
+                    html_response(&if admin_route { with_admin_base(&html, &admin) } else { html })
+                }
                 None => StatusCode::NOT_FOUND.into_response(),
             };
         }
         // SPA route: the (customized) index of the theme or the built-in UI.
         return match index_for(&st, theme.as_deref()) {
+            Some(html) if admin_route => html_response(&with_admin_base(&html, &admin)),
             Some(html) => html_response(&html),
             None => (StatusCode::NOT_FOUND, "web UI not built (run `npm run build` in web/)").into_response(),
         };
@@ -329,5 +338,10 @@ mod tests {
         assert!(html.contains("--vespera-bg-blur:8px;--vespera-bg-overlay:0.3;"));
         assert!(html.starts_with("<head><meta name=\"vespera-color-mode\" content=\"dark\">"));
         assert!(html.contains("<meta name=\"vespera-skin\" content=\"aurora\">"));
+        assert!(!html.contains("vespera-admin-base"), "public pages do not name the admin path");
+        assert!(
+            with_admin_base(&html, "console")
+                .starts_with("<head><meta name=\"vespera-admin-base\" content=\"/console\">")
+        );
     }
 }

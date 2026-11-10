@@ -5,7 +5,7 @@ pub mod dashboard;
 mod maintenance;
 mod ping_test;
 pub mod public;
-mod status;
+pub mod status;
 mod ws;
 
 use axum::Router;

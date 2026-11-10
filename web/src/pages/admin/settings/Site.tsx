@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
+import { ADMIN_BASE } from "../../../lib/adminBase";
 import { api } from "../../../lib/api";
+import { useSystem } from "../../../lib/hooks";
 import { useI18n } from "../../../lib/i18n";
 import { dateTime } from "../../../lib/format";
 import { Button, CopyButton, Field, Input, Switch, errorText, useConfirm, useToast } from "../../../components/ui";
@@ -9,8 +11,18 @@ import { Section, SettingsForm } from "./SettingsForm";
 
 export default function SiteSettings() {
   const { t } = useI18n();
+  const system = useSystem();
+  const locked = system.data?.admin_path_locked ?? false;
   return (
-    <SettingsForm title={t("Site")} sub={t("Name, address and who can see the panel.")}>
+    <SettingsForm
+      title={t("Site")}
+      sub={t("Name, address and who can see the panel.")}
+      onSaved={(saved) => {
+        // The admin UI moved: follow it, keeping the page.
+        const base = `/${saved.admin_path}`;
+        if (!locked && ADMIN_BASE && base !== ADMIN_BASE) window.location.assign(`${base}/settings/site`);
+      }}
+    >
       {(d, set) => (
         <>
           <Section title={t("Basic")}>
@@ -57,6 +69,26 @@ export default function SiteSettings() {
               </div>
             )}
             {d.private_site && !d.strict_private && <ShareLink base={d.panel_url} />}
+            <Field
+              label={t("Admin path")}
+              hint={
+                locked
+                  ? t("Set by VESPERA_ADMIN_PATH: {path}", { path: system.data?.admin_path ?? "" })
+                  : t("Where this admin UI lives. Once changed, /admin looks like any page that does not exist. If you forget it, run `vespera admin-path --reset` or set VESPERA_ADMIN_PATH. This keeps scanners away; your password still does the protecting.")
+              }
+              className="sm:col-span-2"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-sm text-faint">/</span>
+                <Input
+                  value={d.admin_path}
+                  disabled={locked}
+                  spellCheck={false}
+                  className="max-w-xs font-mono"
+                  onChange={(e) => set("admin_path", e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 48))}
+                />
+              </div>
+            </Field>
           </Section>
           <Section title={t("Visitors")} sub={t("What guests can see, whatever the theme.")}>
             <div className="flex flex-col items-start gap-2.5 sm:col-span-2">

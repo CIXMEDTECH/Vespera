@@ -89,6 +89,8 @@ pub struct Settings {
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
     pub agent_channel: String,
+    /// First path segment of the admin UI.
+    pub admin_path: String,
     /// Ask GitHub once an hour whether a newer panel release is out.
     pub update_check: bool,
     /// Short name of the public theme; `default` is the built-in UI.
@@ -140,6 +142,7 @@ impl Default for Settings {
             card_spark: "cpu".into(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
+            admin_path: DEFAULT_ADMIN_PATH.into(),
             update_check: true,
             active_theme: "default".into(),
             session_ttl_hours: DEFAULT_SESSION_TTL_HOURS,
@@ -161,6 +164,7 @@ impl Settings {
 }
 
 const SETTINGS_KEY: &str = "settings";
+pub const DEFAULT_ADMIN_PATH: &str = "admin";
 pub const DEFAULT_SESSION_TTL_HOURS: i64 = 30 * 24;
 
 /// The node asked for a one-off test and where its answer goes.
@@ -244,6 +248,8 @@ pub const AGGREGATE_CACHE_SECS: i64 = 30;
 
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
+    /// `VESPERA_ADMIN_PATH`: wins over the setting, so a forgotten path can be recovered.
+    pub admin_path_override: Option<String>,
     /// Users, nodes, rules, settings: always the local SQLite store.
     pub meta: Db,
     /// Metrics, pings, traffic and SSH history; see [`AppState::mon`].
@@ -294,6 +300,24 @@ impl AppState {
         // Also maps the retention settings of older releases.
         s.retention = std::mem::take(&mut s.retention).normalized();
         Ok(s)
+    }
+
+    /// Write settings straight to the store, for commands that run without the server.
+    pub async fn store_settings(db: &Db, s: &Settings) -> Result<()> {
+        models::setting_set(&db.pool, SETTINGS_KEY, &serde_json::to_string(s)?).await
+    }
+
+    /// First path segment of the admin UI, without slashes.
+    pub fn admin_path(&self) -> String {
+        if let Some(p) = &self.admin_path_override {
+            return p.clone();
+        }
+        let s = self.settings();
+        if crate::api::status::valid_admin_path(&s.admin_path) {
+            s.admin_path.clone()
+        } else {
+            DEFAULT_ADMIN_PATH.into()
+        }
     }
 
     /// The current monitoring store.

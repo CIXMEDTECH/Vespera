@@ -196,4 +196,17 @@ put_settings "strict_private=False"
 [ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
 put_settings "private_site=False, custom_head=''"
 
+# Admin path: movable, and only pages under it (and signed-in admins) learn where it is.
+curl -sf "$BASE/admin" | grep -q 'vespera-admin-base" content="/admin"' || fail "admin page lacks its base"
+[ "$(status -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$(get /api/admin/settings | python3 -c "import json,sys; d=json.load(sys.stdin); d['admin_path']='status'; print(json.dumps(d))")" "$BASE/api/admin/settings")" = 400 ] || fail "admin path may not take a status page's"
+put_settings "admin_path='Console-2'"
+[ "$(get /api/admin/settings | json "d['admin_path']")" = console-2 ] || fail "admin path not saved"
+curl -sf "$BASE/console-2/nodes" | grep -q 'vespera-admin-base" content="/console-2"' || fail "moved admin page lacks its base"
+curl -sf "$BASE/admin" | grep -q 'vespera-admin-base" content' && fail "old admin path still answers as admin"
+curl -sf "$BASE/" | grep -q 'console-2' && fail "index names the admin path"
+curl -sf "$BASE/api/public/info" | grep -q 'console-2' && fail "info names the admin path"
+[ "$(get /api/auth/me | json "d['admin_path']")" = /console-2 ] || fail "admin is not told the path"
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"slug":"console-2","title":"x"}' "$BASE/api/admin/status-pages")" = 400 ] || fail "status page took the admin path"
+put_settings "admin_path='admin'"
+
 echo "SMOKE OK ($N live samples, $E ssh events)"

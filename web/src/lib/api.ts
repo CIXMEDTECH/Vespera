@@ -452,6 +452,9 @@ export interface SystemInfo {
   nodes: number;
   online: number;
   uptime_s: number;
+  admin_path: string;
+  /** `VESPERA_ADMIN_PATH` is set, so the setting cannot change it. */
+  admin_path_locked: boolean;
   update: { latest: string | null; url: string; has_update: boolean; checked_at: number; error: string | null };
 }
 
@@ -496,6 +499,8 @@ export interface Settings {
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
   update_check: boolean;
+  /** First path segment of the admin UI, without slashes. */
+  admin_path: string;
   active_theme: string;
   retention: Retention;
 }
@@ -578,4 +583,6 @@ export interface Me {
   id: number;
   username: string;
   totp_enabled: boolean;
+  /** Where the admin UI is, e.g. `/admin`. */
+  admin_path: string;
 }

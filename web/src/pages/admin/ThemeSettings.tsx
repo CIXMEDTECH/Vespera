@@ -1,3 +1,4 @@
+import { adminPath } from "../../lib/adminBase";
 import { useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import { ChevronRight } from "lucide-react";
@@ -8,7 +9,7 @@ import { Button, Card, Empty, Field, Input, Select, Spinner, Switch, Tabs, Texta
 import { PageHeader } from "./AdminLayout";
 import BuiltinThemeSettings from "./settings/BuiltinTheme";
 
-/** `/admin/themes/:short/settings`: the built-in theme's settings, or the options a theme declares. */
+/** `themes/:short/settings`: the built-in theme's settings, or the options a theme declares. */
 export default function ThemeSettings() {
   const { short = "default" } = useParams();
   if (short === "default") return <BuiltinThemeSettings />;
@@ -50,7 +51,7 @@ function ManagedThemeSettings({ short }: { short: string }) {
   }, [cfg.data]);
 
   const theme = list.data?.themes.find((m) => m.short === short);
-  if (list.data && !theme) return <Navigate to="/admin/themes" replace />;
+  if (list.data && !theme) return <Navigate to={adminPath("themes")} replace />;
   if (!theme || !cfg.data || !values)
     return (
       <div className="flex justify-center py-20">
@@ -110,7 +111,7 @@ function ManagedThemeSettings({ short }: { short: string }) {
         </>
       )}
       {theme.builtin && (
-        <Link to="/admin/themes/default/settings" className="mt-4 block">
+        <Link to={adminPath("themes/default/settings")} className="mt-4 block">
           <Card className="flex items-center gap-3 p-4 transition-colors hover:bg-panel-2">
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium">{t("Layout and node cards")}</div>
