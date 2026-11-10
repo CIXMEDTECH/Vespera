@@ -4,6 +4,7 @@ mod backup;
 pub mod dashboard;
 mod maintenance;
 mod mutes;
+mod perf;
 mod ping_test;
 pub mod public;
 pub mod status;
@@ -85,6 +86,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/status-pages/{id}", put(status::update).delete(status::delete))
         .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
         .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
+        .route("/api/admin/perf/summary", get(perf::summary))
+        .route("/api/admin/perf/cpu", post(perf::cpu))
         .route("/api/admin/mutes", get(mutes::list))
         .route("/api/admin/mutes/{node_id}", put(mutes::set).delete(mutes::delete))
         .route("/api/admin/alert-events", get(mutes::events))

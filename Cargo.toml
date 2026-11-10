@@ -12,4 +12,5 @@ repository = "https://github.com/CIXMEDTECH/Vespera"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-strip = true
+# Symbols stay for CPU profiles; the Docker build drops the debug sections itself.
+strip = "debuginfo"

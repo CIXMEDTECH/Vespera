@@ -206,6 +206,11 @@ impl GeoIp {
         }
     }
 
+    /// Addresses waiting for an online lookup.
+    pub fn backlog(&self) -> usize {
+        self.queue.max_capacity() - self.queue.capacity()
+    }
+
     pub fn status(&self) -> GeoStatus {
         let mut s = self.status.read().clone();
         s.cached = self.cache.read().len();

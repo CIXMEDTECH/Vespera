@@ -212,6 +212,15 @@ put_settings "strict_private=False"
 [ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
 put_settings "private_site=False, custom_head=''"
 
+# Performance page: a summary, and a CPU profile where the build has the sampler.
+[ "$(get /api/admin/perf/summary | json "d['hub']['nodes']")" = 1 ] || fail "perf summary"
+[ "$(status "$BASE/api/admin/perf/summary")" = 401 ] || fail "perf summary open to guests"
+if [ "$(get /api/admin/perf/summary | json "d['cpu_profile']['available']")" = True ]; then
+  curl -sf -b "$COOKIES" -X POST -o "$WORK/cpu.pb.gz" "$BASE/api/admin/perf/cpu?seconds=1&format=pprof" || fail "cpu profile"
+  gzip -t "$WORK/cpu.pb.gz" || fail "cpu profile is not gzip"
+fi
+[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/perf/cpu?seconds=31")" = 400 ] || fail "over-long profile accepted"
+
 # Visitor info: off by default, then the caller's own address, limited per address.
 [ "$(status "$BASE/api/public/visitor")" = 404 ] || fail "visitor info is on by default"
 put_settings "visitor_info=True"

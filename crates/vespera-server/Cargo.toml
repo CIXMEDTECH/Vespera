@@ -46,6 +46,14 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 tar = { version = "0.4", default-features = false }
 webauthn_rp = { version = "0.3", features = ["serde_relaxed"] }
 
+# CPU sampling for the admin's performance page; frame pointers work in static musl builds.
+[target.'cfg(unix)'.dependencies]
+pprof = { version = "0.15", default-features = false, features = ["flamegraph", "prost-codec", "frame-pointer"], optional = true }
+
+[features]
+default = ["profiling"]
+profiling = ["dep:pprof"]
+
 [dev-dependencies]
 p256 = { version = "0.13", features = ["ecdsa"] }
 data-encoding = "2"

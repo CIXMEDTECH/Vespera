@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -28,6 +28,8 @@ import DatabaseSettings from "./settings/Database";
 import GeoIpSettings from "./settings/GeoIp";
 import BackupSettings from "./settings/Backup";
 import { MENU, matches, type MenuItem } from "./menu";
+
+const Performance = lazy(() => import("./settings/Performance"));
 
 /** Sections whose sub-pages animate on their own when switching between them. */
 const NESTED = ["settings", "notify", "themes"];
@@ -73,6 +75,14 @@ export default function AdminLayout() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: "easeOut" }}
             >
+              {/* Pages loaded on demand show a spinner here, not instead of the whole layout. */}
+              <Suspense
+                fallback={
+                  <div className="flex justify-center py-20">
+                    <Spinner />
+                  </div>
+                }
+              >
               <Routes location={loc}>
                 <Route index element={<Dashboard />} />
                 <Route path="nodes" element={<Nodes />} />
@@ -90,6 +100,7 @@ export default function AdminLayout() {
                 <Route path="settings/appearance" element={<Navigate to={adminPath("themes/default/settings")} replace />} />
                 <Route path="settings/agent" element={<AgentSettings />} />
                 <Route path="settings/database" element={<DatabaseSettings />} />
+                <Route path="settings/performance" element={<Performance />} />
                 <Route path="settings/geoip" element={<GeoIpSettings />} />
                 <Route path="settings/backup" element={<BackupSettings />} />
                 <Route path="account/*" element={<AccountPage />} />
@@ -97,6 +108,7 @@ export default function AdminLayout() {
                 <Route path="about" element={<AboutPage />} />
                 <Route path="*" element={<Navigate to={adminPath()} replace />} />
               </Routes>
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </div>

@@ -78,6 +78,11 @@ impl Writer {
         Self { tx }
     }
 
+    /// Batches waiting to be written.
+    pub fn backlog(&self) -> usize {
+        self.tx.max_capacity() - self.tx.capacity()
+    }
+
     pub fn send(&self, op: WriteOp) {
         if let Err(e) = self.tx.try_send(op) {
             tracing::warn!("db writer queue full, dropping batch: {e}");
