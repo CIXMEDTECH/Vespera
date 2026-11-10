@@ -11,7 +11,7 @@ use crate::auth::AdminUser;
 use crate::db::compact::{RES_1H, RES_1M, RES_5M};
 use crate::db::now;
 use crate::error::ApiResult;
-use crate::state::St;
+use crate::state::{AGGREGATE_CACHE_SECS, St};
 
 const DAY: i64 = 86_400;
 /// Bucket of the 24-hour traffic chart.
@@ -19,9 +19,11 @@ const BUCKET: i64 = 300;
 const TOP: usize = 5;
 
 /// (node, avg cpu, max cpu, avg mem, rx bytes, tx bytes) over the last day.
-type NodeDay = (i64, f64, f64, f64, f64, f64);
+pub type NodeDay = (i64, f64, f64, f64, f64, f64);
 /// (node, task, avg µs, avg µs², replies, probes).
-type PingDay = (i64, i64, Option<f64>, Option<f64>, i64, i64);
+pub type PingDay = (i64, i64, Option<f64>, Option<f64>, i64, i64);
+/// The day's aggregates: per node, bandwidth per bucket (bucket, rx, tx) and per ping task.
+pub type DayRows = (Vec<NodeDay>, Vec<(i64, f64, f64)>, Vec<PingDay>);
 
 #[derive(Serialize)]
 struct NodeRef {
@@ -171,17 +173,45 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
     // Per-node averages over the last day, from the finest buckets still covering it.
     let keep = &st.settings().retention;
     let res = [RES_1M, RES_5M].into_iter().find(|&r| keep.bucket_secs(r) >= DAY).unwrap_or(RES_1H);
-    let per_node: Vec<NodeDay> = sqlx::query_as(&format!(
-        "SELECT node_id, CAST(AVG(cpu) AS DOUBLE PRECISION), CAST(MAX(cpu_max) AS DOUBLE PRECISION), \
-         CAST(AVG(mem) AS DOUBLE PRECISION), CAST(SUM(net_rx) AS DOUBLE PRECISION) * {res}, \
-         CAST(SUM(net_tx) AS DOUBLE PRECISION) * {res} FROM metrics WHERE res = $1 AND ts >= $2 GROUP BY node_id"
-    ))
-    .bind(res)
-    .bind(since)
-    .fetch_all(&mon.pool)
-    .await?;
-    let cpu_top = top(&per_node, node_ref, |r| Some((r.1, Some(r.2))));
-    let mem_top = top(&per_node, node_ref, |r| {
+    // These scan a day of every node's history, so reloads share one result for a while.
+    let day = match st.dashboard_cache.get(&res, AGGREGATE_CACHE_SECS) {
+        Some(d) => d,
+        None => {
+            let per_node: Vec<NodeDay> = sqlx::query_as(&format!(
+                "SELECT node_id, CAST(AVG(cpu) AS DOUBLE PRECISION), CAST(MAX(cpu_max) AS DOUBLE PRECISION), \
+             CAST(AVG(mem) AS DOUBLE PRECISION), CAST(SUM(net_rx) AS DOUBLE PRECISION) * {res}, \
+             CAST(SUM(net_tx) AS DOUBLE PRECISION) * {res} FROM metrics WHERE res = $1 AND ts >= $2 GROUP BY node_id"
+            ))
+            .bind(res)
+            .bind(since)
+            .fetch_all(&mon.pool)
+            .await?;
+            // Whole-site bandwidth: average rate per node and bucket, summed over nodes.
+            let series: Vec<(i64, f64, f64)> = sqlx::query_as(
+                "SELECT b, CAST(SUM(rx) AS DOUBLE PRECISION), CAST(SUM(tx) AS DOUBLE PRECISION) FROM \
+             (SELECT (ts / $1) * $1 AS b, node_id, AVG(net_rx) AS rx, AVG(net_tx) AS tx FROM metrics \
+              WHERE res = $2 AND ts >= $3 GROUP BY b, node_id) per_node GROUP BY b ORDER BY b",
+            )
+            .bind(BUCKET.max(res))
+            .bind(res)
+            .bind(since)
+            .fetch_all(&mon.pool)
+            .await?;
+            // Latency per (node, task).
+            let pings: Vec<PingDay> = sqlx::query_as(
+                "SELECT node_id, task_id, CAST(AVG(rtt_us) AS DOUBLE PRECISION), \
+             CAST(AVG(CAST(rtt_us AS DOUBLE PRECISION) * rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
+             FROM ping_records WHERE ts >= $1 GROUP BY node_id, task_id",
+            )
+            .bind(since)
+            .fetch_all(&mon.pool)
+            .await?;
+            st.dashboard_cache.put(res, (per_node, series, pings))
+        }
+    };
+    let (per_node, series, pings) = (&day.0, &day.1, &day.2);
+    let cpu_top = top(per_node, node_ref, |r| Some((r.1, Some(r.2))));
+    let mem_top = top(per_node, node_ref, |r| {
         let total = by_id.get(&r.0)?.mem_total;
         (total > 0).then(|| (r.3 / total as f64 * 100.0, None))
     });
@@ -194,17 +224,6 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
             .collect()
     };
 
-    // Whole-site bandwidth: average rate per node and bucket, summed over nodes.
-    let series: Vec<(i64, f64, f64)> = sqlx::query_as(
-        "SELECT b, CAST(SUM(rx) AS DOUBLE PRECISION), CAST(SUM(tx) AS DOUBLE PRECISION) FROM \
-         (SELECT (ts / $1) * $1 AS b, node_id, AVG(net_rx) AS rx, AVG(net_tx) AS tx FROM metrics \
-          WHERE res = $2 AND ts >= $3 GROUP BY b, node_id) per_node GROUP BY b ORDER BY b",
-    )
-    .bind(BUCKET.max(res))
-    .bind(res)
-    .bind(since)
-    .fetch_all(&mon.pool)
-    .await?;
     let (rx24, tx24) = per_node.iter().fold((0.0, 0.0), |(a, b), r| (a + r.4, b + r.5));
     let traffic = json!({
         "bucket": BUCKET.max(res),
@@ -216,18 +235,10 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
         "top": traffic_top,
     });
 
-    // Latency per (node, task).
-    let pings: Vec<PingDay> = sqlx::query_as(
-        "SELECT node_id, task_id, CAST(AVG(rtt_us) AS DOUBLE PRECISION), \
-         CAST(AVG(CAST(rtt_us AS DOUBLE PRECISION) * rtt_us) AS DOUBLE PRECISION), COUNT(rtt_us), COUNT(*) \
-         FROM ping_records WHERE ts >= $1 GROUP BY node_id, task_id",
-    )
-    .bind(since)
-    .fetch_all(&mon.pool)
-    .await?;
     let tasks: HashMap<i64, String> = st.ping_tasks.read().iter().map(|t| (t.id, t.name.clone())).collect();
     let stats: Vec<PingStat> = pings
-        .into_iter()
+        .iter()
+        .copied()
         .filter_map(|(node, task, avg, sq, ok, total)| {
             let task = tasks.get(&task)?.clone();
             let node = node_ref(node)?;

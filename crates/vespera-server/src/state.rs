@@ -212,6 +212,33 @@ impl Settings {
     }
 }
 
+/// The last result of an expensive query, reused for a short while.
+pub struct Cached<K, T>(Mutex<Option<(K, i64, Arc<T>)>>);
+
+impl<K, T> Default for Cached<K, T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<K: PartialEq, T> Cached<K, T> {
+    /// The value stored for `key` less than `ttl` seconds ago.
+    pub fn get(&self, key: &K, ttl: i64) -> Option<Arc<T>> {
+        let slot = self.0.lock();
+        let (k, at, v) = slot.as_ref()?;
+        (k == key && crate::db::now() - at < ttl).then(|| v.clone())
+    }
+
+    pub fn put(&self, key: K, value: T) -> Arc<T> {
+        let value = Arc::new(value);
+        *self.0.lock() = Some((key, crate::db::now(), value.clone()));
+        value
+    }
+}
+
+/// How long the aggregates behind the latency overview and the dashboard are reused.
+pub const AGGREGATE_CACHE_SECS: i64 = 30;
+
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
     /// Users, nodes, rules, settings: always the local SQLite store.
@@ -243,6 +270,10 @@ pub struct AppState {
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
     /// Rendered public status pages by slug: (when, body).
     pub status_cache: Mutex<HashMap<String, (i64, Arc<serde_json::Value>)>>,
+    /// Day aggregates of the latency overview, by resolution.
+    pub ping_overview_cache: Cached<i64, crate::api::public::PingDayRows>,
+    /// Day aggregates of the admin dashboard, by resolution.
+    pub dashboard_cache: Cached<i64, crate::api::dashboard::DayRows>,
     /// Since when node outages are recorded (unix seconds).
     pub uptime_since: i64,
     pub started_at: i64,

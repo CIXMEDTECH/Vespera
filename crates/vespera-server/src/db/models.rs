@@ -336,6 +336,18 @@ pub async fn session_get(pool: &AnyPool, token_hash: &str) -> Result<Option<Sess
         .await?)
 }
 
+/// The user behind a live session: (user id, username, session last seen).
+pub async fn session_user(pool: &AnyPool, token_hash: &str) -> Result<Option<(i64, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT u.id, u.username, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash=$1 AND s.expires_at > $2",
+    )
+    .bind(token_hash)
+    .bind(now())
+    .fetch_optional(pool)
+    .await?)
+}
+
 pub async fn session_touch(pool: &AnyPool, token_hash: &str, ip: &str, expires_at: i64) -> Result<()> {
     sqlx::query("UPDATE sessions SET last_seen=$1, ip=$2, expires_at=$3 WHERE token_hash=$4")
         .bind(now())

@@ -1013,7 +1013,7 @@ pub async fn setup_post(
         crate::storage_job::run(&st, target, crate::storage_job::Mode::Fresh, false).await.map_err(storage_error)?;
     }
     if let Some(p) = req.new_password.as_deref().filter(|p| !p.is_empty()) {
-        models::user_set_password(&st.meta.pool, user.id, &auth::hash_password(p)?).await?;
+        models::user_set_password(&st.meta.pool, user.id, &auth::hash_password_async(p).await?).await?;
         models::sessions_delete_user(&st.meta.pool, user.id, Some(&user.token_hash)).await?;
         models::audit(&st.meta.pool, "password_changed", &format!("user={}", user.username), &ip).await;
     }

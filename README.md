@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/CIXMEDTECH/Vespera-Agent)。
 
-> 当前为 **beta** 版本（`0.1.0-beta.5.2`），接口和数据结构可能还会调整。
+> 当前为 **beta** 版本（`0.1.0-beta.8`），接口和数据结构可能还会调整。
 
 ## 特性
 
@@ -67,7 +67,7 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 | 标签 | 含义 |
 |---|---|
 | `beta` | 最新发布的版本，包括 beta、rc 和正式版。beta 期间请使用这个 |
-| `0.1.0-beta.5.2` | 固定到某个具体版本，每次发版都会有 |
+| `0.1.0-beta.8` | 固定到某个具体版本，每次发版都会有 |
 | `rc` | 最新的 rc 或正式版（发布 rc 后才有） |
 | `latest`、`0.1` | 最新正式版（第一个正式版发布后才有） |
 | `edge` | main 分支的最新构建，可能不稳定 |
@@ -270,7 +270,7 @@ examples/theme-minimal  最小示例主题
 
 ## 版本与发布
 
-版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.5.2`。
+版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.8`。
 
 1. 同时修改 `Cargo.toml` 和 `web/package.json` 里的版本号。
 2. 合并到 main。Docker 工作流发现这个版本还没有 `v<版本号>` 标签时，会自动打标签、构建双架构镜像推送到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 后缀的标记为预发布。

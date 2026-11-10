@@ -189,6 +189,8 @@ async fn serve(cfg: Config) -> Result<()> {
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
         status_cache: Mutex::new(Default::default()),
+        ping_overview_cache: Default::default(),
+        dashboard_cache: Default::default(),
         uptime_since: uptime::tracked_since(&db.pool).await?,
         started_at: db::now(),
         release: Default::default(),

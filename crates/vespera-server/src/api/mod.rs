@@ -1,10 +1,10 @@
 mod admin;
 mod auth;
 mod backup;
-mod dashboard;
+pub mod dashboard;
 mod maintenance;
 mod ping_test;
-mod public;
+pub mod public;
 mod status;
 mod ws;
 

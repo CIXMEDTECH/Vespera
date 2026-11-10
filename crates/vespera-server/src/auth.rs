@@ -34,6 +34,18 @@ pub fn dummy_hash() -> &'static str {
     H.get_or_init(|| hash_password("vespera-dummy-password").unwrap_or_default())
 }
 
+/// [`verify_password`] on the blocking pool: Argon2 takes tens of milliseconds.
+pub async fn verify_password_async(password: &str, hash: &str) -> bool {
+    let (password, hash) = (password.to_string(), hash.to_string());
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash)).await.unwrap_or(false)
+}
+
+/// [`hash_password`] on the blocking pool.
+pub async fn hash_password_async(password: &str) -> anyhow::Result<String> {
+    let password = password.to_string();
+    tokio::task::spawn_blocking(move || hash_password(&password)).await?
+}
+
 pub fn verify_password(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash).is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
 }
@@ -133,13 +145,12 @@ pub fn clear_cookie() -> String {
 pub async fn session_user(st: &St, headers: &HeaderMap, ip: &str) -> Option<AdminUser> {
     let token = cookie_token(headers)?;
     let hash = sha256_hex(&token);
-    let session = models::session_get(&st.meta.pool, &hash).await.ok()??;
-    let user = models::user_get(&st.meta.pool, session.user_id).await.ok()??;
+    let (id, username, last_seen) = models::session_user(&st.meta.pool, &hash).await.ok()??;
     let t = now();
-    if t - session.last_seen > 300 {
+    if t - last_seen > 300 {
         let _ = models::session_touch(&st.meta.pool, &hash, ip, t + st.settings().session_ttl_secs()).await;
     }
-    Some(AdminUser { id: user.id, username: user.username, token_hash: hash })
+    Some(AdminUser { id, username, token_hash: hash })
 }
 
 /// Whether a request comes with a live session. Read only, for pages and files that
