@@ -258,6 +258,11 @@ pub async fn prune_meta(meta: &Db, r: &Retention) -> Result<()> {
     let t = now();
     sqlx::query("DELETE FROM audit_logs WHERE ts < $1").bind(t - r.audit * 86400).execute(&meta.pool).await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at < $1").bind(t).execute(&meta.pool).await?;
+    sqlx::query("DELETE FROM alert_events WHERE ts < $1").bind(t - r.audit * 86400).execute(&meta.pool).await?;
+    sqlx::query("DELETE FROM node_mutes WHERE until_ts IS NOT NULL AND until_ts < $1")
+        .bind(t)
+        .execute(&meta.pool)
+        .await?;
     Ok(())
 }
 

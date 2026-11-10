@@ -40,6 +40,14 @@ export default function SiteSettings() {
               <Input value={d.panel_url} placeholder="https://status.example.com" onChange={(e) => set("panel_url", e.target.value)} />
             </Field>
           </Section>
+          <Section title={t("Noisy nodes")} sub={t("The dashboard calls out a node that keeps notifying, with a way to mute it.")}>
+            <Field label={t("Notifications to count as noisy")} hint={t("0 turns this off.")}>
+              <Input type="number" min={0} max={10000} value={d.noisy_threshold} onChange={(e) => set("noisy_threshold", Math.max(0, Number(e.target.value)))} />
+            </Field>
+            <Field label={t("Within (minutes)")}>
+              <Input type="number" min={5} max={1440} value={d.noisy_window_min} onChange={(e) => set("noisy_window_min", Number(e.target.value))} />
+            </Field>
+          </Section>
           <Section title={t("Updates")}>
             <div className="space-y-1.5 sm:col-span-2">
               <Switch checked={d.update_check} onChange={(v) => set("update_check", v)} label={t("Check for new panel releases")} />

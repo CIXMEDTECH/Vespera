@@ -2,13 +2,16 @@ import { adminPath } from "../../lib/adminBase";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CalendarClock, Cpu, Database, HardDrive, MemoryStick, RefreshCw, Server } from "lucide-react";
-import { api } from "../../lib/api";
+import { Activity, BellOff, BellRing, CalendarClock, Cpu, Database, HardDrive, MemoryStick, RefreshCw, Server } from "lucide-react";
+import { api, type Mute } from "../../lib/api";
 import { ago, bytes, date, dateTime, levelColor, pct, speed } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { TimeChart } from "../../components/Chart";
 import { RegionFlag } from "../../components/RegionFlag";
-import { Badge, Bar, Card, CardHeader, IconButton, Skeleton, cx } from "../../components/ui";
+import { MuteMenu, useMuteRefresh } from "../../components/MuteMenu";
+import { Badge, Bar, Button, Card, CardHeader, IconButton, Skeleton, cx, errorText, useToast } from "../../components/ui";
+import { muteEnds } from "./notify/Mutes";
+import { RULE_LABEL } from "./notify/shared";
 import { PageHeader } from "./AdminLayout";
 
 interface NodeRef {
@@ -40,7 +43,12 @@ interface DashboardData {
   mem_top: Ranked[];
   disk: Ranked[];
   ping: { stable: PingStat[]; unstable: PingStat[]; loss: PingStat[] };
-  alerts: { ts: number; message: string }[];
+  alerts: { ts: number; message: string; muted: boolean }[];
+  /** Nodes with many notifications lately, not muted yet. */
+  noisy: { node: NodeRef; count: number; last_ts: number; kinds: { kind: string; count: number }[] }[];
+  noisy_window_min: number;
+  noisy_threshold: number;
+  mutes: Mute[];
   storage: { meta: number; mon: number; mon_kind: string };
 }
 
@@ -71,6 +79,7 @@ export default function Dashboard() {
       ) : (
         <div className="space-y-4">
           <Stats d={d} />
+          {(d.noisy.length > 0 || d.mutes.length > 0) && <NoisyCard d={d} />}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <TrafficCard d={d} />
             <Card>
@@ -137,7 +146,8 @@ export default function Dashboard() {
                   return (
                     <div key={i} className="px-5 py-2.5">
                       <div className="flex items-baseline gap-2">
-                        <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
+                        <span className={cx("min-w-0 flex-1 truncate text-sm", a.muted && "text-muted")}>{title}</span>
+                        {a.muted && <Badge>{t("Muted")}</Badge>}
                         <span className="num shrink-0 text-[11px] text-faint">{dateTime(a.ts).slice(5, 16)}</span>
                       </div>
                       {body && <p className="mt-0.5 truncate text-xs text-faint">{body}</p>}
@@ -150,6 +160,72 @@ export default function Dashboard() {
         </div>
       )}
     </>
+  );
+}
+
+/** Nodes that keep notifying, each with a way to mute it, and the ones muted already. */
+function NoisyCard({ d }: { d: DashboardData }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const refresh = useMuteRefresh();
+  const unmute = async (id: number) => {
+    try {
+      await api.del(`/api/admin/mutes/${id}`);
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "bad");
+    }
+  };
+  return (
+    <Card className={d.noisy.length ? "border-warn/40" : undefined}>
+      <CardHeader
+        title={
+          <span className="flex items-center gap-2">
+            {d.noisy.length ? <BellRing className="size-4 text-warn" /> : <BellOff className="size-4 text-muted" />}
+            {d.noisy.length ? t("Nodes notifying a lot") : t("Muted nodes")}
+          </span>
+        }
+        sub={d.noisy.length ? t("{n} or more notifications in the last {min} minutes. Mute silences the kinds listed for the node: they are no longer sent, but still recorded.", { n: d.noisy_threshold, min: d.noisy_window_min }) : undefined}
+        right={
+          <Link to={adminPath("notify/mutes")} className="text-xs text-muted hover:text-fg">
+            {t("Manage")}
+          </Link>
+        }
+      />
+      <div className="divide-y divide-line">
+        {d.noisy.map((x) => (
+          <div key={x.node.id} className="flex items-center gap-2.5 px-5 py-2.5">
+            <RegionFlag code={x.node.region} />
+            <Link to={`/node/${x.node.uuid}`} className="min-w-0 truncate text-sm hover:underline">
+              {x.node.name}
+            </Link>
+            <span className="flex min-w-0 flex-wrap gap-1">
+              {x.kinds.map((k) => (
+                <Badge key={k.kind} tone="warn">
+                  {t(RULE_LABEL[k.kind as keyof typeof RULE_LABEL] ?? k.kind)} · {k.count}
+                </Badge>
+              ))}
+            </span>
+            <span className="num ml-auto hidden shrink-0 text-[11px] text-faint sm:inline">{t("{time} ago", { time: ago(x.last_ts, d.ts) })}</span>
+            {/* Mutes exactly what is making the noise, SSH alerts included. */}
+            <MuteMenu nodeId={x.node.id} kinds={x.kinds.map((k) => k.kind)} className="ml-auto sm:ml-0" />
+          </div>
+        ))}
+        {d.mutes.map((m) => (
+          <div key={m.node_id} className="flex items-center gap-2.5 px-5 py-2.5">
+            <BellOff className="size-3.5 shrink-0 text-faint" />
+            <span className="min-w-0 truncate text-sm text-muted">{m.node_name ?? `#${m.node_id}`}</span>
+            <Badge tone={m.until === null ? "warn" : "neutral"}>{muteEnds(t, m, d.ts)}</Badge>
+            <span className="hidden min-w-0 truncate text-xs text-faint sm:inline">
+              {m.kinds.length ? m.kinds.map((k) => t(RULE_LABEL[k as keyof typeof RULE_LABEL] ?? k)).join(" · ") : t("Everything but SSH alerts")}
+            </span>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => unmute(m.node_id)}>
+              {t("Unmute")}
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 

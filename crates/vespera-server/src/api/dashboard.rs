@@ -262,10 +262,55 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
         "loss": pick(stats.iter().filter(|s| s.loss > 0.0).collect(), &|s| s.loss, true),
     });
 
-    let alerts: Vec<(i64, String)> =
-        sqlx::query_as("SELECT ts, message FROM audit_logs WHERE kind = 'alert' ORDER BY id DESC LIMIT 10")
-            .fetch_all(&st.meta.pool)
-            .await?;
+    let events = crate::db::models::alert_events_recent(&st.meta.pool, None, 10).await?;
+    let alerts: Vec<Value> = if events.is_empty() {
+        // Nothing recorded since the upgrade to beta.8 yet: fall back to the audit log.
+        let old: Vec<(i64, String)> =
+            sqlx::query_as("SELECT ts, message FROM audit_logs WHERE kind = 'alert' ORDER BY id DESC LIMIT 10")
+                .fetch_all(&st.meta.pool)
+                .await?;
+        old.into_iter().map(|(ts, message)| json!({"ts": ts, "message": message, "muted": false})).collect()
+    } else {
+        events
+            .into_iter()
+            .map(|e| {
+                let message = format!("{} | {}", e.title, e.body.replace('\n', " / "));
+                json!({"ts": e.ts, "message": message, "muted": e.muted != 0, "node_id": e.node_id})
+            })
+            .collect()
+    };
+
+    // Nodes that keep notifying, and the ones already muted.
+    let settings = st.settings();
+    let noisy: Vec<Value> = if settings.noisy_threshold == 0 {
+        Vec::new()
+    } else {
+        let since = t - i64::from(settings.noisy_window_min) * 60;
+        let rows =
+            crate::db::models::alert_events_noisy(&st.meta.pool, since, i64::from(settings.noisy_threshold)).await?;
+        // What each of them keeps notifying about, so a mute can name exactly that.
+        let mut kinds: HashMap<i64, HashMap<String, i64>> = HashMap::new();
+        if !rows.is_empty() {
+            for (id, kind, n) in crate::db::models::alert_events_by_kind(&st.meta.pool, since).await? {
+                *kinds.entry(id).or_default().entry(crate::state::base_kind(&kind).to_string()).or_default() += n;
+            }
+        }
+        rows.into_iter()
+            .filter(|(id, _, _)| !st.mutes.read().get(id).is_some_and(|m| m.until_ts.is_none_or(|u| u > t)))
+            .filter_map(|(id, count, last)| {
+                let mut by_kind: Vec<(String, i64)> = kinds.remove(&id).unwrap_or_default().into_iter().collect();
+                by_kind.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                let by_kind: Vec<Value> = by_kind.into_iter().map(|(k, n)| json!({"kind": k, "count": n})).collect();
+                Some(json!({"node": node_ref(id)?, "count": count, "last_ts": last, "kinds": by_kind}))
+            })
+            .collect()
+    };
+    let mutes: Vec<Value> = {
+        let all = st.mutes.read().clone();
+        let mut rows: Vec<_> = all.values().filter(|m| m.until_ts.is_none_or(|u| u > t)).collect();
+        rows.sort_by_key(|m| std::cmp::Reverse(m.created_at));
+        rows.into_iter().map(|m| super::mutes::mute_json(&st, m)).collect()
+    };
 
     Ok(Json(json!({
         "ts": t,
@@ -279,7 +324,11 @@ pub async fn dashboard(State(st): State<St>, _u: AdminUser) -> ApiResult<Json<Va
         "mem_top": mem_top,
         "disk": disk.into_iter().take(8).collect::<Vec<_>>(),
         "ping": ping,
-        "alerts": alerts.into_iter().map(|(ts, message)| json!({"ts": ts, "message": message})).collect::<Vec<_>>(),
+        "alerts": alerts,
+        "noisy": noisy,
+        "noisy_window_min": settings.noisy_window_min,
+        "noisy_threshold": settings.noisy_threshold,
+        "mutes": mutes,
         "storage": {
             "meta": st.meta.size().await,
             "mon": if st.mon_is_meta() { 0 } else { mon.size().await },

@@ -27,6 +27,9 @@ pub enum AlertEvent {
 pub const KINDS: &[&str] =
     &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login", "traffic_report"];
 
+/// Kinds whose notifications are about one node, and so can be muted with it.
+pub const NODE_KINDS: &[&str] = &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce"];
+
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
 }
@@ -337,6 +340,8 @@ pub async fn report_vars(
 /// A rendered notification ready to deliver.
 pub struct Composed {
     pub event: String,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
     pub title: String,
     pub body: String,
     pub data: Value,
@@ -366,7 +371,7 @@ fn compose(
         data["node"] = json!(node);
         data["node_id"] = json!(id);
     }
-    Composed { event: tpl_kind.to_string(), title, body, data }
+    Composed { event: tpl_kind.to_string(), rule_id: Some(rule.row.id), node_id, title, body, data }
 }
 
 /// Other nodes asked about an offline one.
@@ -425,17 +430,34 @@ fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
         .collect()
 }
 
-/// Log the notification and send it to every channel; returns the first error.
-async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
-    models::audit(&st.meta.pool, "alert", &format!("{} | {}", c.title, c.body.replace('\n', " / ")), "").await;
+/// Record the notification and send it to every channel at once, unless its node is
+/// muted; returns the first error.
+pub async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
+    let muted = c.node_id.is_some_and(|id| st.is_muted(id, &c.event, now()));
+    let line = format!("{} | {}", c.title, c.body.replace('\n', " / "));
+    models::audit(&st.meta.pool, "alert", &if muted { format!("[muted] {line}") } else { line }, "").await;
     let mut first_err = None;
-    for ch in channels {
+    if !muted {
         let n = Notification { event: &c.event, title: &c.title, body: &c.body, data: &c.data };
-        if let Err(e) = notify::send(&st.http, &ch, &n).await {
-            tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
-            first_err.get_or_insert(anyhow::anyhow!("{}: {e:#}", ch.name));
+        let sent = join_all(channels.iter().map(|ch| notify::send(&st.http, ch, &n))).await;
+        for (ch, r) in channels.iter().zip(sent) {
+            if let Err(e) = r {
+                tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
+                first_err.get_or_insert(anyhow::anyhow!("{}: {e:#}", ch.name));
+            }
         }
     }
+    let error = first_err.as_ref().map(|e| format!("{e:#}")).unwrap_or_default();
+    let event = models::AlertEventNew {
+        kind: &c.event,
+        rule_id: c.rule_id,
+        node_id: c.node_id,
+        title: &c.title,
+        body: &c.body,
+        muted,
+        error: &error,
+    };
+    models::alert_event_insert(&st.meta.pool, &event).await;
     first_err.map_or(Ok(()), Err)
 }
 

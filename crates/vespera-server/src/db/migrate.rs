@@ -189,6 +189,29 @@ CREATE TABLE node_outages (
     PRIMARY KEY (node_id, started_at)
 )
 "#,
+    // v7: every notification on record, and nodes whose notifications are muted
+    r#"
+CREATE TABLE alert_events (
+    id {PK},
+    ts BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    rule_id BIGINT,
+    node_id BIGINT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    muted BIGINT NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_alert_events_ts ON alert_events (ts);
+CREATE INDEX idx_alert_events_node ON alert_events (node_id, ts);
+CREATE TABLE node_mutes (
+    node_id BIGINT PRIMARY KEY,
+    until_ts BIGINT,
+    kinds TEXT NOT NULL DEFAULT '[]',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL
+)
+"#,
 ];
 
 /// Schema version of a fully migrated metadata store.

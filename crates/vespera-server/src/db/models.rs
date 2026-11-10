@@ -992,6 +992,141 @@ pub async fn audit_list(pool: &AnyPool, limit: i64) -> Result<Vec<AuditRow>> {
 }
 
 // ---------------------------------------------------------------------------
+// notification history and muted nodes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct AlertEventRow {
+    pub id: i64,
+    pub ts: i64,
+    pub kind: String,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+    pub muted: i64,
+    pub error: String,
+}
+
+/// One notification, sent or muted.
+pub struct AlertEventNew<'a> {
+    pub kind: &'a str,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub muted: bool,
+    pub error: &'a str,
+}
+
+pub async fn alert_event_insert(pool: &AnyPool, e: &AlertEventNew<'_>) {
+    let r = sqlx::query(
+        "INSERT INTO alert_events (ts, kind, rule_id, node_id, title, body, muted, error) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+    .bind(now())
+    .bind(e.kind)
+    .bind(e.rule_id)
+    .bind(e.node_id)
+    .bind(e.title)
+    .bind(e.body)
+    .bind(e.muted as i64)
+    .bind(e.error)
+    .execute(pool)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("notification history write failed: {e}");
+    }
+}
+
+pub async fn alert_events_recent(pool: &AnyPool, node_id: Option<i64>, limit: i64) -> Result<Vec<AlertEventRow>> {
+    Ok(match node_id {
+        Some(n) => {
+            sqlx::query_as("SELECT * FROM alert_events WHERE node_id=$1 ORDER BY id DESC LIMIT $2")
+                .bind(n)
+                .bind(limit)
+                .fetch_all(pool)
+                .await?
+        }
+        None => {
+            sqlx::query_as("SELECT * FROM alert_events ORDER BY id DESC LIMIT $1").bind(limit).fetch_all(pool).await?
+        }
+    })
+}
+
+/// Nodes with at least `threshold` delivered notifications since `since`: (node, count, latest).
+pub async fn alert_events_noisy(pool: &AnyPool, since: i64, threshold: i64) -> Result<Vec<(i64, i64, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT node_id, CAST(COUNT(*) AS BIGINT), CAST(MAX(ts) AS BIGINT) FROM alert_events \
+         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id HAVING COUNT(*) >= $2 \
+         ORDER BY COUNT(*) DESC",
+    )
+    .bind(since)
+    .bind(threshold)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Delivered notifications since `since` per node and kind: (node, kind, count).
+pub async fn alert_events_by_kind(pool: &AnyPool, since: i64) -> Result<Vec<(i64, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT node_id, kind, CAST(COUNT(*) AS BIGINT) FROM alert_events \
+         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id, kind",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct MuteRow {
+    pub node_id: i64,
+    /// `None`: until it is lifted by hand.
+    pub until_ts: Option<i64>,
+    pub kinds: String,
+    pub reason: String,
+    pub created_at: i64,
+}
+
+impl MuteRow {
+    pub fn kinds(&self) -> Vec<String> {
+        serde_json::from_str(&self.kinds).unwrap_or_default()
+    }
+}
+
+pub async fn mutes_all(pool: &AnyPool) -> Result<Vec<MuteRow>> {
+    Ok(sqlx::query_as("SELECT * FROM node_mutes WHERE until_ts IS NULL OR until_ts > $1")
+        .bind(now())
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn mute_set(
+    pool: &AnyPool,
+    node_id: i64,
+    until_ts: Option<i64>,
+    kinds: &[String],
+    reason: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO node_mutes (node_id, until_ts, kinds, reason, created_at) VALUES ($1,$2,$3,$4,$5) \
+         ON CONFLICT (node_id) DO UPDATE SET until_ts=excluded.until_ts, kinds=excluded.kinds, \
+         reason=excluded.reason, created_at=excluded.created_at",
+    )
+    .bind(node_id)
+    .bind(until_ts)
+    .bind(serde_json::to_string(kinds)?)
+    .bind(reason)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn mute_delete(pool: &AnyPool, node_id: i64) -> Result<bool> {
+    Ok(sqlx::query("DELETE FROM node_mutes WHERE node_id=$1").bind(node_id).execute(pool).await?.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
 // traffic
 // ---------------------------------------------------------------------------
 

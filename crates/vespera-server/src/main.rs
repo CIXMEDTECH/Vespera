@@ -227,6 +227,7 @@ async fn serve(cfg: Config) -> Result<()> {
         ping_gate: Default::default(),
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
+        mutes: Default::default(),
         status_cache: Mutex::new(Default::default()),
         ping_overview_cache: Default::default(),
         dashboard_cache: Default::default(),
@@ -244,6 +245,7 @@ async fn serve(cfg: Config) -> Result<()> {
         storage_job: Default::default(),
     });
 
+    st.reload_mutes().await?;
     let theme = st.settings().active_theme.clone();
     if let Err(e) = st.themes.activate(&theme) {
         tracing::warn!(theme, "cannot load theme, using the built-in UI: {e:#}");

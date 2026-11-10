@@ -45,6 +45,22 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
+# Muting: the node's SSH logins are still recorded, marked as muted; a plain mute leaves them alone.
+events() { curl -sf -b "$COOKIES" "$BASE/api/admin/alert-events?limit=5"; }
+[ "$(events | json "d[0]['muted']")" = False ] || fail "notifications not recorded"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
+mute() { curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$1" "$BASE/api/admin/mutes/1" >/dev/null; }
+mute '{"duration_s":3600,"kinds":[]}' || fail "mute"
+sleep 2.5
+[ "$(events | json "d[0]['muted']")" = False ] || fail "a plain mute silenced SSH alerts"
+mute '{"duration_s":null,"kinds":["ssh_login"]}' || fail "mute ssh"
+sleep 2.5
+[ "$(events | json "d[0]['muted']")" = True ] || fail "muted notification not marked"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "d['mutes'][0]['until']")" = None ] || fail "dashboard lacks the mute"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5,"kinds":[]}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/mutes" | json "len(d)")" = 0 ] || fail "mute not lifted"
+
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
 T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | result | json "d['status']")

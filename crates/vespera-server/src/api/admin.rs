@@ -186,6 +186,9 @@ pub async fn node_delete(
     if let Some(tx) = st.hub.remove_node(id) {
         let _ = tx.try_send(ServerMsg::Error { code: ErrorCode::BadToken, msg: "node deleted".into() });
     }
+    if models::mute_delete(&st.meta.pool, id).await? {
+        st.reload_mutes().await?;
+    }
     models::audit(&st.meta.pool, "node_deleted", &name, &ip).await;
     ok()
 }
@@ -886,6 +889,8 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         h => h.min(365 * 24),
     };
     s.session_max = s.session_max.clamp(0, 100);
+    s.noisy_threshold = s.noisy_threshold.min(10_000);
+    s.noisy_window_min = s.noisy_window_min.clamp(5, 1440);
     s.private_site |= s.strict_private;
     if !crate::state::CARD_CHARTS.contains(&s.card_chart.as_str()) {
         s.card_chart = "ping".into();
