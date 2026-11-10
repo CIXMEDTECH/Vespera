@@ -28,6 +28,14 @@ export default function SiteSettings() {
               <Input value={d.panel_url} placeholder="https://status.example.com" onChange={(e) => set("panel_url", e.target.value)} />
             </Field>
           </Section>
+          <Section title={t("Updates")}>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Switch checked={d.update_check} onChange={(v) => set("update_check", v)} label={t("Check for new panel releases")} />
+              <p className="text-xs text-faint">
+                {t("Asks GitHub once an hour and shows a mark next to the version when a newer release is out. Nothing is installed automatically.")}
+              </p>
+            </div>
+          </Section>
           <Section title={t("Access")}>
             <div className="space-y-1.5 sm:col-span-2">
               <Switch

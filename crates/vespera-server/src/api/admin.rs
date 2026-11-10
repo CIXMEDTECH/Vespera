@@ -765,6 +765,7 @@ pub async fn settings_put(
     s.active_theme = old.active_theme.clone();
     let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
     let channel_changed = old.agent_channel != s.agent_channel;
+    let update_check_changed = old.update_check != s.update_check;
     let (session_ttl, session_max) = (s.session_ttl_secs(), s.session_max);
     st.save_settings(s).await?;
     if session_ttl < old.session_ttl_secs() {
@@ -780,6 +781,10 @@ pub async fn settings_put(
                 tracing::warn!("GeoIP: {e:#}");
             }
         });
+    }
+    if update_check_changed {
+        let st = st.clone();
+        tokio::spawn(async move { crate::agent_release::check_panel(&st).await });
     }
     if channel_changed {
         let st = st.clone();
@@ -1077,6 +1082,8 @@ pub async fn sessions_delete_others(State(st): State<St>, u: AdminUser, ClientIp
 
 pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
     let (nodes, online) = st.hub.with(|m| (m.len(), m.values().filter(|l| l.online).count()));
+    let panel = st.release.panel();
+    let has_update = panel.has_update();
     Ok(Json(json!({
         "version": consts::VERSION,
         "git_sha": consts::GIT_SHA,
@@ -1090,6 +1097,10 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
         "uptime_s": now() - st.started_at,
         "agent_repo": consts::AGENT_REPO,
         "server_repo": consts::SERVER_REPO,
+        "update": {
+            "latest": panel.latest, "url": panel.url, "has_update": has_update,
+            "checked_at": panel.checked_at, "error": panel.error,
+        },
     })))
 }
 

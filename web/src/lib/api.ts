@@ -441,6 +441,20 @@ export interface SshFails {
   by_node: { node_id: number; node_name: string | null; count: number }[];
 }
 
+/** `/api/admin/system`: this build and whether a newer release is out. */
+export interface SystemInfo {
+  version: string;
+  git_sha: string;
+  build_time: string;
+  db_kind: string;
+  db_size: number;
+  meta_size: number;
+  nodes: number;
+  online: number;
+  uptime_s: number;
+  update: { latest: string | null; url: string; has_update: boolean; checked_at: number; error: string | null };
+}
+
 export interface Settings {
   site_name: string;
   site_description: string;
@@ -481,6 +495,7 @@ export interface Settings {
   card_spark: CardSpark;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
+  update_check: boolean;
   active_theme: string;
   retention: Retention;
 }

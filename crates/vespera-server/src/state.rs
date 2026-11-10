@@ -89,6 +89,8 @@ pub struct Settings {
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
     pub agent_channel: String,
+    /// Ask GitHub once an hour whether a newer panel release is out.
+    pub update_check: bool,
     /// Short name of the public theme; `default` is the built-in UI.
     pub active_theme: String,
     /// Sessions end after this many hours without activity.
@@ -138,6 +140,7 @@ impl Default for Settings {
             card_spark: "cpu".into(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
+            update_check: true,
             active_theme: "default".into(),
             session_ttl_hours: DEFAULT_SESSION_TTL_HOURS,
             session_max: 0,

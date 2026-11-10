@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, LogOut, Menu, X } from "lucide-react";
 import { api, type SetupInfo } from "../../lib/api";
-import { useMe, useSignOut, useSite } from "../../lib/hooks";
+import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
@@ -102,14 +102,36 @@ export default function AdminLayout() {
   );
 }
 
-function SidebarBrand() {
+function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n();
   const site = useSite();
+  const system = useSystem();
+  const s = system.data;
   return (
-    <a href="/" title={t("View site")} className="flex h-14 shrink-0 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
-      <Logo />
-      <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
-    </a>
+    <div className="shrink-0 pb-2">
+      <a href="/" title={t("View site")} className="flex h-12 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
+        <Logo />
+        <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
+      </a>
+      {s && (
+        <div className="flex h-5 items-center gap-2 px-4">
+          <span className="num min-w-0 truncate font-mono text-[10px] text-faint" title={s.build_time || undefined}>
+            {buildLabel(s)}
+          </span>
+          {s.update.has_update && (
+            <Link
+              to="/admin/about"
+              onClick={onNavigate}
+              title={t("Version {version} is available", { version: s.update.latest ?? "" })}
+              className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 py-px text-[10px] font-medium text-accent transition-colors hover:bg-accent/25"
+            >
+              <span className="size-1.5 rounded-full bg-accent" />
+              {t("Update")}
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -276,7 +298,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
             >
               <div className="flex items-center pr-2">
                 <div className="min-w-0 flex-1">
-                  <SidebarBrand />
+                  <SidebarBrand onNavigate={() => setOpen(false)} />
                 </div>
                 <IconButton onClick={() => setOpen(false)} title={t("Close")}>
                   <X className="size-4" />
