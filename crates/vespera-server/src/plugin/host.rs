@@ -188,7 +188,9 @@ async fn notify(st: &St, p: &PluginCtx, args: &Value) -> OpResult {
     }
     let event = args.get("event").and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or("plugin");
     let c = Composed {
-        event: format!("plugin:{}:{event}", p.id),
+        from_plugin: true,
+        // Built-in plugins keep plain names, as webhooks knew them before they were plugins.
+        event: if p.builtin { event.to_string() } else { format!("plugin:{}:{event}", p.id) },
         rule_id: None,
         node_id: args.get("node_id").and_then(Value::as_i64),
         title: title.to_string(),

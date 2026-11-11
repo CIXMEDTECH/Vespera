@@ -106,7 +106,6 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/channels/{id}/test", post(admin::channel_test))
         .route("/api/admin/rules", get(admin::rules_list).post(admin::rule_create))
         .route("/api/admin/rules/{id}", put(admin::rule_update).delete(admin::rule_delete))
-        .route("/api/admin/rules/{id}/report", post(admin::rule_report))
         .route("/api/admin/ssh/events", get(admin::ssh_events))
         .route("/api/admin/ssh/fails", get(admin::ssh_fails))
         .route("/api/admin/settings", get(admin::settings_get).put(admin::settings_put))

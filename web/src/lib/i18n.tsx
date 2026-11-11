@@ -267,6 +267,7 @@ const zh: Record<string, string> = {
   "Pull the new image and restart the container to update. Back up first.": "拉取新镜像并重启容器即可升级，升级前请先备份。",
   "Release notes": "发布说明",
   "Updates": "更新",
+  "Add": "添加",
   "Plugins": "插件",
   "Installed plugins": "已安装",
   "Upload plugin": "上传插件",

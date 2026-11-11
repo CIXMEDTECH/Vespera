@@ -6,9 +6,9 @@ import Maintenance from "./Maintenance";
 import Mutes from "./Mutes";
 import Rules from "./Rules";
 import Ssh from "./Ssh";
-import TrafficReports from "./TrafficReports";
+import { adminPath } from "../../../lib/adminBase";
 
-/** Notifications: channels, event rules (including load alerts), traffic reports and the SSH login history. */
+/** Notifications: channels, event rules (including load alerts), muted nodes and the SSH login history. */
 export default function Notify() {
   const { t } = useI18n();
   return (
@@ -19,7 +19,8 @@ export default function Notify() {
       <Route path="load" element={<Navigate to="../rules" replace />} />
       <Route path="maintenance" element={<Maintenance />} />
       <Route path="mutes" element={<Mutes />} />
-      <Route path="reports" element={<TrafficReports />} />
+      {/* Traffic reports became a plugin in beta.8. */}
+      <Route path="reports" element={<Navigate to={adminPath("plugins/traffic-report/settings")} replace />} />
       <Route
         path="ssh"
         element={

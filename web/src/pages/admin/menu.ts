@@ -1,7 +1,6 @@
 import {
   Activity,
   ArchiveRestore,
-  BarChart3,
   Bell,
   BellOff,
   BellRing,
@@ -59,7 +58,6 @@ export const MENU: MenuItem[] = [
       { label: "Event rules", to: adminPath("notify/rules"), icon: ListChecks },
       { label: "Maintenance windows", to: adminPath("notify/maintenance"), icon: CalendarClock },
       { label: "Muted nodes", to: adminPath("notify/mutes"), icon: BellOff },
-      { label: "Traffic reports", to: adminPath("notify/reports"), icon: BarChart3 },
       { label: "SSH logins", to: adminPath("notify/ssh"), icon: KeyRound },
     ],
   },

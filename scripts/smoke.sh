@@ -125,10 +125,8 @@ curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/share" >/dev/null || fail "sha
 [ "$(curl -s -b "$GUEST" -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "revoked share still works"
 put_settings "private_site=False"
 
-# Dashboard, traffic report preview and a backup.
+# Dashboard and a backup.
 get /api/admin/dashboard | json "d['online']" | grep -q 1 || fail "dashboard"
-RID=$(post /api/admin/rules '{"name":"r","kind":"traffic_report","params":{},"all_nodes":true,"enabled":true}' | json "d['id']") || fail "report rule"
-post "/api/admin/rules/$RID/report" '{"kind":"weekly","preview":true}' | json "d['body']" | grep -q smoke || fail "report preview"
 curl -sf -b "$COOKIES" -o "$WORK/backup.zip" "$BASE/api/admin/backup/download" || fail "backup download"
 python3 -c "import zipfile,sys; n=zipfile.ZipFile(sys.argv[1]).namelist(); assert 'manifest.json' in n and 'vespera.db' in n, n" "$WORK/backup.zip" || fail "backup content"
 
@@ -276,7 +274,21 @@ bad_plugin sneaky 'require("vespera").nodes.list().then(() => { throw 1 }); unde
 printf 'not a zip' > "$WORK/junk.zip"
 [ "$(upload "$WORK/junk.zip")" = 400 ] || fail "junk accepted as a plugin"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/hello" >/dev/null || fail "plugin delete"
-[ "$(get /api/admin/plugins | json "len(d)")" = 0 ] || fail "plugins left behind"
+[ "$(get /api/admin/plugins | json "[p['id'] for p in d]")" = "['traffic-report']" ] || fail "plugins left behind"
+# Traffic reports are a built-in plugin: on from the start, configured like any other.
+[ "$(plugin traffic-report "['running']") $(plugin traffic-report "['builtin']")" = "True True" ] || fail "traffic reports are not running"
+[ "$(status -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/traffic-report")" = 400 ] || fail "built-in plugin deleted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' \
+  -d '{"reports":[{"id":"r1","name":"All","enabled":true,"daily":true,"weekly":false,"monthly":false,"hour":0,"weekday":"1","channels":[],"nodes":{"all_nodes":true,"node_ids":[]},"template":""}]}' \
+  "$BASE/api/admin/plugins/traffic-report/config" >/dev/null || fail "report config"
+[ "$(get /api/plugin/traffic-report/reports | json "d[0]['name'], d[0]['kinds']")" = "All ['daily']" ] || fail "report list"
+PREVIEW=$(post /api/plugin/traffic-report/send '{"report":"r1","kind":"daily","preview":true}') || fail "report preview"
+echo "$PREVIEW" | grep -q '流量日报' || fail "report title"
+echo "$PREVIEW" | grep -q 'smoke：' || fail "report lacks the node"
+[ "$(echo "$PREVIEW" | json "d['sent']")" = False ] || fail "a preview was sent"
+# With no channel there is nowhere to send to, and the plugin says so.
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"report":"r1","kind":"daily"}' "$BASE/api/plugin/traffic-report/send")" = 400 ] || fail "report sent without a channel"
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"name":"x","kind":"traffic_report","all_nodes":true,"enabled":true}' "$BASE/api/admin/rules")" = 400 ] || fail "traffic_report is still a rule kind"
 curl -sf "$BASE/api/health" >/dev/null || fail "panel died of a plugin"
 
 # Performance page: a summary, and a CPU profile where the build has the sampler.

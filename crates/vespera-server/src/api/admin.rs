@@ -615,38 +615,7 @@ fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
         let duration = p.get("duration_s").and_then(Value::as_i64).unwrap_or(300);
         p["duration_s"] = json!(duration.clamp(60, crate::hub::PING_RING_SECS));
     }
-    if e.kind == "traffic_report" {
-        let weekday = e.params.get("weekday").and_then(Value::as_i64).unwrap_or(1);
-        e.params["weekday"] = json!(weekday.clamp(1, 7));
-    }
     Ok(())
-}
-
-#[derive(Deserialize)]
-pub struct ReportReq {
-    kind: String,
-    #[serde(default)]
-    preview: bool,
-}
-
-/// Send (or preview) the latest complete report of a traffic report rule now.
-pub async fn rule_report(
-    State(st): State<St>,
-    _u: AdminUser,
-    Path(id): Path<i64>,
-    Json(req): Json<ReportReq>,
-) -> JsonResult {
-    let row = st.rules.read().iter().find(|r| r.id == id).cloned().ok_or_else(ApiError::not_found)?;
-    if row.kind != "traffic_report" {
-        return Err(ApiError::bad_request("not a traffic report rule"));
-    }
-    if !["daily", "weekly", "monthly"].contains(&req.kind.as_str()) {
-        return Err(ApiError::bad_request("unknown report kind"));
-    }
-    let (title, body) = crate::alert::send_report(&st, &row, &req.kind, req.preview)
-        .await
-        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
-    Ok(Json(json!({"title": title, "body": body})))
 }
 
 pub async fn rule_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<RuleEdit>) -> JsonResult {

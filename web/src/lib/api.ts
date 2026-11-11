@@ -481,7 +481,7 @@ export interface Channel {
 export interface Rule {
   id: number;
   name: string;
-  kind: "offline" | "load" | "ping" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login" | "traffic_report";
+  kind: "offline" | "load" | "ping" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login";
   params: Record<string, unknown>;
   all_nodes: boolean;
   node_ids: number[];

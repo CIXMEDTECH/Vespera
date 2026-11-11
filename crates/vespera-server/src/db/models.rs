@@ -887,7 +887,7 @@ pub async fn channel_delete(pool: &AnyPool, id: i64) -> Result<bool> {
     Ok(sqlx::query("DELETE FROM notify_channels WHERE id=$1").bind(id).execute(pool).await?.rows_affected() > 0)
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, Default, FromRow)]
 pub struct RuleRow {
     pub id: i64,
     pub name: String,

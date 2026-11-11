@@ -146,8 +146,9 @@
   function respond(rid, r) {
     if (r === undefined || r === null) r = { status: 204 };
     else if (typeof r === "string") r = { status: 200, body: r };
-    else if (typeof r !== "object" || (r.status === undefined && r.body === undefined && r.json === undefined && r.headers === undefined))
-      r = { status: 200, json: r };
+    // Only an object with a numeric `status` describes a response ({status, headers,
+    // body | json}); anything else is the JSON to answer with.
+    else if (typeof r !== "object" || typeof r.status !== "number") r = { status: 200, json: r };
     reply(rid, JSON.stringify(r));
   }
   global.__dispatch = function (kind, json) {

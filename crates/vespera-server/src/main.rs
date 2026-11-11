@@ -196,6 +196,7 @@ async fn serve(cfg: Config) -> Result<()> {
     let mon = Arc::new(MonDb::new(stores.mon));
     tracing::info!("database ready");
     bootstrap(&db, &cfg).await?;
+    plugin::migrate_traffic_reports(&db).await.context("move traffic reports into their plugin")?;
     share::load(&db.pool).await?;
 
     let hub = Arc::new(Hub::new(models::nodes_all(&db.pool).await?));

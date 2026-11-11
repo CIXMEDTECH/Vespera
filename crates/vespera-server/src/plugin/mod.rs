@@ -43,7 +43,17 @@ pub const PERMISSIONS: &[&str] =
 
 /// Plugins that ship inside the binary: (id, files). They are unpacked on every
 /// start, so they follow the panel's version, and need no approval.
-pub const BUILTIN: &[(&str, &[PackedFile])] = &[];
+pub const BUILTIN: &[(&str, &[PackedFile])] = &[(
+    TRAFFIC_REPORT,
+    &[
+        (MANIFEST, include_bytes!("../../../../examples/plugin-traffic-report/vespera-plugin.json")),
+        ("main.js", include_bytes!("../../../../examples/plugin-traffic-report/main.js")),
+        ("ui/index.html", include_bytes!("../../../../examples/plugin-traffic-report/ui/index.html")),
+    ],
+)];
+
+/// Traffic reports were part of the alert rules before beta.8.
+pub const TRAFFIC_REPORT: &str = "traffic-report";
 
 /// (path inside the package, content)
 pub type PackedFile = (&'static str, &'static [u8]);
@@ -233,6 +243,92 @@ pub fn merged_config(items: &[ConfigItem], stored: &serde_json::Map<String, Valu
     Value::Object(out)
 }
 
+const MIGRATED_KEY: &str = "migrated:traffic_report_plugin";
+/// The rules as they were, should anyone need them back.
+const LEGACY_KEY: &str = "legacy:traffic_report_rules";
+
+/// What a `traffic_report` rule of before beta.8 becomes: one entry of the plugin's reports.
+fn report_from_rule(r: &models::RuleRow) -> Value {
+    let p: Value = serde_json::from_str(&r.params).unwrap_or(Value::Null);
+    let flag = |k: &str, default: bool| p.get(k).and_then(Value::as_bool).unwrap_or(default);
+    let num = |k: &str, default: i64| p.get(k).and_then(Value::as_i64).unwrap_or(default);
+    json!({
+        // The rule's id, so what it already sent stays sent.
+        "id": r.id.to_string(),
+        "name": r.name,
+        "enabled": r.enabled != 0,
+        "daily": flag("daily", true),
+        "weekly": flag("weekly", false),
+        "monthly": flag("monthly", true),
+        "hour": num("hour", 9).clamp(0, 23),
+        "weekday": num("weekday", 1).clamp(1, 7).to_string(),
+        "channels": serde_json::from_str::<Value>(&r.channel_ids).unwrap_or_else(|_| json!([])),
+        "nodes": {
+            "all_nodes": r.all_nodes != 0,
+            "node_ids": serde_json::from_str::<Value>(&r.node_ids).unwrap_or_else(|_| json!([])),
+        },
+        "template": p.get("template").and_then(Value::as_str).unwrap_or(""),
+    })
+}
+
+/// Once, on the first start of beta.8: turn the `traffic_report` rules into the
+/// configuration of the built-in plugin, with the record of what each already sent.
+/// All in one transaction, so a crash leaves either the old state or the new.
+pub async fn migrate_traffic_reports(db: &crate::db::Db) -> Result<()> {
+    let settings = models::settings_all(&db.pool).await?;
+    if settings.contains_key(MIGRATED_KEY) {
+        return Ok(());
+    }
+    let rules: Vec<models::RuleRow> =
+        models::rules_all(&db.pool).await?.into_iter().filter(|r| r.kind == "traffic_report").collect();
+    let reports: Vec<Value> = rules.iter().map(report_from_rule).collect();
+    let legacy: Vec<Value> = rules
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.id, "name": r.name, "kind": r.kind, "params": r.params, "all_nodes": r.all_nodes,
+                "node_ids": r.node_ids, "channel_ids": r.channel_ids, "cooldown_s": r.cooldown_s, "enabled": r.enabled,
+            })
+        })
+        .collect();
+    let t = now();
+    let mut tx = db.pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO plugins (id, version, enabled, builtin, config, installed_at, updated_at) VALUES ($1,'',1,1,$2,$3,$3) \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(TRAFFIC_REPORT)
+    .bind(json!({"reports": reports}).to_string())
+    .bind(t)
+    .execute(&mut *tx)
+    .await?;
+    for (key, marker) in settings.iter().filter(|(k, _)| k.starts_with("report_marker:")) {
+        // report_marker:{rule}:{kind} -> marker:{report}:{kind}; stored values are JSON.
+        let Some(rest) = key.strip_prefix("report_marker:") else { continue };
+        sqlx::query(
+            "INSERT INTO plugin_kv (plugin, key, value, updated_at) VALUES ($1,$2,$3,$4) ON CONFLICT (plugin, key) DO NOTHING",
+        )
+        .bind(TRAFFIC_REPORT)
+        .bind(format!("marker:{rest}"))
+        .bind(json!(marker).to_string())
+        .bind(t)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let set = "INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = excluded.value";
+    if !rules.is_empty() {
+        sqlx::query(set).bind(LEGACY_KEY).bind(Value::Array(legacy).to_string()).execute(&mut *tx).await?;
+    }
+    sqlx::query("DELETE FROM alert_rules WHERE kind = 'traffic_report'").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM settings WHERE key LIKE 'report_marker:%'").execute(&mut *tx).await?;
+    sqlx::query(set).bind(MIGRATED_KEY).bind(t.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    if !rules.is_empty() {
+        tracing::info!(reports = rules.len(), "traffic report rules moved into the traffic-report plugin");
+    }
+    Ok(())
+}
+
 /// The last lines a plugin logged.
 #[derive(Default)]
 pub struct LogBuf {
@@ -262,6 +358,7 @@ impl LogBuf {
 /// What a running plugin is and may do; shared with its VM thread.
 pub struct PluginCtx {
     pub id: String,
+    pub builtin: bool,
     pub manifest: Manifest,
     logs: Arc<LogBuf>,
     /// When it sent its notifications of the last hour.
@@ -403,7 +500,13 @@ impl Plugins {
         let logs = self.logbuf(&row.id);
         logs.push("info", &format!("starting {} {}", row.id, manifest.version));
         let wait = limits.timeout + Duration::from_secs(5);
-        let ctx = Arc::new(PluginCtx { id: row.id.clone(), manifest, logs, sent: Mutex::new(VecDeque::new()) });
+        let ctx = Arc::new(PluginCtx {
+            id: row.id.clone(),
+            builtin: row.builtin != 0,
+            manifest,
+            logs,
+            sent: Mutex::new(VecDeque::new()),
+        });
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let handle = runtime::start(st.clone(), ctx.clone(), script, limits, ready_tx)
             .map_err(|e| format!("cannot start a thread: {e}"))?;
