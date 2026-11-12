@@ -1,3 +1,4 @@
+import { useAdminNodes } from "../../lib/hooks";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Radar, Trash2 } from "lucide-react";
@@ -15,7 +16,7 @@ export default function PingTasks() {
   const toast = useToast();
   const confirm = useConfirm();
   const tasks = useQuery({ queryKey: ["ping-tasks"], queryFn: () => api.get<PingTask[]>("/api/admin/ping-tasks") });
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   const [editing, setEditing] = useState<PingTask | "new" | null>(null);
 
   const remove = async (task: PingTask) => {

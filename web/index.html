@@ -21,7 +21,10 @@
         if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) root.classList.add("dark");
         // Built-in skins only restyle the public pages.
         var skin = meta("vespera-skin");
-        if (skin && !/^\/(admin|login)(\/|$)/.test(location.pathname)) root.dataset.skin = skin;
+        var admin = meta("vespera-admin-base") || "/admin";
+        var path = location.pathname;
+        var builtin = path === "/login" || path === admin || path.indexOf(admin + "/") === 0;
+        if (skin && !builtin) root.dataset.skin = skin;
       })();
     </script>
   </head>

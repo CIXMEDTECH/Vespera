@@ -471,3 +471,94 @@ export function useToast() {
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/**
+ * A color picked from swatches: the default, a row of presets, or any color through
+ * the last swatch. `value` is `#rrggbb`, or empty for the default.
+ */
+export function ColorSwatches({
+  value,
+  onChange,
+  presets,
+  fallback,
+  defaultLabel,
+  customLabel,
+  invalid,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  presets: string[];
+  /** What the default looks like, for its swatch. */
+  fallback: string;
+  defaultLabel: string;
+  customLabel: string;
+  /** The picked color cannot be used; shown on the hex field. */
+  invalid?: boolean;
+}) {
+  const v = value.toLowerCase();
+  const custom = v !== "" && !presets.includes(v);
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const swatch =
+    "relative size-7 shrink-0 rounded-full ring-1 ring-black/10 transition-transform duration-100 ease-out active:scale-90 dark:ring-white/15 " +
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  const mark = (on: boolean) =>
+    on && <span className="pointer-events-none absolute -inset-[3px] rounded-full ring-2 ring-accent" aria-hidden />;
+  return (
+    <div className="flex flex-wrap items-center gap-2.5" role="radiogroup">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={v === ""}
+        title={defaultLabel}
+        onClick={() => onChange("")}
+        className={swatch}
+        style={{ background: `linear-gradient(135deg, ${fallback} 50%, transparent 50%), var(--panel-2)` }}
+      >
+        {mark(v === "")}
+      </button>
+      {presets.map((p) => (
+        <button
+          key={p}
+          type="button"
+          role="radio"
+          aria-checked={v === p}
+          title={p}
+          onClick={() => onChange(p)}
+          className={swatch}
+          style={{ background: p }}
+        >
+          {mark(v === p)}
+        </button>
+      ))}
+      <label
+        title={customLabel}
+        className={cx(swatch, "cursor-pointer")}
+        style={{ background: custom ? v : "conic-gradient(#f66, #fc6, #6c6, #6cf, #96f, #f6c, #f66)" }}
+      >
+        <input
+          type="color"
+          value={/^#[0-9a-f]{6}$/.test(v) ? v : fallback}
+          onChange={(e) => onChange(e.target.value.toLowerCase())}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
+        />
+        {mark(custom)}
+      </label>
+      <input
+        value={text}
+        placeholder={defaultLabel}
+        spellCheck={false}
+        maxLength={7}
+        aria-label={customLabel}
+        aria-invalid={invalid || undefined}
+        onChange={(e) => {
+          const t = e.target.value.trim().toLowerCase();
+          setText(t);
+          if (t === "" || /^#[0-9a-f]{6}$/.test(t)) onChange(t);
+        }}
+        onBlur={() => setText(value)}
+        className={cx(field, "h-7 w-24! px-2 font-mono text-xs", invalid && "border-bad focus:border-bad focus:ring-bad/20")}
+      />
+    </div>
+  );
+}

@@ -189,6 +189,50 @@ CREATE TABLE node_outages (
     PRIMARY KEY (node_id, started_at)
 )
 "#,
+    // v7: every notification on record, and nodes whose notifications are muted
+    r#"
+CREATE TABLE alert_events (
+    id {PK},
+    ts BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    rule_id BIGINT,
+    node_id BIGINT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    muted BIGINT NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_alert_events_ts ON alert_events (ts);
+CREATE INDEX idx_alert_events_node ON alert_events (node_id, ts);
+CREATE TABLE node_mutes (
+    node_id BIGINT PRIMARY KEY,
+    until_ts BIGINT,
+    kinds TEXT NOT NULL DEFAULT '[]',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL
+)
+"#,
+    // v8: plugins and what they store
+    r#"
+CREATE TABLE plugins (
+    id TEXT PRIMARY KEY,
+    version TEXT NOT NULL DEFAULT '',
+    enabled BIGINT NOT NULL DEFAULT 0,
+    builtin BIGINT NOT NULL DEFAULT 0,
+    approved_hash TEXT NOT NULL DEFAULT '',
+    config TEXT NOT NULL DEFAULT '{}',
+    last_error TEXT NOT NULL DEFAULT '',
+    installed_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
+CREATE TABLE plugin_kv (
+    plugin TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    PRIMARY KEY (plugin, key)
+)
+"#,
 ];
 
 /// Schema version of a fully migrated metadata store.

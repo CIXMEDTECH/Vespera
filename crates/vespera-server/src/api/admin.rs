@@ -186,6 +186,9 @@ pub async fn node_delete(
     if let Some(tx) = st.hub.remove_node(id) {
         let _ = tx.try_send(ServerMsg::Error { code: ErrorCode::BadToken, msg: "node deleted".into() });
     }
+    if models::mute_delete(&st.meta.pool, id).await? {
+        st.reload_mutes().await?;
+    }
     models::audit(&st.meta.pool, "node_deleted", &name, &ip).await;
     ok()
 }
@@ -612,38 +615,7 @@ fn validate_rule(e: &mut RuleEdit) -> ApiResult<()> {
         let duration = p.get("duration_s").and_then(Value::as_i64).unwrap_or(300);
         p["duration_s"] = json!(duration.clamp(60, crate::hub::PING_RING_SECS));
     }
-    if e.kind == "traffic_report" {
-        let weekday = e.params.get("weekday").and_then(Value::as_i64).unwrap_or(1);
-        e.params["weekday"] = json!(weekday.clamp(1, 7));
-    }
     Ok(())
-}
-
-#[derive(Deserialize)]
-pub struct ReportReq {
-    kind: String,
-    #[serde(default)]
-    preview: bool,
-}
-
-/// Send (or preview) the latest complete report of a traffic report rule now.
-pub async fn rule_report(
-    State(st): State<St>,
-    _u: AdminUser,
-    Path(id): Path<i64>,
-    Json(req): Json<ReportReq>,
-) -> JsonResult {
-    let row = st.rules.read().iter().find(|r| r.id == id).cloned().ok_or_else(ApiError::not_found)?;
-    if row.kind != "traffic_report" {
-        return Err(ApiError::bad_request("not a traffic report rule"));
-    }
-    if !["daily", "weekly", "monthly"].contains(&req.kind.as_str()) {
-        return Err(ApiError::bad_request("unknown report kind"));
-    }
-    let (title, body) = crate::alert::send_report(&st, &row, &req.kind, req.preview)
-        .await
-        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
-    Ok(Json(json!({"title": title, "body": body})))
 }
 
 pub async fn rule_create(State(st): State<St>, _u: AdminUser, Json(mut e): Json<RuleEdit>) -> JsonResult {
@@ -763,8 +735,23 @@ pub async fn settings_put(
     normalize_settings(&mut s)?;
     // The active theme is managed through the theme endpoints.
     s.active_theme = old.active_theme.clone();
+    s.admin_path = s.admin_path.trim().trim_matches('/').to_lowercase();
+    if s.admin_path.is_empty() || st.admin_path_override.is_some() {
+        s.admin_path = old.admin_path.clone();
+    }
+    if s.admin_path != old.admin_path {
+        if !super::status::valid_admin_path(&s.admin_path) {
+            return Err(ApiError::bad_request(
+                "admin path must be 1-48 lowercase letters, digits, dashes or underscores and not one the panel uses",
+            ));
+        }
+        if st.status_pages.read().iter().any(|p| p.slug == s.admin_path) {
+            return Err(ApiError::bad_request("a status page already uses this path"));
+        }
+    }
     let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
     let channel_changed = old.agent_channel != s.agent_channel;
+    let update_check_changed = old.update_check != s.update_check;
     let (session_ttl, session_max) = (s.session_ttl_secs(), s.session_max);
     st.save_settings(s).await?;
     if session_ttl < old.session_ttl_secs() {
@@ -780,6 +767,10 @@ pub async fn settings_put(
                 tracing::warn!("GeoIP: {e:#}");
             }
         });
+    }
+    if update_check_changed {
+        let st = st.clone();
+        tokio::spawn(async move { crate::agent_release::check_panel(&st).await });
     }
     if channel_changed {
         let st = st.clone();
@@ -805,9 +796,19 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
         s.install_mirror.push('/');
     }
-    s.accent_color = s.accent_color.trim().to_lowercase();
-    if !s.accent_color.is_empty() && !super::valid_hex_color(&s.accent_color) {
-        return Err(ApiError::bad_request("accent color must look like #rrggbb"));
+    s.split_accent();
+    for c in [&mut s.accent_light, &mut s.accent_dark, &mut s.bg_color_light, &mut s.bg_color_dark] {
+        *c = c.trim().to_lowercase();
+        if !c.is_empty() && !super::valid_hex_color(c) {
+            return Err(ApiError::bad_request("colors must look like #rrggbb"));
+        }
+    }
+    // Text keeps its own colors, so a background has to stay on its side of the scale.
+    if !s.bg_color_light.is_empty() && super::luminance(&s.bg_color_light) < 0.6 {
+        return Err(ApiError::bad_request("the light mode background is too dark for dark text"));
+    }
+    if !s.bg_color_dark.is_empty() && super::luminance(&s.bg_color_dark) > 0.12 {
+        return Err(ApiError::bad_request("the dark mode background is too light for light text"));
     }
     if !["light", "dark"].contains(&s.color_mode.as_str()) {
         s.color_mode = "auto".into();
@@ -857,6 +858,8 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         h => h.min(365 * 24),
     };
     s.session_max = s.session_max.clamp(0, 100);
+    s.noisy_threshold = s.noisy_threshold.min(10_000);
+    s.noisy_window_min = s.noisy_window_min.clamp(5, 1440);
     s.private_site |= s.strict_private;
     if !crate::state::CARD_CHARTS.contains(&s.card_chart.as_str()) {
         s.card_chart = "ping".into();
@@ -1013,7 +1016,7 @@ pub async fn setup_post(
         crate::storage_job::run(&st, target, crate::storage_job::Mode::Fresh, false).await.map_err(storage_error)?;
     }
     if let Some(p) = req.new_password.as_deref().filter(|p| !p.is_empty()) {
-        models::user_set_password(&st.meta.pool, user.id, &auth::hash_password(p)?).await?;
+        models::user_set_password(&st.meta.pool, user.id, &auth::hash_password_async(p).await?).await?;
         models::sessions_delete_user(&st.meta.pool, user.id, Some(&user.token_hash)).await?;
         models::audit(&st.meta.pool, "password_changed", &format!("user={}", user.username), &ip).await;
     }
@@ -1077,6 +1080,8 @@ pub async fn sessions_delete_others(State(st): State<St>, u: AdminUser, ClientIp
 
 pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
     let (nodes, online) = st.hub.with(|m| (m.len(), m.values().filter(|l| l.online).count()));
+    let panel = st.release.panel();
+    let has_update = panel.has_update();
     Ok(Json(json!({
         "version": consts::VERSION,
         "git_sha": consts::GIT_SHA,
@@ -1090,6 +1095,12 @@ pub async fn system(State(st): State<St>, _u: AdminUser) -> JsonResult {
         "uptime_s": now() - st.started_at,
         "agent_repo": consts::AGENT_REPO,
         "server_repo": consts::SERVER_REPO,
+        "admin_path": format!("/{}", st.admin_path()),
+        "admin_path_locked": st.admin_path_override.is_some(),
+        "update": {
+            "latest": panel.latest, "url": panel.url, "has_update": has_update,
+            "checked_at": panel.checked_at, "error": panel.error,
+        },
     })))
 }
 

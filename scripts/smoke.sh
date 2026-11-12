@@ -45,6 +45,22 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
+# Muting: the node's SSH logins are still recorded, marked as muted; a plain mute leaves them alone.
+events() { curl -sf -b "$COOKIES" "$BASE/api/admin/alert-events?limit=5"; }
+[ "$(events | json "d[0]['muted']")" = False ] || fail "notifications not recorded"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
+mute() { curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$1" "$BASE/api/admin/mutes/1" >/dev/null; }
+mute '{"duration_s":3600,"kinds":[]}' || fail "mute"
+sleep 2.5
+[ "$(events | json "d[0]['muted']")" = False ] || fail "a plain mute silenced SSH alerts"
+mute '{"duration_s":null,"kinds":["ssh_login"]}' || fail "mute ssh"
+sleep 2.5
+[ "$(events | json "d[0]['muted']")" = True ] || fail "muted notification not marked"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "d['mutes'][0]['until']")" = None ] || fail "dashboard lacks the mute"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5,"kinds":[]}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/mutes" | json "len(d)")" = 0 ] || fail "mute not lifted"
+
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
 T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | result | json "d['status']")
@@ -109,10 +125,8 @@ curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/share" >/dev/null || fail "sha
 [ "$(curl -s -b "$GUEST" -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "revoked share still works"
 put_settings "private_site=False"
 
-# Dashboard, traffic report preview and a backup.
+# Dashboard and a backup.
 get /api/admin/dashboard | json "d['online']" | grep -q 1 || fail "dashboard"
-RID=$(post /api/admin/rules '{"name":"r","kind":"traffic_report","params":{},"all_nodes":true,"enabled":true}' | json "d['id']") || fail "report rule"
-post "/api/admin/rules/$RID/report" '{"kind":"weekly","preview":true}' | json "d['body']" | grep -q smoke || fail "report preview"
 curl -sf -b "$COOKIES" -o "$WORK/backup.zip" "$BASE/api/admin/backup/download" || fail "backup download"
 python3 -c "import zipfile,sys; n=zipfile.ZipFile(sys.argv[1]).namelist(); assert 'manifest.json' in n and 'vespera.db' in n, n" "$WORK/backup.zip" || fail "backup content"
 
@@ -195,5 +209,120 @@ put_settings "strict_private=False"
 [ "$(status "$BASE/api/status/status")" = 200 ] || fail "status page not back"
 [ "$(status -b "$GUEST" "$BASE/api/public/nodes")" = 200 ] || fail "share cookie not back"
 put_settings "private_site=False, custom_head=''"
+
+# Plugins: the example runs once its permissions are approved, behind the right doors;
+# scripts that hang or hog memory are refused.
+pack() { python3 - "$1" "$2" <<'PY'
+import sys, zipfile, os
+src, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w") as z:
+    for root, _, files in os.walk(src):
+        for f in files:
+            p = os.path.join(root, f)
+            z.write(p, os.path.relpath(p, src))
+PY
+}
+upload() { curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -H 'content-type: application/zip' --data-binary "@$1" "$BASE/api/admin/plugins"; }
+plugin() { get /api/admin/plugins | json "[p for p in d if p['id']=='$1'][0]$2"; }
+pack examples/plugin-hello "$WORK/hello.zip"
+[ "$(upload "$WORK/hello.zip")" = 200 ] || fail "plugin upload"
+[ "$(plugin hello "['enabled']")" = False ] || fail "a new plugin must start off"
+[ "$(status "$BASE/api/plugin/hello/ping")" = 404 ] || fail "a disabled plugin answers"
+[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/plugins/hello/enable")" = 409 ] || fail "enabled without approval"
+HASH=$(plugin hello "['approval_hash']")
+post /api/admin/plugins/hello/enable "{\"approve\":\"$HASH\"}" >/dev/null || fail "plugin enable"
+[ "$(plugin hello "['running']")" = True ] || fail "plugin not running"
+[ "$(get /api/plugin/hello/summary | json "d['greeting'], d['nodes']")" = "Hello 1" ] || fail "plugin route"
+[ "$(status "$BASE/api/plugin/hello/summary")" = 401 ] || fail "plugin route open to guests"
+[ "$(curl -sf "$BASE/api/plugin/hello/ping" | json "d['pong'], d['admin']")" = "True False" ] || fail "public plugin route"
+curl -s -D - -o /dev/null "$BASE/api/plugin/hello/ping" | grep -qi '^content-security-policy: sandbox' || fail "plugin answers are not confined"
+[ "$(status -b "$COOKIES" "$BASE/api/plugin/hello/nope")" = 404 ] || fail "unknown plugin route"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"greeting":"Hi there"}' "$BASE/api/admin/plugins/hello/config" >/dev/null || fail "plugin config"
+[ "$(get /api/plugin/hello/summary | json "d['greeting']")" = "Hi there" ] || fail "plugin config not applied"
+get /api/admin/plugins/hello/logs | grep -q 'starting' || fail "plugin logs"
+TOKEN_UI=$(post /api/admin/plugins/hello/ui-token '{}' | json "d['token']") || fail "ui token"
+curl -sf "$BASE/api/plugin/hello/ui/~$TOKEN_UI/index.html" | grep -q '_sdk.js' || fail "plugin page"
+curl -sf "$BASE/api/plugin/hello/ui/~$TOKEN_UI/_sdk.js" | grep -q 'vespera' || fail "plugin sdk"
+[ "$(status "$BASE/api/plugin/hello/ui/~wrong/index.html")" = 404 ] || fail "plugin page without a token"
+[ "$(status --path-as-is "$BASE/api/plugin/hello/ui/~$TOKEN_UI/../main.js")" = 404 ] || fail "plugin page escapes ui/"
+# An upgrade that asks for more is turned off until approved again.
+mkdir -p "$WORK/more" && cp -R examples/plugin-hello/. "$WORK/more/"
+python3 - "$WORK/more/vespera-plugin.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m["permissions"].append("notify"); m["version"] = "1.1.0"
+json.dump(m, open(sys.argv[1], "w"))
+PY
+pack "$WORK/more" "$WORK/more.zip"
+[ "$(upload "$WORK/more.zip")" = 200 ] || fail "plugin upgrade"
+[ "$(plugin hello "['enabled']") $(plugin hello "['needs_approval']")" = "False True" ] || fail "upgrade kept new permissions without approval"
+[ "$(get /api/admin/plugins/hello/config | json "d['values']['greeting']")" = "Hi there" ] || fail "upgrade lost the configuration"
+# Bad scripts.
+bad_plugin() {
+  mkdir -p "$WORK/$1" && printf '{"id":"%s","name":"%s","limits":{"timeout_ms":300,"memory_mb":8}}' "$1" "$1" > "$WORK/$1/vespera-plugin.json"
+  printf '%s' "$2" > "$WORK/$1/main.js"
+  pack "$WORK/$1" "$WORK/$1.zip"
+  [ "$(upload "$WORK/$1.zip")" = 200 ] || fail "$1 upload"
+  H=$(plugin "$1" "['approval_hash']")
+  [ "$(status -b "$COOKIES" -H 'content-type: application/json' -d "{\"approve\":\"$H\"}" "$BASE/api/admin/plugins/$1/enable")" = 400 ] || fail "$1 was enabled"
+  [ "$(plugin "$1" "['enabled']")" = False ] && [ -n "$(plugin "$1" "['last_error']")" ] || fail "$1 not turned off with a reason"
+  curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/$1" >/dev/null || fail "$1 delete"
+}
+bad_plugin hang 'for (;;) {}'
+bad_plugin hog 'const a = []; for (;;) a.push("x".repeat(100000) + a.length);'
+bad_plugin broken 'this is not javascript'
+bad_plugin sneaky 'require("vespera").nodes.list().then(() => { throw 1 }); undefinedFunction();'
+printf 'not a zip' > "$WORK/junk.zip"
+[ "$(upload "$WORK/junk.zip")" = 400 ] || fail "junk accepted as a plugin"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/hello" >/dev/null || fail "plugin delete"
+[ "$(get /api/admin/plugins | json "[p['id'] for p in d]")" = "['traffic-report']" ] || fail "plugins left behind"
+# Traffic reports are a built-in plugin: on from the start, configured like any other.
+[ "$(plugin traffic-report "['running']") $(plugin traffic-report "['builtin']")" = "True True" ] || fail "traffic reports are not running"
+[ "$(status -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/traffic-report")" = 400 ] || fail "built-in plugin deleted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' \
+  -d '{"reports":[{"id":"r1","name":"All","enabled":true,"daily":true,"weekly":false,"monthly":false,"hour":0,"weekday":"1","channels":[],"nodes":{"all_nodes":true,"node_ids":[]},"template":""}]}' \
+  "$BASE/api/admin/plugins/traffic-report/config" >/dev/null || fail "report config"
+[ "$(get /api/plugin/traffic-report/reports | json "d[0]['name'], d[0]['kinds']")" = "All ['daily']" ] || fail "report list"
+PREVIEW=$(post /api/plugin/traffic-report/send '{"report":"r1","kind":"daily","preview":true}') || fail "report preview"
+echo "$PREVIEW" | grep -q '流量日报' || fail "report title"
+echo "$PREVIEW" | grep -q 'smoke：' || fail "report lacks the node"
+[ "$(echo "$PREVIEW" | json "d['sent']")" = False ] || fail "a preview was sent"
+# With no channel there is nowhere to send to, and the plugin says so.
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"report":"r1","kind":"daily"}' "$BASE/api/plugin/traffic-report/send")" = 400 ] || fail "report sent without a channel"
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"name":"x","kind":"traffic_report","all_nodes":true,"enabled":true}' "$BASE/api/admin/rules")" = 400 ] || fail "traffic_report is still a rule kind"
+curl -sf "$BASE/api/health" >/dev/null || fail "panel died of a plugin"
+
+# Performance page: a summary, and a CPU profile where the build has the sampler.
+[ "$(get /api/admin/perf/summary | json "d['hub']['nodes']")" = 1 ] || fail "perf summary"
+[ "$(status "$BASE/api/admin/perf/summary")" = 401 ] || fail "perf summary open to guests"
+if [ "$(get /api/admin/perf/summary | json "d['cpu_profile']['available']")" = True ]; then
+  curl -sf -b "$COOKIES" -X POST -o "$WORK/cpu.pb.gz" "$BASE/api/admin/perf/cpu?seconds=1&format=pprof" || fail "cpu profile"
+  gzip -t "$WORK/cpu.pb.gz" || fail "cpu profile is not gzip"
+fi
+[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/perf/cpu?seconds=31")" = 400 ] || fail "over-long profile accepted"
+
+# Visitor info: off by default, then the caller's own address, limited per address.
+[ "$(status "$BASE/api/public/visitor")" = 404 ] || fail "visitor info is on by default"
+put_settings "visitor_info=True"
+[ "$(curl -sf "$BASE/api/public/info" | json "d['visitor_info']")" = True ] || fail "info lacks visitor_info"
+[ "$(curl -sf -H 'x-real-ip: 8.8.8.8' "$BASE/api/public/visitor" | json "d['ip']")" = 8.8.8.8 ] || fail "visitor address"
+curl -s -D - -o /dev/null "$BASE/api/public/visitor" | grep -qi 'cache-control: private, no-store' || fail "visitor info may be cached"
+for _ in $(seq 1 25); do curl -s -o /dev/null -H 'x-real-ip: 9.9.9.9' "$BASE/api/public/visitor"; done
+[ "$(status -H 'x-real-ip: 9.9.9.9' "$BASE/api/public/visitor")" = 429 ] || fail "visitor info not rate limited"
+put_settings "private_site=True"
+[ "$(status -H 'x-real-ip: 1.1.1.1' "$BASE/api/public/visitor")" = 401 ] || fail "visitor info open on a private site"
+put_settings "private_site=False, visitor_info=False"
+
+# Admin path: movable, and only pages under it (and signed-in admins) learn where it is.
+curl -sf "$BASE/admin" | grep -q 'vespera-admin-base" content="/admin"' || fail "admin page lacks its base"
+[ "$(status -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$(get /api/admin/settings | python3 -c "import json,sys; d=json.load(sys.stdin); d['admin_path']='status'; print(json.dumps(d))")" "$BASE/api/admin/settings")" = 400 ] || fail "admin path may not take a status page's"
+put_settings "admin_path='Console-2'"
+[ "$(get /api/admin/settings | json "d['admin_path']")" = console-2 ] || fail "admin path not saved"
+curl -sf "$BASE/console-2/nodes" | grep -q 'vespera-admin-base" content="/console-2"' || fail "moved admin page lacks its base"
+curl -sf "$BASE/admin" | grep -q 'vespera-admin-base" content' && fail "old admin path still answers as admin"
+curl -sf "$BASE/" | grep -q 'console-2' && fail "index names the admin path"
+curl -sf "$BASE/api/public/info" | grep -q 'console-2' && fail "info names the admin path"
+[ "$(get /api/auth/me | json "d['admin_path']")" = /console-2 ] || fail "admin is not told the path"
+[ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"slug":"console-2","title":"x"}' "$BASE/api/admin/status-pages")" = 400 ] || fail "status page took the admin path"
+put_settings "admin_path='admin'"
 
 echo "SMOKE OK ($N live samples, $E ssh events)"

@@ -63,7 +63,8 @@ pub struct ConfigItem {
     /// Not needed for `title` items.
     pub key: String,
     /// `string`, `number`, `switch`, `select`, `textarea`, `color`, or `title`,
-    /// which starts a group of the items after it (shown as tabs).
+    /// which starts a group of the items after it (shown as tabs). Plugins also have
+    /// `channels`, `nodes` and `list`.
     #[serde(rename = "type")]
     pub kind: String,
     pub name: Text,
@@ -71,6 +72,9 @@ pub struct ConfigItem {
     pub default: Value,
     /// For `select`: strings or `{ "value": ..., "label": ... }` objects.
     pub options: Vec<Value>,
+    /// For `list` (plugins): the fields of one entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ConfigItem>,
 }
 
 pub struct LoadedTheme {
@@ -110,11 +114,12 @@ fn valid_short(s: &str) -> bool {
 /// (path relative to the theme root, content)
 pub type ThemeFile = (String, Vec<u8>);
 
-/// Validate a theme zip and return its manifest and files.
-pub fn parse_zip(data: &[u8]) -> Result<(Manifest, Vec<ThemeFile>)> {
+/// The files of a package zip (a theme or a plugin) with `manifest` at its root.
+/// Zips that wrap everything in one top-level folder are accepted too.
+pub fn read_zip(data: &[u8], manifest: &str, max_total: u64, max_files: usize) -> Result<Vec<ThemeFile>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data)).context("not a zip file")?;
-    if zip.len() > MAX_FILES {
-        bail!("too many files (max {MAX_FILES})");
+    if zip.len() > max_files {
+        bail!("too many files (max {max_files})");
     }
     let mut files = Vec::new();
     let mut total = 0u64;
@@ -129,23 +134,27 @@ pub fn parse_zip(data: &[u8]) -> Result<(Manifest, Vec<ThemeFile>)> {
             continue;
         }
         total += f.size();
-        if total > MAX_TOTAL {
-            bail!("theme is larger than {} MB", MAX_TOTAL >> 20);
+        if total > max_total {
+            bail!("the package is larger than {} MB", max_total >> 20);
         }
         let mut buf = Vec::with_capacity(f.size() as usize);
-        f.by_ref().take(MAX_TOTAL).read_to_end(&mut buf)?;
+        f.by_ref().take(max_total).read_to_end(&mut buf)?;
         files.push((name, buf));
     }
-
-    // Accept zips that wrap everything in one top-level folder.
-    if !files.iter().any(|(n, _)| n == MANIFEST) {
+    if !files.iter().any(|(n, _)| n == manifest) {
         let prefix = files
             .iter()
-            .find(|(n, _)| n.ends_with(&format!("/{MANIFEST}")) && n.matches('/').count() == 1)
-            .map(|(n, _)| n.trim_end_matches(MANIFEST).to_string())
-            .ok_or_else(|| anyhow!("{MANIFEST} not found"))?;
+            .find(|(n, _)| n.ends_with(&format!("/{manifest}")) && n.matches('/').count() == 1)
+            .map(|(n, _)| n.trim_end_matches(manifest).to_string())
+            .ok_or_else(|| anyhow!("{manifest} not found"))?;
         files = files.into_iter().filter_map(|(n, d)| n.strip_prefix(&prefix).map(|r| (r.to_string(), d))).collect();
     }
+    Ok(files)
+}
+
+/// Validate a theme zip and return its manifest and files.
+pub fn parse_zip(data: &[u8]) -> Result<(Manifest, Vec<ThemeFile>)> {
+    let files = read_zip(data, MANIFEST, MAX_TOTAL, MAX_FILES)?;
     let manifest_raw = files.iter().find(|(n, _)| n == MANIFEST).map(|(_, d)| d.clone()).expect("checked above");
     let manifest: Manifest = serde_json::from_slice(&manifest_raw).context("invalid vespera-theme.json")?;
     if !valid_short(&manifest.short) {

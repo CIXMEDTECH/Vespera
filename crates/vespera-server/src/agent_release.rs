@@ -9,7 +9,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use vespera_proto::{FEATURE_UPGRADE, ServerMsg, UpgradeOrder};
 
-use crate::consts::AGENT_REPO;
+use crate::consts::{AGENT_REPO, SERVER_REPO};
 use crate::db::now;
 use crate::hub::UpgradeStatus;
 use crate::state::St;
@@ -35,9 +35,27 @@ pub struct ReleaseState {
     pub error: Option<String>,
 }
 
+/// The newest release of the panel itself.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PanelRelease {
+    pub latest: Option<String>,
+    pub url: String,
+    pub checked_at: i64,
+    pub error: Option<String>,
+}
+
+impl PanelRelease {
+    /// Whether a release newer than this build is out. Builds outside a release never say so.
+    pub fn has_update(&self) -> bool {
+        crate::consts::GIT_SHA != "unknown"
+            && self.latest.as_deref().is_some_and(|l| is_newer(l, crate::consts::VERSION))
+    }
+}
+
 #[derive(Default)]
 pub struct Releases {
     state: RwLock<ReleaseState>,
+    panel: RwLock<PanelRelease>,
     /// (node, version) -> last automatic order time.
     attempts: Mutex<HashMap<(i64, String), i64>>,
 }
@@ -49,6 +67,10 @@ impl Releases {
 
     pub fn latest(&self) -> Option<Release> {
         self.state.read().latest.clone()
+    }
+
+    pub fn panel(&self) -> PanelRelease {
+        self.panel.read().clone()
     }
 }
 
@@ -131,21 +153,45 @@ pub async fn check(st: &St) -> Result<()> {
     Ok(())
 }
 
-async fn fetch(st: &St, channel: &str) -> Result<Release> {
-    let url = format!("https://api.github.com/repos/{AGENT_REPO}/releases?per_page=20");
-    let resp = st
-        .http
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .context("query GitHub releases")?;
+/// The newest release of a GitHub repository on `channel`.
+async fn latest_release(http: &reqwest::Client, repo: &str, channel: &str) -> Result<(semver::Version, GhRelease)> {
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
+    let resp =
+        http.get(&url).header("Accept", "application/vnd.github+json").send().await.context("query GitHub releases")?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        anyhow::bail!("repository {AGENT_REPO} not found or not public yet");
+        anyhow::bail!("repository {repo} not found or not public yet");
     }
-    let list: Vec<GhRelease> = resp.error_for_status().context("query GitHub releases")?.json().await?;
-    let (version, i) = pick(&list, channel).ok_or_else(|| anyhow!("no {channel} release found in {AGENT_REPO}"))?;
-    let r = &list[i];
+    let mut list: Vec<GhRelease> = resp.error_for_status().context("query GitHub releases")?.json().await?;
+    let (version, i) = pick(&list, channel).ok_or_else(|| anyhow!("no {channel} release found in {repo}"))?;
+    Ok((version, list.swap_remove(i)))
+}
+
+/// The channel a panel build follows: pre-releases only see what comes after them.
+fn panel_channel(version: &str) -> &'static str {
+    if parse_version(version).is_none_or(|v| !v.pre.is_empty()) { "beta" } else { "stable" }
+}
+
+/// Look for a newer panel release, unless the admin turned the check off.
+pub async fn check_panel(st: &St) {
+    if !st.settings().update_check {
+        *st.release.panel.write() = PanelRelease::default();
+        return;
+    }
+    let result = latest_release(&st.http, SERVER_REPO, panel_channel(crate::consts::VERSION)).await;
+    let mut p = st.release.panel.write();
+    p.checked_at = now();
+    match result {
+        Ok((version, r)) => {
+            p.latest = Some(version.to_string());
+            p.url = format!("https://github.com/{SERVER_REPO}/releases/tag/{}", r.tag_name);
+            p.error = None;
+        }
+        Err(e) => p.error = Some(format!("{e:#}")),
+    }
+}
+
+async fn fetch(st: &St, channel: &str) -> Result<Release> {
+    let (version, r) = latest_release(&st.http, AGENT_REPO, channel).await?;
 
     // Checksums straight from GitHub first; the mirror is only a fallback, so a
     // mirror cannot swap both the binary and its checksum.
@@ -228,6 +274,7 @@ pub fn spawn(st: St) {
             if let Err(e) = check(&st).await {
                 tracing::warn!("agent release check failed: {e:#}");
             }
+            check_panel(&st).await;
         }
     });
 }
@@ -235,6 +282,13 @@ pub fn spawn(st: St) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_follows_its_own_channel() {
+        assert_eq!(panel_channel("0.1.0-beta.8"), "beta");
+        assert_eq!(panel_channel("1.0.0"), "stable");
+        assert_eq!(panel_channel("dev"), "beta");
+    }
 
     #[test]
     fn versions() {

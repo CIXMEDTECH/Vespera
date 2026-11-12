@@ -1,3 +1,4 @@
+import { useAdminNodes } from "../../../lib/hooks";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type AdminNode, type Channel, type PingTask, type Rule } from "../../../lib/api";
@@ -14,7 +15,6 @@ export const RULE_LABEL: Record<Rule["kind"], string> = {
   ssh_login: "SSH login",
   ssh_bruteforce: "SSH brute force",
   admin_login: "Admin login",
-  traffic_report: "Traffic report",
 };
 
 const RULE_VARS: Record<Rule["kind"], string> = {
@@ -26,14 +26,12 @@ const RULE_VARS: Record<Rule["kind"], string> = {
   ssh_login: "{node} {user} {ip} {port} {method} {key_fp} {time}",
   ssh_bruteforce: "{node} {count} {duration} {top_ips}",
   admin_login: "{user} {ip} {location} {country} {user_agent} {count} {time}",
-  traffic_report: "{period_name} {period} {lines} {nodes} {total_tx} {total_rx} {total}",
 };
 
 /** Saved with new rules, so what the form shows is what the engine uses. */
 const DEFAULT_PARAMS: Partial<Record<Rule["kind"], Record<string, unknown>>> = {
   load: { metric: "cpu", threshold: 90, duration_s: 600, ratio: 0.8, notify_recover: true },
   ping: { metric: "latency", threshold: 200, duration_s: 300, notify_recover: true },
-  traffic_report: { daily: true, weekly: false, monthly: true, hour: 9, weekday: 1 },
 };
 
 /** Rule kinds that watch a value against a threshold. */
@@ -62,7 +60,7 @@ export function metricLabel(t: (k: string) => string, m: string): string {
 export function useNotifyData() {
   const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.get<Channel[]>("/api/admin/channels") });
   const rules = useQuery({ queryKey: ["rules"], queryFn: () => api.get<Rule[]>("/api/admin/rules") });
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   return { channels, rules, nodes };
 }
 
@@ -315,33 +313,9 @@ export function RuleEditor({
             {num("failure_threshold", t("Failures within 10 minutes"), 3)}
           </>
         )}
-        {kind === "traffic_report" && (
-          <>
-            {switches(
-              <>
-                <Switch checked={p("daily", true)} onChange={(v) => setP("daily", v)} label={t("Daily report")} />
-                <Switch checked={p("weekly", false)} onChange={(v) => setP("weekly", v)} label={t("Weekly report")} />
-                <Switch checked={p("monthly", true)} onChange={(v) => setP("monthly", v)} label={t("Monthly report (on the 1st)")} />
-              </>,
-            )}
-            {num("hour", t("Send at hour (server time)"), 9, { min: 0, max: 23 })}
-            <Field label={t("Weekly report day")}>
-              <Select value={p("weekday", 1)} disabled={!p("weekly", false)} onChange={(e) => setP("weekday", Number(e.target.value))}>
-                {[1, 2, 3, 4, 5, 6, 7].map((d) => (
-                  <option key={d} value={d}>
-                    {weekdayName(t, d)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </>
-        )}
-
-        {kind !== "traffic_report" && (
-          <Field label={t("Cooldown (s)")} hint={THRESHOLD_KINDS.includes(kind) ? t("Minimum time between two alerts for the same node.") : undefined}>
-            <Input type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
-          </Field>
-        )}
+        <Field label={t("Cooldown (s)")} hint={THRESHOLD_KINDS.includes(kind) ? t("Minimum time between two alerts for the same node.") : undefined}>
+          <Input type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
+        </Field>
         <div className="flex items-end pb-2">
           <Switch checked={enabled} onChange={setEnabled} label={t("Enabled")} />
         </div>

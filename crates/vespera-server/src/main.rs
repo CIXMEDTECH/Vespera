@@ -13,6 +13,8 @@ mod ingest;
 mod notify;
 mod passkey;
 mod ping_gate;
+mod plugin;
+mod rate;
 mod share;
 mod state;
 mod static_files;
@@ -51,6 +53,7 @@ async fn main() -> Result<()> {
         Cmd::Healthcheck => healthcheck(&cli.cfg).await,
         Cmd::ResetPassword { username, password } => reset_password(&cli.cfg, username, password).await,
         Cmd::Disable2fa { username } => disable_2fa(&cli.cfg, username).await,
+        Cmd::AdminPath { set, reset } => admin_path(&cli.cfg, set, reset).await,
     }
 }
 
@@ -93,6 +96,44 @@ async fn disable_2fa(cfg: &Config, username: Option<String>) -> Result<()> {
     models::user_set_totp(&db.pool, user.id, None).await?;
     println!("Two-factor authentication disabled for '{}'", user.username);
     Ok(())
+}
+
+/// Show or change where the admin UI lives, for when the path was forgotten or mistyped.
+async fn admin_path(cfg: &Config, set: Option<String>, reset: bool) -> Result<()> {
+    let db = storage::open_meta(cfg).await?;
+    let mut s = AppState::load_settings(&db).await?;
+    let wanted = if reset { Some(state::DEFAULT_ADMIN_PATH.to_string()) } else { set };
+    if let Some(p) = wanted {
+        let p = p.trim().trim_matches('/').to_lowercase();
+        anyhow::ensure!(
+            api::status::valid_admin_path(&p),
+            "the path must be 1-48 lowercase letters, digits, dashes or underscores and not one the panel uses"
+        );
+        let taken = models::status_pages_all(&db.pool).await?.iter().any(|page| page.slug == p);
+        anyhow::ensure!(!taken, "a status page already uses /{p}");
+        s.admin_path = p;
+        AppState::store_settings(&db, &s).await?;
+        println!("Restart the panel for the change to take effect.");
+    }
+    println!("Admin UI: /{}", s.admin_path);
+    if let Some(env) = cfg.admin_path.as_deref().filter(|p| !p.is_empty()) {
+        println!("VESPERA_ADMIN_PATH is set and wins over it: /{}", env.trim_matches('/'));
+    }
+    Ok(())
+}
+
+/// The admin path from the environment, when it is usable.
+fn admin_path_override(cfg: &Config) -> Option<String> {
+    let p = cfg.admin_path.as_deref()?.trim().trim_matches('/').to_lowercase();
+    if p.is_empty() {
+        return None;
+    }
+    if api::status::valid_admin_path(&p) {
+        Some(p)
+    } else {
+        tracing::warn!("VESPERA_ADMIN_PATH={p:?} is not a usable path, ignoring it");
+        None
+    }
 }
 
 /// First start: create the admin account and a couple of sensible default alert rules.
@@ -155,6 +196,7 @@ async fn serve(cfg: Config) -> Result<()> {
     let mon = Arc::new(MonDb::new(stores.mon));
     tracing::info!("database ready");
     bootstrap(&db, &cfg).await?;
+    plugin::migrate_traffic_reports(&db).await.context("move traffic reports into their plugin")?;
     share::load(&db.pool).await?;
 
     let hub = Arc::new(Hub::new(models::nodes_all(&db.pool).await?));
@@ -188,13 +230,19 @@ async fn serve(cfg: Config) -> Result<()> {
         ping_gate: Default::default(),
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
+        mutes: Default::default(),
+        visitor_gate: rate::IpLimiter::new(20, Duration::from_secs(60)),
         status_cache: Mutex::new(Default::default()),
+        ping_overview_cache: Default::default(),
+        dashboard_cache: Default::default(),
         uptime_since: uptime::tracked_since(&db.pool).await?,
         started_at: db::now(),
         release: Default::default(),
         geoip: geoip::GeoIp::new(&cfg.data_dir),
         themes: themes::Themes::new(&cfg.data_dir),
+        plugins: plugin::Plugins::new(&cfg.data_dir),
         data_dir: cfg.data_dir.clone(),
+        admin_path_override: admin_path_override(&cfg),
         meta: db.clone(),
         mon_db: mon.clone(),
         storage: RwLock::new(stores.storage),
@@ -202,11 +250,13 @@ async fn serve(cfg: Config) -> Result<()> {
         storage_job: Default::default(),
     });
 
+    st.reload_mutes().await?;
     let theme = st.settings().active_theme.clone();
     if let Err(e) = st.themes.activate(&theme) {
         tracing::warn!(theme, "cannot load theme, using the built-in UI: {e:#}");
     }
     alert::spawn(st.clone(), alerts_rx);
+    st.plugins.start_all(&st).await;
     agent_release::spawn(st.clone());
     geoip::spawn(st.clone());
     ingest::spawn_flusher(st.clone());
@@ -227,7 +277,7 @@ async fn serve(cfg: Config) -> Result<()> {
 
     let app = api::router(st.clone());
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await.with_context(|| format!("bind {}", cfg.listen))?;
-    tracing::info!("listening on http://{}", cfg.listen);
+    tracing::info!("listening on http://{}, admin UI at /{}", cfg.listen, st.admin_path());
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(
         async move {
@@ -240,6 +290,7 @@ async fn serve(cfg: Config) -> Result<()> {
     // Long-lived WebSockets never finish on their own; give requests a moment, then move on.
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 
+    st.plugins.stop_all().await;
     // Persist what is still in memory before exiting.
     let (rows, deltas, bases) = hub.take_flush();
     writer.send(WriteOp::Metrics(rows));

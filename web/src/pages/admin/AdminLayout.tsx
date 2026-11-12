@@ -1,34 +1,41 @@
-import { useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, LogOut, Menu, X } from "lucide-react";
+import { adminPath } from "../../lib/adminBase";
 import { api, type SetupInfo } from "../../lib/api";
-import { useMe, useSignOut, useSite } from "../../lib/hooks";
+import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
+import Login from "../Login";
 import Dashboard from "./Dashboard";
-import Nodes from "./Nodes";
-import PingTasks from "./PingTasks";
-import Notify from "./notify";
-import StatusPages from "./StatusPages";
 import Setup from "./Setup";
-import AccountPage from "./Account";
-import ThemesPage from "./Themes";
-import ThemeSettings from "./ThemeSettings";
-import ThemeGlobal from "./settings/ThemeGlobal";
-import AuditPage from "./Audit";
-import AboutPage from "./About";
-import SiteSettings from "./settings/Site";
-import AgentSettings from "./settings/Agent";
-import DatabaseSettings from "./settings/Database";
-import GeoIpSettings from "./settings/GeoIp";
-import BackupSettings from "./settings/Backup";
-import { MENU, matches, type MenuItem } from "./menu";
+import { matches, useMenu, type MenuItem } from "./menu";
+
+const Nodes = lazy(() => import("./Nodes"));
+const PingTasks = lazy(() => import("./PingTasks"));
+const Notify = lazy(() => import("./notify"));
+const StatusPages = lazy(() => import("./StatusPages"));
+const AccountPage = lazy(() => import("./Account"));
+const ThemesPage = lazy(() => import("./Themes"));
+const ThemeSettings = lazy(() => import("./ThemeSettings"));
+const ThemeGlobal = lazy(() => import("./settings/ThemeGlobal"));
+const AuditPage = lazy(() => import("./Audit"));
+const AboutPage = lazy(() => import("./About"));
+const SiteSettings = lazy(() => import("./settings/Site"));
+const AgentSettings = lazy(() => import("./settings/Agent"));
+const DatabaseSettings = lazy(() => import("./settings/Database"));
+const GeoIpSettings = lazy(() => import("./settings/GeoIp"));
+const BackupSettings = lazy(() => import("./settings/Backup"));
+const Performance = lazy(() => import("./settings/Performance"));
+const PluginsPage = lazy(() => import("./Plugins"));
+const PluginSettings = lazy(() => import("./PluginSettings"));
+const PluginPage = lazy(() => import("./PluginPage"));
 
 /** Sections whose sub-pages animate on their own when switching between them. */
-const NESTED = ["settings", "notify", "themes"];
+const NESTED = ["settings", "notify", "themes", "plugins"];
 
 export default function AdminLayout() {
   const me = useMe();
@@ -47,7 +54,8 @@ export default function AdminLayout() {
         <Spinner />
       </div>
     );
-  if (!me.data) return <Navigate to="/login" replace />;
+  // Signing in happens right here, so the admin path works without knowing /login.
+  if (!me.data) return <Login />;
   if (setup.data && !setup.data.done) return <Setup info={setup.data} />;
 
 
@@ -63,37 +71,50 @@ export default function AdminLayout() {
         <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              // Sub-pages of a section (e.g. /admin/alerts/ssh) animate on their own.
+              // Sub-pages of a section (e.g. notify/ssh) animate on their own.
               key={loc.pathname.split("/").slice(2, NESTED.includes(loc.pathname.split("/")[2]) ? 4 : 3).join("/")}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: "easeOut" }}
             >
+              {/* Pages loaded on demand show a spinner here, not instead of the whole layout. */}
+              <Suspense
+                fallback={
+                  <div className="flex justify-center py-20">
+                    <Spinner />
+                  </div>
+                }
+              >
               <Routes location={loc}>
                 <Route index element={<Dashboard />} />
                 <Route path="nodes" element={<Nodes />} />
                 <Route path="ping" element={<PingTasks />} />
                 <Route path="status-pages" element={<StatusPages />} />
-                <Route path="ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
-                <Route path="alerts" element={<Navigate to="/admin/notify/rules" replace />} />
-                <Route path="alerts/ssh" element={<Navigate to="/admin/notify/ssh" replace />} />
+                <Route path="ssh" element={<Navigate to={adminPath("notify/ssh")} replace />} />
+                <Route path="alerts" element={<Navigate to={adminPath("notify/rules")} replace />} />
+                <Route path="alerts/ssh" element={<Navigate to={adminPath("notify/ssh")} replace />} />
                 <Route path="notify/*" element={<Notify />} />
                 <Route path="themes" element={<ThemesPage />} />
                 <Route path="appearance" element={<ThemeGlobal />} />
+                <Route path="plugins" element={<PluginsPage />} />
+                <Route path="plugins/:id/settings" element={<PluginSettings />} />
+                <Route path="plugins/:id/page/:index" element={<PluginPage />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />
-                <Route path="settings" element={<Navigate to="/admin/settings/site" replace />} />
+                <Route path="settings" element={<Navigate to={adminPath("settings/site")} replace />} />
                 <Route path="settings/site" element={<SiteSettings />} />
-                <Route path="settings/appearance" element={<Navigate to="/admin/themes/default/settings" replace />} />
+                <Route path="settings/appearance" element={<Navigate to={adminPath("themes/default/settings")} replace />} />
                 <Route path="settings/agent" element={<AgentSettings />} />
                 <Route path="settings/database" element={<DatabaseSettings />} />
+                <Route path="settings/performance" element={<Performance />} />
                 <Route path="settings/geoip" element={<GeoIpSettings />} />
                 <Route path="settings/backup" element={<BackupSettings />} />
                 <Route path="account/*" element={<AccountPage />} />
                 <Route path="audit" element={<AuditPage />} />
                 <Route path="about" element={<AboutPage />} />
-                <Route path="*" element={<Navigate to="/admin" replace />} />
+                <Route path="*" element={<Navigate to={adminPath()} replace />} />
               </Routes>
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </div>
@@ -102,14 +123,36 @@ export default function AdminLayout() {
   );
 }
 
-function SidebarBrand() {
+function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n();
   const site = useSite();
+  const system = useSystem();
+  const s = system.data;
   return (
-    <a href="/" title={t("View site")} className="flex h-14 shrink-0 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
-      <Logo />
-      <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
-    </a>
+    <div className="shrink-0 pb-2">
+      <a href="/" title={t("View site")} className="flex h-12 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
+        <Logo />
+        <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
+      </a>
+      {s && (
+        <div className="flex h-5 items-center gap-2 px-4">
+          <span className="num min-w-0 truncate font-mono text-[10px] text-faint" title={s.build_time || undefined}>
+            {buildLabel(s)}
+          </span>
+          {s.update.has_update && (
+            <Link
+              to={adminPath("about")}
+              onClick={onNavigate}
+              title={t("Version {version} is available", { version: s.update.latest ?? "" })}
+              className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 py-px text-[10px] font-medium text-accent transition-colors hover:bg-accent/25"
+            >
+              <span className="size-1.5 rounded-full bg-accent" />
+              {t("Update")}
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -133,7 +176,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
 /** Two-level navigation; a group opens while one of its pages is shown. */
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const loc = useLocation();
-  const menu = MENU;
+  const menu = useMenu();
   const top = menu.filter((m) => !m.bottom);
   const bottom = menu.filter((m) => m.bottom);
   return (
@@ -175,7 +218,7 @@ function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolea
             />
           )}
           {!nested && <item.icon className="relative size-4" />}
-          <span className="relative truncate">{t(item.label)}</span>
+          <span className="relative truncate">{item.raw ? item.label : t(item.label)}</span>
         </>
       )}
     </NavLink>
@@ -234,9 +277,8 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
   const site = useSite();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
-  const current = MENU
-    .flatMap((m) => m.children ?? [m])
-    .find((m) => matches(m, loc.pathname));
+  const menu = useMenu();
+  const current = menu.flatMap((m) => m.children ?? [m]).find((m) => matches(m, loc.pathname));
   useEffect(() => {
     document.body.style.overflow = open ? "hidden" : "";
     return () => {
@@ -252,7 +294,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
         <a href="/" title={t("View site")} className="shrink-0">
           <Logo className="size-6" />
         </a>
-        <span className="min-w-0 truncate text-sm font-semibold">{current ? t(current.label) : (site.data?.site_name ?? "Vespera")}</span>
+        <span className="min-w-0 truncate text-sm font-semibold">{current ? (current.raw ? current.label : t(current.label)) : (site.data?.site_name ?? "Vespera")}</span>
         <div className="ml-auto flex items-center">
           <ThemeLangButtons />
         </div>
@@ -276,7 +318,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
             >
               <div className="flex items-center pr-2">
                 <div className="min-w-0 flex-1">
-                  <SidebarBrand />
+                  <SidebarBrand onNavigate={() => setOpen(false)} />
                 </div>
                 <IconButton onClick={() => setOpen(false)} title={t("Close")}>
                   <X className="size-4" />

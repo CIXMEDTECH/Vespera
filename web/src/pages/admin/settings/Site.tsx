@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
+import { ADMIN_BASE } from "../../../lib/adminBase";
 import { api } from "../../../lib/api";
+import { useSystem } from "../../../lib/hooks";
 import { useI18n } from "../../../lib/i18n";
 import { dateTime } from "../../../lib/format";
 import { Button, CopyButton, Field, Input, Switch, errorText, useConfirm, useToast } from "../../../components/ui";
@@ -9,8 +11,18 @@ import { Section, SettingsForm } from "./SettingsForm";
 
 export default function SiteSettings() {
   const { t } = useI18n();
+  const system = useSystem();
+  const locked = system.data?.admin_path_locked ?? false;
   return (
-    <SettingsForm title={t("Site")} sub={t("Name, address and who can see the panel.")}>
+    <SettingsForm
+      title={t("Site")}
+      sub={t("Name, address and who can see the panel.")}
+      onSaved={(saved) => {
+        // The admin UI moved: follow it, keeping the page.
+        const base = `/${saved.admin_path}`;
+        if (!locked && ADMIN_BASE && base !== ADMIN_BASE) window.location.assign(`${base}/settings/site`);
+      }}
+    >
       {(d, set) => (
         <>
           <Section title={t("Basic")}>
@@ -27,6 +39,22 @@ export default function SiteSettings() {
             >
               <Input value={d.panel_url} placeholder="https://status.example.com" onChange={(e) => set("panel_url", e.target.value)} />
             </Field>
+          </Section>
+          <Section title={t("Noisy nodes")} sub={t("The dashboard calls out a node that keeps notifying, with a way to mute it.")}>
+            <Field label={t("Notifications to count as noisy")} hint={t("0 turns this off.")}>
+              <Input type="number" min={0} max={10000} value={d.noisy_threshold} onChange={(e) => set("noisy_threshold", Math.max(0, Number(e.target.value)))} />
+            </Field>
+            <Field label={t("Within (minutes)")}>
+              <Input type="number" min={5} max={1440} value={d.noisy_window_min} onChange={(e) => set("noisy_window_min", Number(e.target.value))} />
+            </Field>
+          </Section>
+          <Section title={t("Updates")}>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Switch checked={d.update_check} onChange={(v) => set("update_check", v)} label={t("Check for new panel releases")} />
+              <p className="text-xs text-faint">
+                {t("Asks GitHub once an hour and shows a mark next to the version when a newer release is out. Nothing is installed automatically.")}
+              </p>
+            </div>
           </Section>
           <Section title={t("Access")}>
             <div className="space-y-1.5 sm:col-span-2">
@@ -49,12 +77,38 @@ export default function SiteSettings() {
               </div>
             )}
             {d.private_site && !d.strict_private && <ShareLink base={d.panel_url} />}
+            <Field
+              label={t("Admin path")}
+              hint={
+                locked
+                  ? t("Set by VESPERA_ADMIN_PATH: {path}", { path: system.data?.admin_path ?? "" })
+                  : t("Where this admin UI lives. Once changed, /admin looks like any page that does not exist. If you forget it, run `vespera admin-path --reset` or set VESPERA_ADMIN_PATH. This keeps scanners away; your password still does the protecting.")
+              }
+              className="sm:col-span-2"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-sm text-faint">/</span>
+                <Input
+                  value={d.admin_path}
+                  disabled={locked}
+                  spellCheck={false}
+                  className="max-w-xs font-mono"
+                  onChange={(e) => set("admin_path", e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 48))}
+                />
+              </div>
+            </Field>
           </Section>
           <Section title={t("Visitors")} sub={t("What guests can see, whatever the theme.")}>
             <div className="flex flex-col items-start gap-2.5 sm:col-span-2">
               <Switch checked={d.show_billing} onChange={(v) => set("show_billing", v)} label={t("Show price and expiry to visitors")} />
               <Switch checked={d.show_traffic} onChange={(v) => set("show_traffic", v)} label={t("Show cycle traffic and limits to visitors")} />
               <Switch checked={d.public_show_ip} onChange={(v) => set("public_show_ip", v)} label={t("Show IP addresses to visitors")} />
+              <div className="space-y-1">
+                <Switch checked={d.visitor_info} onChange={(v) => set("visitor_info", v)} label={t("Show visitors their own IP address")} />
+                <p className="text-xs text-faint">
+                  {t("A small badge on the home page with the visitor's address, region and network. The address starts masked and the badge can be folded away. Nothing is stored. The network (ASN) needs the IPinfo database or an online GeoIP service.")}
+                </p>
+              </div>
               <div className="space-y-1">
                 <Switch checked={d.card_ping_test_public} onChange={(v) => set("card_ping_test_public", v)} label={t("Let visitors run latency tests")} />
                 <p className="text-xs text-faint">{t("Admins can always test. Visitors are rate limited and only see task names and results.")}</p>

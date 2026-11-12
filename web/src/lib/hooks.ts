@@ -1,11 +1,27 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, type Me, type PublicNode, type SiteInfo } from "./api";
+import { api, ApiError, type AdminNode, type Me, type PublicNode, type SiteInfo, type SystemInfo } from "./api";
 import { live } from "./live";
 
 export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => api.get<SiteInfo>("/api/public/info"), staleTime: 60_000 });
+}
+
+/** Every node as the admin sees it; `refetchMs` keeps a page that shows their state fresh. */
+export function useAdminNodes(refetchMs?: number) {
+  return useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes"), refetchInterval: refetchMs });
+}
+
+/** This build and its update status; admins only. */
+export function useSystem() {
+  return useQuery({ queryKey: ["system"], queryFn: () => api.get<SystemInfo>("/api/admin/system"), staleTime: 60_000 });
+}
+
+/** `V0.1.0-BETA.8 · BUILD 3F2A1C9`; builds outside a release have no build id. */
+export function buildLabel(s: Pick<SystemInfo, "version" | "git_sha">): string {
+  const build = s.git_sha && s.git_sha !== "unknown" ? ` · BUILD ${s.git_sha}` : "";
+  return `V${s.version}${build}`.toUpperCase();
 }
 
 /** Whether this viewer may run latency tests. */

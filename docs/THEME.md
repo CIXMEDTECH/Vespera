@@ -33,7 +33,10 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 
   | 变量 | 说明 |
   |---|---|
-  | `--accent` | 主题色 |
+  | `--accent`、`--accent-fg` | 主题色，以及主题色上的文字颜色。浅色与深色模式可以分别设置：浅色的写在 `:root:not(.dark)` 上，深色的写在 `:root.dark` 上 |
+  | `--vespera-bg-color` | 页面背景色，同样按模式分别注入 |
+  | `--vespera-accent-light`、`--vespera-accent-dark` | 两个模式的主题色，始终在 `:root` 上。不用 `.dark` 类切换配色的主题读这两个 |
+  | `--vespera-bg-color-light`、`--vespera-bg-color-dark` | 两个模式的背景色，同上 |
   | `--vespera-font` | 字体族 |
   | `--vespera-radius-scale` | 圆角倍数：`0`、`0.5`、`1.5`（默认不注入，即 `1`） |
   | `--vespera-bg-light`、`--vespera-bg-dark` | 背景图，形如 `url("…")` |
@@ -94,6 +97,19 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /api/public/ping-overview` | 延迟总览：`tasks[]`，以及 `nodes[]`（`uuid`、`name`、`region`、`online`、`cells[task_id]`，含 `latest`、24 小时 `avg_ms` 和 `loss`） |
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
+
+### 访客信息
+
+站点设置里打开“向访客显示其自己的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
+
+```json
+{ "ip": "203.0.113.7", "country": "JP", "country_name": "Japan", "region": "Tokyo", "city": "Tokyo", "asn": "AS2497", "org": "IIJ" }
+```
+
+- 查不到的字段是 `null`。离线数据库通常只有国家；`asn` 和 `org` 需要 IPinfo 数据库或在线 GeoIP 服务，`region` 和 `city` 只有在线服务提供。
+- 状态码：功能关闭时 `404`，私有站点的未登录访客 `401`，同一地址请求过于频繁（每分钟 20 次）时 `429`。
+- 响应带 `Cache-Control: private, no-store`。面板不保存访客地址，主题也不应该把它发往别处。
+- 建议像内置界面一样默认打码（如 `203.0.**.**`），由访客自己点开，并允许收起。
 
 ## 实时数据 `/api/ws`
 

@@ -12,7 +12,7 @@ use vespera_proto::{PingKind, PingTask, ProbeOrder, ProbeResult, ServerMsg};
 use crate::alert::AlertEvent;
 use crate::auth::LoginLimiter;
 use crate::db::compact::Retention;
-use crate::db::models::{self, ChannelRow, MaintenanceRow, PingTaskRow, RuleRow, StatusPageRow};
+use crate::db::models::{self, ChannelRow, MaintenanceRow, MuteRow, PingTaskRow, RuleRow, StatusPageRow};
 use crate::db::storage::StorageCfg;
 use crate::db::writer::Writer;
 use crate::db::{Db, MonDb};
@@ -31,8 +31,15 @@ pub struct Settings {
     pub custom_head: String,
     /// Extra HTML injected before `</body>` of the web UI.
     pub custom_body: String,
-    /// Accent color override, `#rrggbb`; empty keeps the built-in palette.
+    /// The single accent of releases before beta.8; moved into the two below on load.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub accent_color: String,
+    /// Accent color overrides for light and dark mode, `#rrggbb`; empty keeps the theme's own.
+    pub accent_light: String,
+    pub accent_dark: String,
+    /// Page background overrides for light and dark mode, `#rrggbb`; empty keeps the theme's own.
+    pub bg_color_light: String,
+    pub bg_color_dark: String,
     /// Color scheme for visitors without a saved choice: `auto`, `light` or `dark`.
     pub color_mode: String,
     /// Background image URLs for light and dark mode; empty for none.
@@ -57,6 +64,8 @@ pub struct Settings {
     pub show_billing: bool,
     /// Show cycle traffic and limits to guests.
     pub show_traffic: bool,
+    /// Show visitors their own IP address and where it is from, on the home page.
+    pub visitor_info: bool,
     /// Home page layout when the visitor has no saved preference: `cards` or `table`.
     pub default_view: String,
     /// Look up countries for node and SSH source IPs.
@@ -89,6 +98,14 @@ pub struct Settings {
     pub agent_auto_update: bool,
     /// `beta` (includes pre-releases) or `stable`.
     pub agent_channel: String,
+    /// First path segment of the admin UI.
+    pub admin_path: String,
+    /// A node with this many notifications within the window below is called out on the
+    /// dashboard. 0: never.
+    pub noisy_threshold: u32,
+    pub noisy_window_min: u32,
+    /// Ask GitHub once an hour whether a newer panel release is out.
+    pub update_check: bool,
     /// Short name of the public theme; `default` is the built-in UI.
     pub active_theme: String,
     /// Sessions end after this many hours without activity.
@@ -109,6 +126,10 @@ impl Default for Settings {
             custom_head: String::new(),
             custom_body: String::new(),
             accent_color: String::new(),
+            accent_light: String::new(),
+            accent_dark: String::new(),
+            bg_color_light: String::new(),
+            bg_color_dark: String::new(),
             color_mode: "auto".into(),
             bg_light: String::new(),
             bg_dark: String::new(),
@@ -121,6 +142,7 @@ impl Default for Settings {
             public_show_ip: false,
             show_billing: true,
             show_traffic: true,
+            visitor_info: false,
             default_view: "cards".into(),
             geoip_enabled: true,
             geoip_provider: "dbip".into(),
@@ -138,6 +160,10 @@ impl Default for Settings {
             card_spark: "cpu".into(),
             agent_auto_update: true,
             agent_channel: "beta".into(),
+            admin_path: DEFAULT_ADMIN_PATH.into(),
+            noisy_threshold: 10,
+            noisy_window_min: 60,
+            update_check: true,
             active_theme: "default".into(),
             session_ttl_hours: DEFAULT_SESSION_TTL_HOURS,
             session_max: 0,
@@ -151,6 +177,15 @@ impl Settings {
         self.session_ttl_hours * 3600
     }
 
+    /// Before beta.8 one accent served both modes.
+    pub fn split_accent(&mut self) {
+        let old = std::mem::take(&mut self.accent_color);
+        if !old.is_empty() && self.accent_light.is_empty() && self.accent_dark.is_empty() {
+            self.accent_light = old.clone();
+            self.accent_dark = old;
+        }
+    }
+
     /// What a guest of a strictly private panel may learn: nothing about this site.
     pub fn neutral() -> Self {
         Self { private_site: true, strict_private: true, ..Self::default() }
@@ -158,6 +193,7 @@ impl Settings {
 }
 
 const SETTINGS_KEY: &str = "settings";
+pub const DEFAULT_ADMIN_PATH: &str = "admin";
 pub const DEFAULT_SESSION_TTL_HOURS: i64 = 30 * 24;
 
 /// The node asked for a one-off test and where its answer goes.
@@ -212,8 +248,37 @@ impl Settings {
     }
 }
 
+/// The last result of an expensive query, reused for a short while.
+pub struct Cached<K, T>(Mutex<Option<(K, i64, Arc<T>)>>);
+
+impl<K, T> Default for Cached<K, T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<K: PartialEq, T> Cached<K, T> {
+    /// The value stored for `key` less than `ttl` seconds ago.
+    pub fn get(&self, key: &K, ttl: i64) -> Option<Arc<T>> {
+        let slot = self.0.lock();
+        let (k, at, v) = slot.as_ref()?;
+        (k == key && crate::db::now() - at < ttl).then(|| v.clone())
+    }
+
+    pub fn put(&self, key: K, value: T) -> Arc<T> {
+        let value = Arc::new(value);
+        *self.0.lock() = Some((key, crate::db::now(), value.clone()));
+        value
+    }
+}
+
+/// How long the aggregates behind the latency overview and the dashboard are reused.
+pub const AGGREGATE_CACHE_SECS: i64 = 30;
+
 pub struct AppState {
     pub data_dir: std::path::PathBuf,
+    /// `VESPERA_ADMIN_PATH`: wins over the setting, so a forgotten path can be recovered.
+    pub admin_path_override: Option<String>,
     /// Users, nodes, rules, settings: always the local SQLite store.
     pub meta: Db,
     /// Metrics, pings, traffic and SSH history; see [`AppState::mon`].
@@ -241,17 +306,48 @@ pub struct AppState {
     pub ping_gate: crate::ping_gate::PingGate,
     pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
+    /// Keeps one address from hammering `/api/public/visitor`.
+    pub visitor_gate: crate::rate::IpLimiter,
+    /// Nodes whose notifications are muted, by node id.
+    pub mutes: RwLock<Arc<HashMap<i64, MuteRow>>>,
     /// Rendered public status pages by slug: (when, body).
     pub status_cache: Mutex<HashMap<String, (i64, Arc<serde_json::Value>)>>,
+    /// Day aggregates of the latency overview, by resolution.
+    pub ping_overview_cache: Cached<i64, crate::api::public::PingDayRows>,
+    /// Day aggregates of the admin dashboard, by resolution.
+    pub dashboard_cache: Cached<i64, crate::api::dashboard::DayRows>,
     /// Since when node outages are recorded (unix seconds).
     pub uptime_since: i64,
     pub started_at: i64,
     pub release: crate::agent_release::Releases,
     pub geoip: crate::geoip::GeoIp,
     pub themes: crate::themes::Themes,
+    pub plugins: crate::plugin::Plugins,
 }
 
 pub type St = Arc<AppState>;
+
+/// Kinds a mute only covers when it names them: nobody should lose these by accident.
+pub const SECURITY_KINDS: &[&str] = &["ssh_login", "ssh_bruteforce"];
+
+/// The rule kind a notification belongs to: recoveries count as what they recover from.
+pub fn base_kind(event: &str) -> &str {
+    match event {
+        "online" => "offline",
+        e => e.strip_suffix("_recover").unwrap_or(e),
+    }
+}
+
+/// Whether a mute holds back notifications of `kind` at `t`. Without a list of kinds
+/// it covers everything but the security ones.
+pub fn mute_covers(m: &MuteRow, kind: &str, t: i64) -> bool {
+    if m.until_ts.is_some_and(|u| u <= t) {
+        return false;
+    }
+    let kind = base_kind(kind);
+    let kinds = m.kinds();
+    if kinds.is_empty() { !SECURITY_KINDS.contains(&kind) } else { kinds.iter().any(|k| k == kind) }
+}
 
 impl AppState {
     pub async fn load_settings(db: &Db) -> Result<Settings> {
@@ -259,7 +355,26 @@ impl AppState {
         let mut s: Settings = all.get(SETTINGS_KEY).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
         // Also maps the retention settings of older releases.
         s.retention = std::mem::take(&mut s.retention).normalized();
+        s.split_accent();
         Ok(s)
+    }
+
+    /// Write settings straight to the store, for commands that run without the server.
+    pub async fn store_settings(db: &Db, s: &Settings) -> Result<()> {
+        models::setting_set(&db.pool, SETTINGS_KEY, &serde_json::to_string(s)?).await
+    }
+
+    /// First path segment of the admin UI, without slashes.
+    pub fn admin_path(&self) -> String {
+        if let Some(p) = &self.admin_path_override {
+            return p.clone();
+        }
+        let s = self.settings();
+        if crate::api::status::valid_admin_path(&s.admin_path) {
+            s.admin_path.clone()
+        } else {
+            DEFAULT_ADMIN_PATH.into()
+        }
     }
 
     /// The current monitoring store.
@@ -319,6 +434,17 @@ impl AppState {
         Ok(())
     }
 
+    pub async fn reload_mutes(&self) -> Result<()> {
+        let rows = models::mutes_all(&self.meta.pool).await?;
+        *self.mutes.write() = Arc::new(rows.into_iter().map(|m| (m.node_id, m)).collect());
+        Ok(())
+    }
+
+    /// Whether notifications of `kind` about `node_id` are muted at `t`.
+    pub fn is_muted(&self, node_id: i64, kind: &str, t: i64) -> bool {
+        self.mutes.read().get(&node_id).is_some_and(|m| mute_covers(m, kind, t))
+    }
+
     /// Whether alerts about `node_id` are silenced at `t`.
     pub fn in_maintenance(&self, node_id: i64, t: i64) -> bool {
         self.maintenance.read().iter().any(|m| m.covers(node_id, t))
@@ -363,5 +489,30 @@ impl AppState {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mute(until_ts: Option<i64>, kinds: &str) -> MuteRow {
+        MuteRow { node_id: 1, until_ts, kinds: kinds.into(), reason: String::new(), created_at: 0 }
+    }
+
+    #[test]
+    fn mutes_cover_what_they_name() {
+        let all = mute(None, "[]");
+        assert!(mute_covers(&all, "offline", 100));
+        assert!(mute_covers(&all, "online", 100), "recoveries follow their alert");
+        assert!(mute_covers(&all, "load_recover", 100));
+        assert!(!mute_covers(&all, "ssh_login", 100), "security alerts need naming");
+        assert!(!mute_covers(&all, "ssh_bruteforce", 100));
+
+        let some = mute(Some(200), r#"["load","ssh_login"]"#);
+        assert!(mute_covers(&some, "load", 100));
+        assert!(mute_covers(&some, "ssh_login", 100));
+        assert!(!mute_covers(&some, "offline", 100));
+        assert!(!mute_covers(&some, "load", 200), "over once the time is up");
     }
 }

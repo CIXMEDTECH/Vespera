@@ -13,7 +13,7 @@ use crate::db::models::Node;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
 use crate::hub::Live;
-use crate::state::{Settings, St};
+use crate::state::{AGGREGATE_CACHE_SECS, Settings, St};
 
 pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
     let real = st.settings();
@@ -40,6 +40,7 @@ pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
         "card_ping_test_public": s.card_ping_test_public,
         "card_metrics": s.card_metrics,
         "card_spark": s.card_spark,
+        "visitor_info": s.visitor_info && !hidden,
         "theme": s.active_theme,
         "color_mode": s.color_mode,
         "bg_light": s.bg_light,
@@ -48,6 +49,29 @@ pub async fn info(State(st): State<St>, headers: HeaderMap) -> Json<Value> {
         "bg_overlay": s.bg_overlay,
         "history_days": s.retention.metrics_days(),
     }))
+}
+
+/// The caller's own address and where it is from, for the badge on the home page.
+/// Nothing is stored. Off unless the admin turns it on.
+pub async fn visitor(
+    State(st): State<St>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    if !st.settings().visitor_info {
+        return Err(ApiError::not_found());
+    }
+    viewer(&st, &headers, &ip).await?;
+    if !st.visitor_gate.allow(&ip, std::time::Instant::now()) {
+        return Err(ApiError::new(axum::http::StatusCode::TOO_MANY_REQUESTS, "slow down"));
+    }
+    let g = st.geoip.visitor(&ip).unwrap_or_default();
+    let body = json!({
+        "ip": ip, "country": g.country, "country_name": g.country_name, "region": g.region, "city": g.city,
+        "asn": g.asn, "org": g.org,
+    });
+    Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response())
 }
 
 /// What a request may see of the public API.
@@ -498,6 +522,9 @@ pub struct OverviewNode {
     cells: BTreeMap<i64, OverviewCell>,
 }
 
+/// (node, task) -> (average µs, replies, probes) over the last day.
+pub type PingDayRows = HashMap<(i64, i64), (Option<f64>, i64, i64)>;
+
 #[derive(Serialize)]
 pub struct PingOverview {
     tasks: Vec<PingTaskInfo>,
@@ -524,10 +551,16 @@ pub async fn ping_overview(
          FROM ping_records WHERE ts >= $1 GROUP BY node_id, task_id"
             .to_string()
     };
-    let rows: Vec<(i64, i64, Option<f64>, i64, i64)> =
-        sqlx::query_as(&sql).bind(now() - back).fetch_all(&st.mon().pool).await?;
-    let stats: HashMap<(i64, i64), (Option<f64>, i64, i64)> =
-        rows.into_iter().map(|(n, t, avg, ok, total)| ((n, t), (avg, ok, total))).collect();
+    // The scan covers every node, so guests share one result for a while.
+    let stats = match st.ping_overview_cache.get(&res, AGGREGATE_CACHE_SECS) {
+        Some(s) => s,
+        None => {
+            let rows: Vec<(i64, i64, Option<f64>, i64, i64)> =
+                sqlx::query_as(&sql).bind(now() - back).fetch_all(&st.mon().pool).await?;
+            let stats = rows.into_iter().map(|(n, t, avg, ok, total)| ((n, t), (avg, ok, total))).collect();
+            st.ping_overview_cache.put(res, stats)
+        }
+    };
 
     let all = st.ping_tasks.read().clone();
     let mut nodes: Vec<(i64, OverviewNode)> = st.hub.with(|m| {

@@ -336,6 +336,18 @@ pub async fn session_get(pool: &AnyPool, token_hash: &str) -> Result<Option<Sess
         .await?)
 }
 
+/// The user behind a live session: (user id, username, session last seen).
+pub async fn session_user(pool: &AnyPool, token_hash: &str) -> Result<Option<(i64, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT u.id, u.username, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash=$1 AND s.expires_at > $2",
+    )
+    .bind(token_hash)
+    .bind(now())
+    .fetch_optional(pool)
+    .await?)
+}
+
 pub async fn session_touch(pool: &AnyPool, token_hash: &str, ip: &str, expires_at: i64) -> Result<()> {
     sqlx::query("UPDATE sessions SET last_seen=$1, ip=$2, expires_at=$3 WHERE token_hash=$4")
         .bind(now())
@@ -875,7 +887,7 @@ pub async fn channel_delete(pool: &AnyPool, id: i64) -> Result<bool> {
     Ok(sqlx::query("DELETE FROM notify_channels WHERE id=$1").bind(id).execute(pool).await?.rows_affected() > 0)
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, Default, FromRow)]
 pub struct RuleRow {
     pub id: i64,
     pub name: String,
@@ -977,6 +989,259 @@ pub async fn audit_list(pool: &AnyPool, limit: i64) -> Result<Vec<AuditRow>> {
         .bind(limit)
         .fetch_all(pool)
         .await?)
+}
+
+// ---------------------------------------------------------------------------
+// notification history and muted nodes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct AlertEventRow {
+    pub id: i64,
+    pub ts: i64,
+    pub kind: String,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+    pub muted: i64,
+    pub error: String,
+}
+
+/// One notification, sent or muted.
+pub struct AlertEventNew<'a> {
+    pub kind: &'a str,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub muted: bool,
+    pub error: &'a str,
+}
+
+pub async fn alert_event_insert(pool: &AnyPool, e: &AlertEventNew<'_>) {
+    let r = sqlx::query(
+        "INSERT INTO alert_events (ts, kind, rule_id, node_id, title, body, muted, error) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+    .bind(now())
+    .bind(e.kind)
+    .bind(e.rule_id)
+    .bind(e.node_id)
+    .bind(e.title)
+    .bind(e.body)
+    .bind(e.muted as i64)
+    .bind(e.error)
+    .execute(pool)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("notification history write failed: {e}");
+    }
+}
+
+pub async fn alert_events_recent(pool: &AnyPool, node_id: Option<i64>, limit: i64) -> Result<Vec<AlertEventRow>> {
+    Ok(match node_id {
+        Some(n) => {
+            sqlx::query_as("SELECT * FROM alert_events WHERE node_id=$1 ORDER BY id DESC LIMIT $2")
+                .bind(n)
+                .bind(limit)
+                .fetch_all(pool)
+                .await?
+        }
+        None => {
+            sqlx::query_as("SELECT * FROM alert_events ORDER BY id DESC LIMIT $1").bind(limit).fetch_all(pool).await?
+        }
+    })
+}
+
+/// Nodes with at least `threshold` delivered notifications since `since`: (node, count, latest).
+pub async fn alert_events_noisy(pool: &AnyPool, since: i64, threshold: i64) -> Result<Vec<(i64, i64, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT node_id, CAST(COUNT(*) AS BIGINT), CAST(MAX(ts) AS BIGINT) FROM alert_events \
+         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id HAVING COUNT(*) >= $2 \
+         ORDER BY COUNT(*) DESC",
+    )
+    .bind(since)
+    .bind(threshold)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Delivered notifications since `since` per node and kind: (node, kind, count).
+pub async fn alert_events_by_kind(pool: &AnyPool, since: i64) -> Result<Vec<(i64, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT node_id, kind, CAST(COUNT(*) AS BIGINT) FROM alert_events \
+         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id, kind",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct MuteRow {
+    pub node_id: i64,
+    /// `None`: until it is lifted by hand.
+    pub until_ts: Option<i64>,
+    pub kinds: String,
+    pub reason: String,
+    pub created_at: i64,
+}
+
+impl MuteRow {
+    pub fn kinds(&self) -> Vec<String> {
+        serde_json::from_str(&self.kinds).unwrap_or_default()
+    }
+}
+
+pub async fn mutes_all(pool: &AnyPool) -> Result<Vec<MuteRow>> {
+    Ok(sqlx::query_as("SELECT * FROM node_mutes WHERE until_ts IS NULL OR until_ts > $1")
+        .bind(now())
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn mute_set(
+    pool: &AnyPool,
+    node_id: i64,
+    until_ts: Option<i64>,
+    kinds: &[String],
+    reason: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO node_mutes (node_id, until_ts, kinds, reason, created_at) VALUES ($1,$2,$3,$4,$5) \
+         ON CONFLICT (node_id) DO UPDATE SET until_ts=excluded.until_ts, kinds=excluded.kinds, \
+         reason=excluded.reason, created_at=excluded.created_at",
+    )
+    .bind(node_id)
+    .bind(until_ts)
+    .bind(serde_json::to_string(kinds)?)
+    .bind(reason)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn mute_delete(pool: &AnyPool, node_id: i64) -> Result<bool> {
+    Ok(sqlx::query("DELETE FROM node_mutes WHERE node_id=$1").bind(node_id).execute(pool).await?.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
+// plugins
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PluginRow {
+    pub id: String,
+    pub version: String,
+    pub enabled: i64,
+    pub builtin: i64,
+    /// Hash of the permissions the admin agreed to; see `plugin::Manifest::approval_hash`.
+    pub approved_hash: String,
+    pub config: String,
+    pub last_error: String,
+    pub installed_at: i64,
+    pub updated_at: i64,
+}
+
+pub async fn plugins_all(pool: &AnyPool) -> Result<Vec<PluginRow>> {
+    Ok(sqlx::query_as("SELECT * FROM plugins ORDER BY builtin DESC, id").fetch_all(pool).await?)
+}
+
+pub async fn plugin_get(pool: &AnyPool, id: &str) -> Result<Option<PluginRow>> {
+    Ok(sqlx::query_as("SELECT * FROM plugins WHERE id=$1").bind(id).fetch_optional(pool).await?)
+}
+
+/// Record an installed version; an existing row keeps its state and configuration.
+pub async fn plugin_upsert(pool: &AnyPool, id: &str, version: &str, builtin: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO plugins (id, version, builtin, installed_at, updated_at) VALUES ($1,$2,$3,$4,$4) \
+         ON CONFLICT (id) DO UPDATE SET version=excluded.version, builtin=excluded.builtin, updated_at=excluded.updated_at",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(builtin as i64)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn plugin_set_state(
+    pool: &AnyPool,
+    id: &str,
+    enabled: bool,
+    approved_hash: &str,
+    last_error: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE plugins SET enabled=$1, approved_hash=$2, last_error=$3, updated_at=$4 WHERE id=$5")
+        .bind(enabled as i64)
+        .bind(approved_hash)
+        .bind(last_error)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn plugin_set_config(pool: &AnyPool, id: &str, config: &str) -> Result<()> {
+    sqlx::query("UPDATE plugins SET config=$1, updated_at=$2 WHERE id=$3")
+        .bind(config)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Forget a plugin and everything it stored.
+pub async fn plugin_delete(pool: &AnyPool, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM plugin_kv WHERE plugin=$1").bind(id).execute(pool).await?;
+    sqlx::query("DELETE FROM plugins WHERE id=$1").bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_get(pool: &AnyPool, plugin: &str, key: &str) -> Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM plugin_kv WHERE plugin=$1 AND key=$2")
+        .bind(plugin)
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|r| r.0))
+}
+
+pub async fn plugin_kv_set(pool: &AnyPool, plugin: &str, key: &str, value: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO plugin_kv (plugin, key, value, updated_at) VALUES ($1,$2,$3,$4) \
+         ON CONFLICT (plugin, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+    )
+    .bind(plugin)
+    .bind(key)
+    .bind(value)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_delete(pool: &AnyPool, plugin: &str, key: &str) -> Result<()> {
+    sqlx::query("DELETE FROM plugin_kv WHERE plugin=$1 AND key=$2").bind(plugin).bind(key).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn plugin_kv_keys(pool: &AnyPool, plugin: &str) -> Result<Vec<String>> {
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT key FROM plugin_kv WHERE plugin=$1 ORDER BY key").bind(plugin).fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+pub async fn plugin_kv_count(pool: &AnyPool, plugin: &str) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as("SELECT CAST(COUNT(*) AS BIGINT) FROM plugin_kv WHERE plugin=$1")
+        .bind(plugin)
+        .fetch_one(pool)
+        .await?;
+    Ok(n)
 }
 
 // ---------------------------------------------------------------------------

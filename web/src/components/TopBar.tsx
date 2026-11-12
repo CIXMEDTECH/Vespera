@@ -159,13 +159,14 @@ export function TopBar() {
             </Link>
             <ThemeLangButtons />
             {me.data ? (
-              <Link
-                to="/admin"
+              // A full page load: only pages under the admin path are told where it is.
+              <a
+                href={me.data.admin_path}
                 className="topbar-btn ml-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-xs font-medium hover:bg-panel-2"
               >
                 <LayoutDashboard className="size-3.5" />
                 {t("Admin")}
-              </Link>
+              </a>
             ) : (
               <Link
                 to="/login"

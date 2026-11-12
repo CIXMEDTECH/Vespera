@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{Local, TimeZone};
 use futures_util::future::{join, join_all};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -25,7 +25,10 @@ pub enum AlertEvent {
 }
 
 pub const KINDS: &[&str] =
-    &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login", "traffic_report"];
+    &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
+
+/// Kinds whose notifications are about one node, and so can be muted with it.
+pub const NODE_KINDS: &[&str] = &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce"];
 
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
@@ -121,8 +124,6 @@ struct Engine {
     fails: HashMap<i64, VecDeque<FailWindow>>,
     /// Failed admin logins per source IP (timestamps).
     login_fails: HashMap<String, VecDeque<i64>>,
-    /// `report_marker:{rule}:{kind}` -> first day of the last reported period.
-    report_markers: Option<HashMap<String, String>>,
     started: i64,
     primed: bool,
     /// Nodes with an outage on record that has not ended, and whether it is planned.
@@ -139,14 +140,12 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
             offline_notified: HashSet::new(),
             fails: HashMap::new(),
             login_fails: HashMap::new(),
-            report_markers: None,
             started: now(),
             primed: false,
             outages: outages.into_iter().collect(),
         };
         let mut fast = tokio::time::interval(Duration::from_secs(10));
         let mut slow = tokio::time::interval(Duration::from_secs(300));
-        let mut minute = tokio::time::interval(Duration::from_secs(60));
         loop {
             tokio::select! {
                 ev = rx.recv() => {
@@ -167,7 +166,6 @@ pub fn spawn(st: St, mut rx: mpsc::Receiver<AlertEvent>) {
                     e.tick_outages().await;
                 }
                 _ = slow.tick() => e.tick_slow().await,
-                _ = minute.tick() => e.tick_reports().await,
             }
         }
     });
@@ -256,87 +254,17 @@ fn default_template(kind: &str) -> (&'static str, &'static str) {
             "🚫 后台登录失败",
             "来源 {ip}{location} 在 10 分钟内登录失败 {count} 次\n最近尝试的用户名：{user}\n时间：{time}",
         ),
-        "traffic_report" => {
-            ("📊 流量{period_name} {period}", "{lines}\n\n合计：↑ {total_tx}  ↓ {total_rx}  共 {total}")
-        }
         _ => ("{node}", "{time}"),
     }
 }
 
-/// Period covered by a traffic report sent on `today`: (first day, last day, label).
-/// Weekly reports go out on `weekday` (1 = Monday … 7 = Sunday) and monthly ones on the 1st.
-pub fn report_period(kind: &str, today: NaiveDate, weekday: u32) -> Option<(NaiveDate, NaiveDate, String)> {
-    match kind {
-        "weekly" if today.weekday().number_from_monday() != weekday.clamp(1, 7) => None,
-        "monthly" if today.day() != 1 => None,
-        _ => last_period(kind, today),
-    }
-}
-
-/// The most recent complete period before `today`, whatever the day: yesterday,
-/// the 7 days up to yesterday, or the previous calendar month.
-pub fn last_period(kind: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String)> {
-    let yesterday = today.pred_opt()?;
-    match kind {
-        "daily" => Some((yesterday, yesterday, yesterday.format("%Y-%m-%d").to_string())),
-        "weekly" => {
-            let from = today - chrono::Duration::days(7);
-            Some((from, yesterday, format!("{} ~ {}", from.format("%Y-%m-%d"), yesterday.format("%Y-%m-%d"))))
-        }
-        "monthly" => {
-            let to = today.with_day(1)?.pred_opt()?;
-            let from = to.with_day(1)?;
-            Some((from, to, from.format("%Y-%m").to_string()))
-        }
-        _ => None,
-    }
-}
-
-pub fn report_name(kind: &str) -> &'static str {
-    match kind {
-        "weekly" => "周报",
-        "monthly" => "月报",
-        _ => "日报",
-    }
-}
-
-/// Variables and webhook data of a traffic report over `from..=to` for the rule's nodes.
-pub async fn report_vars(
-    st: &St,
-    row: &RuleRow,
-    kind: &str,
-    (from, to, label): (NaiveDate, NaiveDate, String),
-) -> anyhow::Result<(Vec<(&'static str, String)>, Value)> {
-    let rule = Rule::parse(row);
-    let sums = models::traffic_between(&st.mon().pool, traffic::date_key(from), traffic::date_key(to)).await?;
-    let rows: Vec<(String, i64, i64)> = st.hub.with(|m| {
-        m.iter()
-            .filter(|(id, _)| models::node_selected(row.all_nodes != 0, &rule.node_ids, **id))
-            .map(|(id, l)| {
-                let (rx, tx) = sums.get(id).copied().unwrap_or((0, 0));
-                (l.node.name.clone(), rx, tx)
-            })
-            .collect()
-    });
-    let nodes = rows.len();
-    let (lines, rx, tx) = report_lines(rows);
-    Ok((
-        vec![
-            ("period_name", report_name(kind).to_string()),
-            ("period", label.clone()),
-            ("lines", lines),
-            ("nodes", nodes.to_string()),
-            ("total_rx", fmt_bytes(rx)),
-            ("total_tx", fmt_bytes(tx)),
-            ("total", fmt_bytes(rx + tx)),
-        ],
-        json!({"kind": kind, "period": label, "rx": rx, "tx": tx}),
-    ))
-}
-
 /// A rendered notification ready to deliver.
 pub struct Composed {
+    /// Sent by a plugin: other plugins are not told, so two of them cannot feed each other.
+    pub from_plugin: bool,
     pub event: String,
+    pub rule_id: Option<i64>,
+    pub node_id: Option<i64>,
     pub title: String,
     pub body: String,
     pub data: Value,
@@ -366,7 +294,7 @@ fn compose(
         data["node"] = json!(node);
         data["node_id"] = json!(id);
     }
-    Composed { event: tpl_kind.to_string(), title, body, data }
+    Composed { from_plugin: false, event: tpl_kind.to_string(), rule_id: Some(rule.row.id), node_id, title, body, data }
 }
 
 /// Other nodes asked about an offline one.
@@ -425,52 +353,45 @@ fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
         .collect()
 }
 
-/// Log the notification and send it to every channel; returns the first error.
-async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
-    models::audit(&st.meta.pool, "alert", &format!("{} | {}", c.title, c.body.replace('\n', " / ")), "").await;
+/// Record the notification and send it to every channel at once, unless its node is
+/// muted; returns the first error.
+pub async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
+    let muted = c.node_id.is_some_and(|id| st.is_muted(id, &c.event, now()));
+    let line = format!("{} | {}", c.title, c.body.replace('\n', " / "));
+    models::audit(&st.meta.pool, "alert", &if muted { format!("[muted] {line}") } else { line }, "").await;
     let mut first_err = None;
-    for ch in channels {
+    if !muted {
         let n = Notification { event: &c.event, title: &c.title, body: &c.body, data: &c.data };
-        if let Err(e) = notify::send(&st.http, &ch, &n).await {
-            tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
-            first_err.get_or_insert(anyhow::anyhow!("{}: {e:#}", ch.name));
+        let sent = join_all(channels.iter().map(|ch| notify::send(&st.http, ch, &n))).await;
+        for (ch, r) in channels.iter().zip(sent) {
+            if let Err(e) = r {
+                tracing::warn!(channel = %ch.name, "notification failed: {e:#}");
+                first_err.get_or_insert(anyhow::anyhow!("{}: {e:#}", ch.name));
+            }
         }
+    }
+    let error = first_err.as_ref().map(|e| format!("{e:#}")).unwrap_or_default();
+    let event = models::AlertEventNew {
+        kind: &c.event,
+        rule_id: c.rule_id,
+        node_id: c.node_id,
+        title: &c.title,
+        body: &c.body,
+        muted,
+        error: &error,
+    };
+    models::alert_event_insert(&st.meta.pool, &event).await;
+    // Plugins hear of every notification but their own.
+    if !c.from_plugin {
+        let kind = crate::state::base_kind(&c.event);
+        let security = matches!(kind, "ssh_login" | "ssh_bruteforce" | "admin_login");
+        let payload = json!({
+            "kind": c.event, "rule_id": c.rule_id, "node_id": c.node_id, "title": c.title, "body": c.body,
+            "data": c.data, "muted": muted,
+        });
+        st.plugins.emit("alert", payload, security);
     }
     first_err.map_or(Ok(()), Err)
-}
-
-/// Build the latest complete traffic report of a rule; send it unless previewing.
-pub async fn send_report(st: &St, row: &RuleRow, kind: &str, preview: bool) -> anyhow::Result<(String, String)> {
-    let period = last_period(kind, Local::now().date_naive()).ok_or_else(|| anyhow::anyhow!("unknown report kind"))?;
-    let (vars, data) = report_vars(st, row, kind, period).await?;
-    let rule = Rule::parse(row);
-    let c = compose(st, &rule, "traffic_report", None, vars, data);
-    if !preview {
-        let channels = channels_for(st, row);
-        if channels.is_empty() {
-            anyhow::bail!("no enabled channel");
-        }
-        deliver(st, channels, &c).await?;
-    }
-    Ok((c.title, c.body))
-}
-
-/// Report lines (largest first, at most 30) and totals (rx, tx).
-pub fn report_lines(mut rows: Vec<(String, i64, i64)>) -> (String, i64, i64) {
-    rows.sort_by_key(|(name, rx, tx)| (std::cmp::Reverse(rx + tx), name.clone()));
-    let (rx, tx) = rows.iter().fold((0, 0), |(a, b), (_, r, t)| (a + r, b + t));
-    let mut lines: Vec<String> = rows
-        .iter()
-        .take(30)
-        .map(|(name, r, t)| format!("{name}：↑ {}  ↓ {}  共 {}", fmt_bytes(*t), fmt_bytes(*r), fmt_bytes(r + t)))
-        .collect();
-    if rows.len() > 30 {
-        lines.push(format!("……其余 {} 台", rows.len() - 30));
-    }
-    if lines.is_empty() {
-        lines.push("（无数据）".into());
-    }
-    (lines.join("\n"), rx, tx)
 }
 
 impl Engine {
@@ -528,7 +449,36 @@ impl Engine {
         true
     }
 
+    /// Pass what happened on to the plugins that listen for it.
+    fn tell_plugins(&self, ev: &AlertEvent) {
+        let node = |id: &i64| json!({"node_id": id, "node": self.st.hub.node(*id).map(|n| n.name)});
+        let (name, payload, security) = match ev {
+            AlertEvent::Online(id) => ("node.online", node(id), false),
+            AlertEvent::Offline(id) => ("node.offline", node(id), false),
+            AlertEvent::SshLogin(id, e) => {
+                let mut p = node(id);
+                p["user"] = json!(e.user);
+                p["ip"] = json!(e.ip);
+                p["method"] = json!(e.method);
+                p["ts"] = json!(e.ts);
+                ("ssh.login", p, true)
+            }
+            AlertEvent::SshFail(id, s) => {
+                let mut p = node(id);
+                p["count"] = json!(s.count);
+                p["window_secs"] = json!(s.window_secs);
+                p["top_ips"] = json!(s.top_ips);
+                ("ssh.failures", p, true)
+            }
+            AlertEvent::AdminLogin { username, ip, ok, .. } => {
+                ("admin.login", json!({"username": username, "ip": ip, "ok": ok}), true)
+            }
+        };
+        self.st.plugins.emit(name, payload, security);
+    }
+
     fn on_event(&mut self, ev: AlertEvent) {
+        self.tell_plugins(&ev);
         let rules = self.rules();
         let t = now();
         match ev {
@@ -671,49 +621,6 @@ impl Engine {
     }
 
     /// Daily / weekly / monthly traffic reports at the configured local hour.
-    async fn tick_reports(&mut self) {
-        let rules = self.rules();
-        if !rules.iter().any(|r| r.kind == "traffic_report" && r.enabled != 0) {
-            return;
-        }
-        if self.report_markers.is_none() {
-            let all = models::settings_all(&self.st.meta.pool).await.unwrap_or_default();
-            self.report_markers = Some(all.into_iter().filter(|(k, _)| k.starts_with("report_marker:")).collect());
-        }
-        let local = Local::now();
-        let today = local.date_naive();
-        for row in rules.iter().filter(|r| r.kind == "traffic_report" && r.enabled != 0) {
-            let rule = Rule::parse(row);
-            if (local.hour() as i64) < rule.i64("hour", 9).clamp(0, 23) {
-                continue;
-            }
-            for (kind, default) in [("daily", true), ("weekly", false), ("monthly", true)] {
-                if !rule.bool(kind, default) {
-                    continue;
-                }
-                let weekday = rule.i64("weekday", 1).clamp(1, 7) as u32;
-                let Some(period) = report_period(kind, today, weekday) else { continue };
-                let key = format!("report_marker:{}:{kind}", row.id);
-                let marker = period.0.format("%Y%m%d").to_string();
-                if self.report_markers.as_ref().and_then(|m| m.get(&key)) == Some(&marker) {
-                    continue;
-                }
-                let (vars, data) = match report_vars(&self.st, row, kind, period).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        tracing::warn!("traffic report query failed: {e:#}");
-                        continue;
-                    }
-                };
-                self.fire(&rule, "traffic_report", None, vars, data);
-                if let Err(e) = models::setting_set(&self.st.meta.pool, &key, &marker).await {
-                    tracing::warn!("cannot persist report marker: {e:#}");
-                }
-                self.report_markers.get_or_insert_default().insert(key, marker);
-            }
-        }
-    }
-
     fn tick_fast(&mut self) {
         let t = now();
         let rules = self.rules();
@@ -1145,28 +1052,6 @@ mod tests {
     }
 
     #[test]
-    fn periods() {
-        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
-        // 2026-10-19 is a Monday.
-        assert_eq!(report_period("daily", d(2026, 10, 19), 1).unwrap().2, "2026-10-18");
-        let (from, to, _) = report_period("weekly", d(2026, 10, 19), 1).unwrap();
-        assert_eq!((from, to), (d(2026, 10, 12), d(2026, 10, 18)));
-        assert!(report_period("weekly", d(2026, 10, 20), 1).is_none());
-        // Weekly on Fridays.
-        let (from, to, _) = report_period("weekly", d(2026, 10, 23), 5).unwrap();
-        assert_eq!((from, to), (d(2026, 10, 16), d(2026, 10, 22)));
-        let (from, to, label) = report_period("monthly", d(2026, 3, 1), 1).unwrap();
-        assert_eq!((from, to, label.as_str()), (d(2026, 2, 1), d(2026, 2, 28), "2026-02"));
-        assert!(report_period("monthly", d(2026, 3, 2), 1).is_none());
-        let (from, _, _) = report_period("monthly", d(2026, 1, 1), 1).unwrap();
-        assert_eq!(from, d(2025, 12, 1));
-        // Sent by hand mid-month: the previous month.
-        let (from, to, _) = last_period("monthly", d(2026, 3, 17)).unwrap();
-        assert_eq!((from, to), (d(2026, 2, 1), d(2026, 2, 28)));
-        assert_eq!(last_period("weekly", d(2026, 10, 21)).unwrap().0, d(2026, 10, 14));
-    }
-
-    #[test]
     fn load_windows() {
         let pts: Vec<(i64, f64)> = (0..10).map(|i| (1000 + i * 60, if i < 8 { 95.0 } else { 10.0 })).collect();
         let w = window_of(&pts, 1000, 600, 90.0).unwrap();
@@ -1189,13 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn report_body() {
-        let gib = 1 << 30;
-        let (lines, rx, tx) = report_lines(vec![("a".into(), gib, 0), ("b".into(), 2 * gib, gib)]);
-        assert!(lines.starts_with("b："), "{lines}");
-        assert_eq!((rx, tx), (3 * gib, gib));
-        let many: Vec<_> = (0..35).map(|i| (format!("n{i}"), i, 0)).collect();
-        assert!(report_lines(many).0.ends_with("其余 5 台"));
+    fn flags() {
         assert_eq!(flag("cn"), "🇨🇳");
     }
 

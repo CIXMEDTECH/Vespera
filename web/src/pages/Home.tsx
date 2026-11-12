@@ -1,3 +1,4 @@
+import { VisitorBadge } from "../components/home/VisitorBadge";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
@@ -88,6 +89,8 @@ export default function Home() {
     }
     return { synced: live.synced, online, total: list.length, regions: [...regions].sort(), rx, tx, trafficRx, trafficTx };
   }, [list, live.nodes, live.synced]);
+
+  const order = useMemo(() => shown.map((n) => n.uuid).join(), [shown]);
 
   const description = site.data?.site_description;
   const globe = aurora && config.globe !== false && list.length > 0;
@@ -191,6 +194,8 @@ export default function Home() {
                         <motion.div
                           key={n.uuid}
                           layout
+                          // Measure for a move only when the order changed, not on every live frame.
+                          layoutDependency={order}
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.03, duration: 0.25 } }}
                           exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15 } }}
@@ -204,7 +209,7 @@ export default function Home() {
                             metrics={site.data?.card_metrics}
                             spark={site.data?.card_spark}
                             chart={site.data?.card_chart}
-                            onChart={site.data?.card_ping_chart === false ? undefined : () => setChart(n)}
+                            onChart={site.data?.card_ping_chart === false ? undefined : setChart}
                           />
                         </motion.div>
                       ))}
@@ -219,6 +224,7 @@ export default function Home() {
         </div>
       </main>
       <SiteFooter />
+      <VisitorBadge />
       {chart && <NodeChartDialog uuid={chart.uuid} name={chart.name} initial={site.data?.card_chart} onClose={() => setChart(null)} />}
     </div>
   );

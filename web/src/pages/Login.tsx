@@ -1,11 +1,8 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import { live } from "../lib/live";
 import { getPasskey, passkeyCancelled, passkeySupported, type ServerRequest } from "../lib/webauthn";
 import { Logo, ThemeLangButtons } from "../components/TopBar";
 import { Button, Field, Input } from "../components/ui";
@@ -13,8 +10,6 @@ import { Button, Field, Input } from "../components/ui";
 export default function Login() {
   const { t } = useI18n();
   const site = useSite();
-  const nav = useNavigate();
-  const qc = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
@@ -22,24 +17,15 @@ export default function Login() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const signedIn = async () => {
-    // A fully private panel served this page without any of the site: load it for real.
-    if (site.data?.strict_private) {
-      window.location.assign("/admin");
-      return;
-    }
-    await qc.invalidateQueries();
-    live.reconnect();
-    nav("/admin");
-  };
+  // Always a full page load: the server names the admin base only on pages under it.
+  const signedIn = (r: { admin_path?: string }) => window.location.assign(r.admin_path || "/admin");
 
   const passkey = async () => {
     setBusy(true);
     setError("");
     try {
       const options = await api.post<ServerRequest>("/api/auth/passkey/login/options");
-      await api.post("/api/auth/passkey/login/verify", await getPasskey(options));
-      await signedIn();
+      signedIn(await api.post<{ admin_path?: string }>("/api/auth/passkey/login/verify", await getPasskey(options)));
     } catch (err) {
       if (!passkeyCancelled(err)) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -52,8 +38,7 @@ export default function Login() {
     setBusy(true);
     setError("");
     try {
-      await api.post("/api/auth/login", { username, password, totp });
-      await signedIn();
+      signedIn(await api.post<{ admin_path?: string }>("/api/auth/login", { username, password, totp }));
     } catch (err) {
       if (err instanceof ApiError && err.data.need_totp) {
         setNeedTotp(true);

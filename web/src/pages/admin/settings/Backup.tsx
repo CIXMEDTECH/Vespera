@@ -1,3 +1,4 @@
+import { adminPath } from "../../../lib/adminBase";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, RotateCcw, Upload } from "lucide-react";
@@ -130,7 +131,7 @@ function waitForRestart() {
       const res = await fetch("/api/health", { cache: "no-store" });
       // A fast restart may go unnoticed; reload after a while anyway.
       if (res.ok && (down || tries > 12)) {
-        window.location.href = "/admin";
+        window.location.href = adminPath();
         return;
       }
       if (!res.ok) down = true;

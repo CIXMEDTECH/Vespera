@@ -6,7 +6,7 @@ import { api, type AdminNode, type AgentReleaseInfo, type TrafficReset } from ".
 import { bytes, date, duration, trafficUsed } from "../../lib/format";
 import { osLabel } from "../../lib/os";
 import { OsLogo } from "../../components/OsLogo";
-import { useNow } from "../../lib/hooks";
+import { useNow, useAdminNodes } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { live, useLive } from "../../lib/live";
 import {
@@ -42,7 +42,7 @@ export default function Nodes() {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes"), refetchInterval: 15_000 });
+  const nodes = useAdminNodes(15_000);
   const lv = useLive();
   const now = useNow(10_000);
   const [editing, setEditing] = useState<AdminNode | "new" | null>(null);

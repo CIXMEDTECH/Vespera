@@ -73,7 +73,20 @@ export const api = {
 /** Color scheme for visitors without a saved choice. */
 export type ColorMode = "auto" | "light" | "dark";
 
+/** `/api/public/visitor`: the caller's own address and what is known about it. */
+export interface VisitorInfo {
+  ip: string;
+  country: string | null;
+  country_name: string | null;
+  region: string | null;
+  city: string | null;
+  asn: string | null;
+  org: string | null;
+}
+
 export interface SiteInfo {
+  /** The home page may show visitors their own address. */
+  visitor_info?: boolean;
   site_name: string;
   site_description: string;
   version: string;
@@ -263,11 +276,44 @@ export function localText(text: LocalText | null | undefined, lang: string): str
 export interface ThemeConfigItem {
   key: string;
   /** `title` starts a group of the items after it. */
-  type: "string" | "number" | "switch" | "select" | "textarea" | "color" | "title";
+  type: "string" | "number" | "switch" | "select" | "textarea" | "color" | "title" | "channels" | "nodes" | "list";
   name: LocalText;
   help?: LocalText | null;
   default: unknown;
   options: (string | { value: string; label?: string })[];
+  /** For `list` (plugins): the fields of one entry. */
+  fields?: ThemeConfigItem[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: LocalText;
+  description: LocalText;
+  author: string;
+  version: string;
+  url: string;
+  icon: string;
+  permissions: string[];
+  http: string[];
+  public_routes: string[];
+  limits: { memory_mb: number; timeout_ms: number };
+  configuration: ThemeConfigItem[];
+  pages: { file: string; title: LocalText; icon: string }[];
+}
+
+export interface PluginInfo {
+  id: string;
+  version: string;
+  /** `null` when the files are missing or broken; see `last_error`. */
+  manifest: PluginManifest | null;
+  enabled: boolean;
+  running: boolean;
+  builtin: boolean;
+  last_error: string;
+  /** What enabling the plugin approves; sent back with the request. */
+  approval_hash: string;
+  needs_approval: boolean;
+  stats: { memory: number; dropped_events: number } | null;
 }
 
 export interface ThemeManifest {
@@ -371,6 +417,31 @@ export interface StatusPageData {
   maintenance: { name: string; starts_at: number; ends_at: number }[];
 }
 
+/** A node whose notifications are recorded but not sent. */
+export interface Mute {
+  node_id: number;
+  node_name: string | null;
+  /** Unix seconds; `null` until it is lifted by hand. */
+  until: number | null;
+  /** Rule kinds; empty for all but the security ones. */
+  kinds: string[];
+  reason: string;
+  created_at: number;
+}
+
+/** One notification on record. */
+export interface AlertEventItem {
+  id: number;
+  ts: number;
+  kind: string;
+  node_id: number | null;
+  node_name: string | null;
+  title: string;
+  body: string;
+  muted: boolean;
+  error: string;
+}
+
 export interface MaintenanceWindow {
   id: number;
   name: string;
@@ -410,7 +481,7 @@ export interface Channel {
 export interface Rule {
   id: number;
   name: string;
-  kind: "offline" | "load" | "ping" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login" | "traffic_report";
+  kind: "offline" | "load" | "ping" | "expiry" | "traffic" | "ssh_login" | "ssh_bruteforce" | "admin_login";
   params: Record<string, unknown>;
   all_nodes: boolean;
   node_ids: number[];
@@ -441,6 +512,23 @@ export interface SshFails {
   by_node: { node_id: number; node_name: string | null; count: number }[];
 }
 
+/** `/api/admin/system`: this build and whether a newer release is out. */
+export interface SystemInfo {
+  version: string;
+  git_sha: string;
+  build_time: string;
+  db_kind: string;
+  db_size: number;
+  meta_size: number;
+  nodes: number;
+  online: number;
+  uptime_s: number;
+  admin_path: string;
+  /** `VESPERA_ADMIN_PATH` is set, so the setting cannot change it. */
+  admin_path_locked: boolean;
+  update: { latest: string | null; url: string; has_update: boolean; checked_at: number; error: string | null };
+}
+
 export interface Settings {
   site_name: string;
   site_description: string;
@@ -448,7 +536,11 @@ export interface Settings {
   install_mirror: string;
   custom_head: string;
   custom_body: string;
-  accent_color: string;
+  /** `#rrggbb`, or empty for the theme's own. */
+  accent_light: string;
+  accent_dark: string;
+  bg_color_light: string;
+  bg_color_dark: string;
   color_mode: ColorMode;
   bg_light: string;
   bg_dark: string;
@@ -461,6 +553,7 @@ export interface Settings {
   public_show_ip: boolean;
   show_billing: boolean;
   show_traffic: boolean;
+  visitor_info: boolean;
   default_view: "cards" | "table";
   geoip_enabled: boolean;
   geoip_provider: GeoProvider;
@@ -481,6 +574,12 @@ export interface Settings {
   card_spark: CardSpark;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
+  /** Notifications within the window that get a node called out on the dashboard; 0 never. */
+  noisy_threshold: number;
+  noisy_window_min: number;
+  update_check: boolean;
+  /** First path segment of the admin UI, without slashes. */
+  admin_path: string;
   active_theme: string;
   retention: Retention;
 }
@@ -563,4 +662,6 @@ export interface Me {
   id: number;
   username: string;
   totp_enabled: boolean;
+  /** Where the admin UI is, e.g. `/admin`. */
+  admin_path: string;
 }

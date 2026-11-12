@@ -42,9 +42,9 @@ pub async fn login(
     let user = models::user_by_name(&st.meta.pool, req.username.trim()).await?;
     // Always run a verification to keep timing similar for unknown users.
     let ok = match &user {
-        Some(u) => auth::verify_password(&req.password, &u.password_hash),
+        Some(u) => auth::verify_password_async(&req.password, &u.password_hash).await,
         None => {
-            auth::verify_password(&req.password, auth::dummy_hash());
+            auth::verify_password_async(&req.password, auth::dummy_hash()).await;
             false
         }
     };
@@ -104,7 +104,11 @@ async fn issue_session(
     models::sessions_trim(&st.meta.pool, user_id, &token_hash, settings.session_max).await?;
     models::audit(&st.meta.pool, audit_action, &format!("user={username}"), ip).await;
     let cookie = auth::session_cookie(&token, auth::is_https(headers));
-    Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok": true, "username": username}))).into_response())
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({"ok": true, "username": username, "admin_path": format!("/{}", st.admin_path())})),
+    )
+        .into_response())
 }
 
 fn user_agent(headers: &HeaderMap) -> String {
@@ -120,7 +124,11 @@ pub async fn logout(State(st): State<St>, headers: HeaderMap) -> ApiResult<Respo
 
 pub async fn me(State(st): State<St>, user: AdminUser) -> ApiResult<Json<serde_json::Value>> {
     let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(json!({"id": u.id, "username": u.username, "totp_enabled": u.totp_secret.is_some()})))
+    Ok(Json(json!({
+        "id": u.id, "username": u.username, "totp_enabled": u.totp_secret.is_some(),
+        // Only signed-in admins learn where the admin UI is.
+        "admin_path": format!("/{}", st.admin_path()),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -138,11 +146,11 @@ pub async fn change_password(
     Json(req): Json<PasswordReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
-    if !auth::verify_password(&req.old_password, &u.password_hash) {
+    if !auth::verify_password_async(&req.old_password, &u.password_hash).await {
         return Err(ApiError::bad_request("current password is incorrect"));
     }
     auth::validate_password(&req.new_password)?;
-    models::user_set_password(&st.meta.pool, u.id, &auth::hash_password(&req.new_password)?).await?;
+    models::user_set_password(&st.meta.pool, u.id, &auth::hash_password_async(&req.new_password).await?).await?;
     if let Some(name) = req.username.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && *n != u.username) {
         sqlx::query("UPDATE users SET username=$1 WHERE id=$2").bind(&name).bind(u.id).execute(&st.meta.pool).await?;
     }
@@ -191,7 +199,7 @@ pub async fn totp_disable(
     Json(req): Json<CodeReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
-    if !auth::verify_password(&req.password, &u.password_hash) {
+    if !auth::verify_password_async(&req.password, &u.password_hash).await {
         return Err(ApiError::bad_request("password is incorrect"));
     }
     models::user_set_totp(&st.meta.pool, user.id, None).await?;
@@ -217,7 +225,7 @@ pub async fn passkey_register_options(
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts, try again later"));
     }
     let u = models::user_get(&st.meta.pool, user.id).await?.ok_or_else(ApiError::unauthorized)?;
-    if !auth::verify_password(&req.password, &u.password_hash) {
+    if !auth::verify_password_async(&req.password, &u.password_hash).await {
         st.limiter.fail(&ip);
         return Err(ApiError::bad_request("password is incorrect"));
     }

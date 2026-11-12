@@ -715,30 +715,31 @@ impl Hub {
     fn frame(&self, full: bool) -> Frame {
         let ts = chrono::Utc::now().timestamp_millis();
         let meta = self.meta_seq.load(Ordering::Relaxed);
-        let mut nodes = self.nodes.write();
-        let mut public = HashMap::new();
-        let mut admin = HashMap::new();
         let public_traffic = self.public_traffic.load(Ordering::Relaxed);
-        for l in nodes.values_mut() {
-            if !full && !l.dirty {
-                continue;
-            }
-            if !full {
-                l.dirty = false;
-            }
-            let uuid = l.node.uuid.as_str();
-            if l.node.hidden == 0 {
-                public.insert(uuid, live_node(l, public_traffic));
-            }
-            admin.insert(uuid, live_node(l, true));
-        }
         let started = full.then_some(self.started);
-        let enc = |nodes| {
-            let s =
-                serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, started, nodes }).unwrap_or_default();
-            Utf8Bytes::from(s)
+        let build = |live: &mut dyn Iterator<Item = &Live>| {
+            let mut public = HashMap::new();
+            let mut admin = HashMap::new();
+            for l in live {
+                let uuid = l.node.uuid.as_str();
+                if l.node.hidden == 0 {
+                    public.insert(uuid, live_node(l, public_traffic));
+                }
+                admin.insert(uuid, live_node(l, true));
+            }
+            let enc = |nodes| {
+                let s = serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, started, nodes })
+                    .unwrap_or_default();
+                Utf8Bytes::from(s)
+            };
+            Frame { public: enc(public), admin: enc(admin) }
         };
-        Frame { public: enc(public), admin: enc(admin) }
+        if full {
+            // Full frames change nothing, so new connections do not hold up agent reports.
+            return build(&mut self.nodes.read().values());
+        }
+        let mut nodes = self.nodes.write();
+        build(&mut nodes.values_mut().filter_map(|l| std::mem::take(&mut l.dirty).then_some(&*l)))
     }
 
     pub fn full_frame(&self) -> Frame {

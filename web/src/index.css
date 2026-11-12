@@ -30,11 +30,14 @@
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
+/* The page is never plain white or black: by default it takes a faint tint of the
+   accent, and the surfaces above it are mixed from it so they always belong together.
+   `--vespera-bg-color` is the background picked in the global theme settings. */
 :root {
-  --bg: #f4f5f7;
-  --panel: #ffffff;
-  --panel-2: #f8f9fb;
-  --line: #e4e6eb;
+  --bg: var(--vespera-bg-color, color-mix(in oklab, var(--accent) 5%, #f5f5f7));
+  --panel: color-mix(in oklab, var(--bg) 28%, #fff);
+  --panel-2: color-mix(in oklab, var(--bg) 62%, #fff);
+  --line: color-mix(in oklab, var(--bg) 93%, #000);
   --fg: #15171c;
   --muted: #5f6573;
   --faint: #9aa0ac;
@@ -50,10 +53,10 @@
 }
 
 .dark {
-  --bg: #0c0e13;
-  --panel: #14171e;
-  --panel-2: #191d25;
-  --line: #262b35;
+  --bg: var(--vespera-bg-color, color-mix(in oklab, var(--accent) 4%, #0e1014));
+  --panel: color-mix(in oklab, var(--bg) 95%, #fff);
+  --panel-2: color-mix(in oklab, var(--bg) 92%, #fff);
+  --line: color-mix(in oklab, var(--bg) 85%, #fff);
   --fg: #e8eaef;
   --muted: #9aa1ae;
   --faint: #636a77;

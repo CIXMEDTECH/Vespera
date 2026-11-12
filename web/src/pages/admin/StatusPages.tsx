@@ -1,3 +1,4 @@
+import { useAdminNodes } from "../../lib/hooks";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Gauge, Pencil, Plus, Trash2 } from "lucide-react";
@@ -13,7 +14,7 @@ export default function StatusPages() {
   const toast = useToast();
   const confirm = useConfirm();
   const pages = useQuery({ queryKey: ["status-pages"], queryFn: () => api.get<StatusPageConfig[]>("/api/admin/status-pages") });
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   const tasks = useQuery({ queryKey: ["ping-tasks"], queryFn: () => api.get<PingTask[]>("/api/admin/ping-tasks") });
   const [edit, setEdit] = useState<StatusPageConfig | "new" | null>(null);
 

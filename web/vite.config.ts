@@ -67,7 +67,15 @@ export default defineConfig({
     chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
-        manualChunks: { react: ["react", "react-dom", "react-router"], uplot: ["uplot"] },
+        // Libraries in chunks of their own: they change far less often than the app,
+        // so a new release leaves them in the browser's cache.
+        manualChunks(id: string) {
+          const pkg = id.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1];
+          if (!pkg) return;
+          if (["react", "react-dom", "react-router", "scheduler"].includes(pkg)) return "react";
+          if (["motion", "framer-motion", "motion-dom", "motion-utils"].includes(pkg)) return "motion";
+          if (pkg === "uplot") return "uplot";
+        },
       },
     },
   },

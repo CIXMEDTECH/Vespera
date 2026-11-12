@@ -1,22 +1,34 @@
 mod admin;
 mod auth;
 mod backup;
-mod dashboard;
+pub mod dashboard;
 mod maintenance;
+mod mutes;
+mod perf;
 mod ping_test;
-mod public;
-mod status;
+mod plugins;
+pub mod public;
+pub mod status;
 mod ws;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use tower_http::compression::CompressionLayer;
 
 use crate::state::St;
 
 pub fn valid_hex_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// Relative luminance (0 black, 1 white) of a `#rrggbb` color.
+pub fn luminance(c: &str) -> f64 {
+    let ch = |i: usize| {
+        let v = f64::from(u8::from_str_radix(c.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0)) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5)
 }
 
 /// An image URL that is safe inside CSS `url("...")`.
@@ -35,6 +47,7 @@ pub fn router(st: St) -> Router {
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/public/info", get(public::info))
+        .route("/api/public/visitor", get(public::visitor))
         .route("/api/public/nodes", get(public::nodes))
         .route("/api/public/nodes/{uuid}/metrics", get(public::metrics))
         .route("/api/public/nodes/{uuid}/ping", get(public::ping))
@@ -74,12 +87,25 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/status-pages/{id}", put(status::update).delete(status::delete))
         .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
         .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
+        .route("/api/admin/plugins", get(plugins::list).post(plugins::upload).layer(DefaultBodyLimit::max(16 << 20)))
+        .route("/api/admin/plugins/{id}", delete(plugins::delete))
+        .route("/api/admin/plugins/{id}/enable", post(plugins::enable))
+        .route("/api/admin/plugins/{id}/disable", post(plugins::disable))
+        .route("/api/admin/plugins/{id}/reload", post(plugins::reload))
+        .route("/api/admin/plugins/{id}/config", get(plugins::config_get).put(plugins::config_put))
+        .route("/api/admin/plugins/{id}/logs", get(plugins::logs))
+        .route("/api/admin/plugins/{id}/ui-token", post(plugins::ui_token))
+        .route("/api/plugin/{id}/{*rest}", any(plugins::dispatch).layer(DefaultBodyLimit::max(1 << 20)))
+        .route("/api/admin/perf/summary", get(perf::summary))
+        .route("/api/admin/perf/cpu", post(perf::cpu))
+        .route("/api/admin/mutes", get(mutes::list))
+        .route("/api/admin/mutes/{node_id}", put(mutes::set).delete(mutes::delete))
+        .route("/api/admin/alert-events", get(mutes::events))
         .route("/api/admin/channels", get(admin::channels_list).post(admin::channel_create))
         .route("/api/admin/channels/{id}", put(admin::channel_update).delete(admin::channel_delete))
         .route("/api/admin/channels/{id}/test", post(admin::channel_test))
         .route("/api/admin/rules", get(admin::rules_list).post(admin::rule_create))
         .route("/api/admin/rules/{id}", put(admin::rule_update).delete(admin::rule_delete))
-        .route("/api/admin/rules/{id}/report", post(admin::rule_report))
         .route("/api/admin/ssh/events", get(admin::ssh_events))
         .route("/api/admin/ssh/fails", get(admin::ssh_fails))
         .route("/api/admin/settings", get(admin::settings_get).put(admin::settings_put))

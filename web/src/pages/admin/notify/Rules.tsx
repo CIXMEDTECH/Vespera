@@ -8,7 +8,7 @@ import { Badge, Button, Card, Empty, IconButton, Spinner, Switch } from "../../.
 import { PageHeader } from "../AdminLayout";
 import { RULE_LABEL, RuleEditor, RuleTargets, metricLabel, useNotifyData, useRuleActions } from "./shared";
 
-/** Kinds managed on this page; traffic reports have their own. */
+/** Kinds managed on this page. */
 const KINDS: Rule["kind"][] = ["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
 
 export default function Rules() {
