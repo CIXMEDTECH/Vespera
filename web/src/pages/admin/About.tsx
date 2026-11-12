@@ -12,6 +12,7 @@ const LINKS = [
   { href: "https://github.com/CIXMEDTECH/Vespera-Agent", label: "Vespera Agent", icon: Package },
   { href: "https://github.com/CIXMEDTECH/Vespera/blob/main/docs/DATABASE.md", label: "Database guide", icon: BookOpen },
   { href: "https://github.com/CIXMEDTECH/Vespera/blob/main/docs/THEME.md", label: "Theme development", icon: BookOpen },
+  { href: "https://github.com/CIXMEDTECH/Vespera/blob/main/docs/PLUGIN.md", label: "Plugin development", icon: BookOpen },
 ];
 
 export default function AboutPage() {

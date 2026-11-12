@@ -25,6 +25,7 @@ interface Summary {
   db: { meta: Pool; mon: Pool | null; mon_kind: string };
   hub: { nodes: number; online: number; agents: number; browsers: number };
   queues: { writer: Queue; alerts: Queue; geoip: Queue };
+  plugins: { id: string; memory: number; dropped_events: number }[];
   cpu_profile: { available: boolean; reason: string | null; busy: boolean; min_s: number; max_s: number; default_s: number };
 }
 
@@ -72,6 +73,20 @@ export default function Performance() {
               </div>
             </Card>
           </div>
+          {s.plugins.length > 0 && (
+            <Card>
+              <CardHeader title={t("Plugins")} sub={t("Memory used by each running plugin.")} />
+              <dl className="num divide-y divide-line text-sm">
+                {s.plugins.map((p) => (
+                  <div key={p.id} className="flex items-center gap-3 px-5 py-2.5">
+                    <dt className="min-w-0 flex-1 truncate font-mono text-xs">{p.id}</dt>
+                    {p.dropped_events > 0 && <span className="text-xs text-warn">{t("{n} events dropped", { n: p.dropped_events })}</span>}
+                    <dd>{bytes(p.memory)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Card>
+          )}
           <Profiler p={s.cpu_profile} />
         </div>
       )}
