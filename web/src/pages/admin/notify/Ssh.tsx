@@ -1,7 +1,8 @@
+import { useAdminNodes } from "../../../lib/hooks";
 import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { KeyRound, ShieldAlert } from "lucide-react";
-import { api, type AdminNode, type SshEventRow, type SshFails } from "../../../lib/api";
+import { api, type SshEventRow, type SshFails } from "../../../lib/api";
 import { dateTime } from "../../../lib/format";
 import { useI18n } from "../../../lib/i18n";
 import { Badge, Button, Card, CardHeader, Empty, Select, Spinner, Tabs } from "../../../components/ui";
@@ -9,7 +10,7 @@ import { RegionFlag } from "../../../components/RegionFlag";
 
 export default function Ssh() {
   const { t } = useI18n();
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   const [node, setNode] = useState<string>("");
   const [hours, setHours] = useState<"24" | "168" | "720">("24");
 

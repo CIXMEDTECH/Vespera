@@ -1,3 +1,4 @@
+import { useAdminNodes } from "../../../lib/hooks";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type AdminNode, type Channel, type PingTask, type Rule } from "../../../lib/api";
@@ -59,7 +60,7 @@ export function metricLabel(t: (k: string) => string, m: string): string {
 export function useNotifyData() {
   const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.get<Channel[]>("/api/admin/channels") });
   const rules = useQuery({ queryKey: ["rules"], queryFn: () => api.get<Rule[]>("/api/admin/rules") });
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   return { channels, rules, nodes };
 }
 

@@ -1,7 +1,8 @@
+import { useAdminNodes } from "../lib/hooks";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { api, localText, type AdminNode, type Channel, type ThemeConfigItem } from "../lib/api";
+import { api, localText, type Channel, type ThemeConfigItem } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { NodeSelector, type NodeSelection } from "./NodeSelector";
 import { Button, Card, Field, IconButton, Input, Select, Switch, Tabs, Textarea } from "./ui";
@@ -163,7 +164,7 @@ function ChannelsField({ label, hint, value, onChange }: { label: string; hint?:
 }
 
 function NodesField({ label, hint, value, onChange }: { label: string; hint?: string; value: NodeSelection | undefined; onChange: (v: NodeSelection) => void }) {
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   const v: NodeSelection = { all_nodes: value?.all_nodes ?? true, node_ids: value?.node_ids ?? [] };
   return (
     <Block label={label} hint={hint}>

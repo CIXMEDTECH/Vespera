@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, type Me, type PublicNode, type SiteInfo, type SystemInfo } from "./api";
+import { api, ApiError, type AdminNode, type Me, type PublicNode, type SiteInfo, type SystemInfo } from "./api";
 import { live } from "./live";
 
 export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => api.get<SiteInfo>("/api/public/info"), staleTime: 60_000 });
+}
+
+/** Every node as the admin sees it; `refetchMs` keeps a page that shows their state fresh. */
+export function useAdminNodes(refetchMs?: number) {
+  return useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes"), refetchInterval: refetchMs });
 }
 
 /** This build and its update status; admins only. */

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "react-router";
 import { ArrowDown, ArrowUp, Clock3, Cpu, Loader2, TrendingUp } from "lucide-react";
 import { CARD_BARS, CARD_METRICS_DEFAULT, CARD_ROWS, type CardChart, type CardMetric, type CardSpark, type PublicNode } from "../../lib/api";
@@ -184,7 +185,8 @@ function Stat({ label, children }: { label: React.ReactNode; children: React.Rea
   );
 }
 
-export function NodeCard({
+/** Re-renders only when its own node's data changed: the page above does every second. */
+export const NodeCard = memo(function NodeCard({
   node,
   live,
   history,
@@ -205,7 +207,7 @@ export function NodeCard({
   /** The chart the button opens first. */
   chart?: CardChart;
   /** Opens the node's charts; no button when absent. */
-  onChart?: () => void;
+  onChart?: (node: PublicNode) => void;
 }) {
   const { t } = useI18n();
   const r = live?.online ? live.r : undefined;
@@ -246,7 +248,7 @@ export function NodeCard({
           {onChart && (
             <button
               type="button"
-              onClick={onChart}
+              onClick={() => onChart(node)}
               title={t(CARD_CHART_LABELS[chart])}
               aria-label={t(CARD_CHART_LABELS[chart])}
               className="inline-flex size-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-panel-2 hover:text-fg"
@@ -328,4 +330,4 @@ export function NodeCard({
       )}
     </div>
   );
-}
+});

@@ -9,9 +9,9 @@ import { ADMIN_BASE } from "./lib/adminBase";
 import { live } from "./lib/live";
 import { ConfirmProvider, Spinner, ToastProvider } from "./components/ui";
 import Home from "./pages/Home";
-import NodeDetail from "./pages/NodeDetail";
-import Login from "./pages/Login";
 
+const NodeDetail = lazy(() => import("./pages/NodeDetail"));
+const Login = lazy(() => import("./pages/Login"));
 const Admin = lazy(() => import("./pages/admin/AdminLayout"));
 const StatusPage = lazy(() => import("./pages/StatusPage"));
 const LatencyOverview = lazy(() => import("./pages/LatencyOverview"));

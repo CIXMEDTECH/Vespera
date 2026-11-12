@@ -4,7 +4,7 @@ import { BellOff, Pencil, Plus } from "lucide-react";
 import { api, type AdminNode, type AlertEventItem, type Mute } from "../../../lib/api";
 import { dateTime, duration } from "../../../lib/format";
 import { useI18n } from "../../../lib/i18n";
-import { useNow } from "../../../lib/hooks";
+import { useNow, useAdminNodes } from "../../../lib/hooks";
 import { MUTE_DURATIONS, useMuteRefresh } from "../../../components/MuteMenu";
 import { Badge, Button, Card, CardHeader, Empty, Field, IconButton, Input, Modal, Select, Spinner, errorText, useToast } from "../../../components/ui";
 import { PageHeader } from "../AdminLayout";
@@ -24,7 +24,7 @@ export default function Mutes() {
   const refresh = useMuteRefresh();
   const now = useNow(30_000);
   const list = useQuery({ queryKey: ["mutes"], queryFn: () => api.get<Mute[]>("/api/admin/mutes"), refetchInterval: 60_000 });
-  const nodes = useQuery({ queryKey: ["admin-nodes"], queryFn: () => api.get<AdminNode[]>("/api/admin/nodes") });
+  const nodes = useAdminNodes();
   const events = useQuery({
     queryKey: ["alert-events"],
     queryFn: () => api.get<AlertEventItem[]>("/api/admin/alert-events?limit=50"),
