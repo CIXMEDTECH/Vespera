@@ -1053,44 +1053,12 @@ pub async fn alert_events_recent(pool: &AnyPool, node_id: Option<i64>, limit: i6
     })
 }
 
-/// Nodes with at least `threshold` delivered notifications since `since`: (node, count, latest).
-pub async fn alert_events_noisy(pool: &AnyPool, since: i64, threshold: i64) -> Result<Vec<(i64, i64, i64)>> {
-    Ok(sqlx::query_as(
-        "SELECT node_id, CAST(COUNT(*) AS BIGINT), CAST(MAX(ts) AS BIGINT) FROM alert_events \
-         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id HAVING COUNT(*) >= $2 \
-         ORDER BY COUNT(*) DESC",
-    )
-    .bind(since)
-    .bind(threshold)
-    .fetch_all(pool)
-    .await?)
-}
-
-/// Delivered notifications since `since` per node and kind: (node, kind, count).
-pub async fn alert_events_by_kind(pool: &AnyPool, since: i64) -> Result<Vec<(i64, String, i64)>> {
-    Ok(sqlx::query_as(
-        "SELECT node_id, kind, CAST(COUNT(*) AS BIGINT) FROM alert_events \
-         WHERE ts >= $1 AND node_id IS NOT NULL AND muted = 0 GROUP BY node_id, kind",
-    )
-    .bind(since)
-    .fetch_all(pool)
-    .await?)
-}
-
 #[derive(Debug, Clone, FromRow)]
 pub struct MuteRow {
     pub node_id: i64,
     /// `None`: until it is lifted by hand.
     pub until_ts: Option<i64>,
-    pub kinds: String,
-    pub reason: String,
     pub created_at: i64,
-}
-
-impl MuteRow {
-    pub fn kinds(&self) -> Vec<String> {
-        serde_json::from_str(&self.kinds).unwrap_or_default()
-    }
 }
 
 pub async fn mutes_all(pool: &AnyPool) -> Result<Vec<MuteRow>> {
@@ -1100,22 +1068,13 @@ pub async fn mutes_all(pool: &AnyPool) -> Result<Vec<MuteRow>> {
         .await?)
 }
 
-pub async fn mute_set(
-    pool: &AnyPool,
-    node_id: i64,
-    until_ts: Option<i64>,
-    kinds: &[String],
-    reason: &str,
-) -> Result<()> {
+pub async fn mute_set(pool: &AnyPool, node_id: i64, until_ts: Option<i64>) -> Result<()> {
     sqlx::query(
-        "INSERT INTO node_mutes (node_id, until_ts, kinds, reason, created_at) VALUES ($1,$2,$3,$4,$5) \
-         ON CONFLICT (node_id) DO UPDATE SET until_ts=excluded.until_ts, kinds=excluded.kinds, \
-         reason=excluded.reason, created_at=excluded.created_at",
+        "INSERT INTO node_mutes (node_id, until_ts, created_at) VALUES ($1,$2,$3) \
+         ON CONFLICT (node_id) DO UPDATE SET until_ts=excluded.until_ts, created_at=excluded.created_at",
     )
     .bind(node_id)
     .bind(until_ts)
-    .bind(serde_json::to_string(kinds)?)
-    .bind(reason)
     .bind(now())
     .execute(pool)
     .await?;

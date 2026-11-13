@@ -117,7 +117,7 @@ v.cron("0 9 * * *", async () => {
 | `v.nodes.live(id?)` | `nodes` | 一个节点的 `{ online, since, report }`，`report` 是最近一次上报（CPU、内存、网速等），离线时为 `null`。不传 `id` 时返回以节点 id 为键的对象 |
 | `v.traffic.between(from, to)` | `nodes` | 两个日期（如 `20261101`，含两端）之间各节点的流量：`{ "<节点 id>": { rx, tx } }`，单位字节 |
 | `v.notify.channels()` | `notify` | 通知渠道：`[{ id, name, kind, enabled }]`，不包含渠道的密钥 |
-| `v.notify.send({ title, body, channels?, event?, data?, node_id? })` | `notify` | 发送通知。`channels` 是渠道 id 数组，不传或为空表示所有已启用的渠道。带 `node_id` 的通知会遵守该节点的静音设置 |
+| `v.notify.send({ title, body, channels?, event?, data?, node_id? })` | `notify` | 发送通知。`channels` 是渠道 id 数组，不传或为空表示所有已启用的渠道。带 `node_id` 的通知在该节点被静音时不会发出 |
 | `v.http.fetch(url, { method?, headers?, body? })` | `http` | 返回 `{ status, headers, body }`，`body` 是文本。`body` 参数是对象时按 JSON 发送。不跟随重定向（3xx 原样返回），超时 15 秒，响应最大 1 MiB |
 | `v.on(event, fn)` | `events` | 同步注册事件处理函数，见“事件” |
 | `v.route(method, path, fn)` | `routes` | 同步注册路由，见“路由” |

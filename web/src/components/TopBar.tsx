@@ -1,3 +1,4 @@
+import { AccentMenu } from "./AccentMenu";
 import { Link } from "react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Activity, Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun } from "lucide-react";
@@ -48,6 +49,7 @@ export function ThemeLangButtons() {
       <IconButton title={t("Language")} onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
         <Languages className="size-4" />
       </IconButton>
+      <AccentMenu />
       <IconButton title={t("Theme")} onClick={toggle}>
         {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
       </IconButton>

@@ -27,9 +27,6 @@ pub enum AlertEvent {
 pub const KINDS: &[&str] =
     &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
 
-/// Kinds whose notifications are about one node, and so can be muted with it.
-pub const NODE_KINDS: &[&str] = &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce"];
-
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
 }
@@ -356,7 +353,7 @@ fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
 /// Record the notification and send it to every channel at once, unless its node is
 /// muted; returns the first error.
 pub async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
-    let muted = c.node_id.is_some_and(|id| st.is_muted(id, &c.event, now()));
+    let muted = c.node_id.is_some_and(|id| st.is_muted(id, now()));
     let line = format!("{} | {}", c.title, c.body.replace('\n', " / "));
     models::audit(&st.meta.pool, "alert", &if muted { format!("[muted] {line}") } else { line }, "").await;
     let mut first_err = None;

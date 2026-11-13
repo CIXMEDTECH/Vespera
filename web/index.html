@@ -19,6 +19,16 @@
         var mode = meta("vespera-color-mode");
         if (!t && (mode === "light" || mode === "dark")) t = mode;
         if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) root.classList.add("dark");
+        // The viewer's own accent (the droplet in the top bar), before anything is painted.
+        try {
+          var accent = localStorage.getItem("vespera-accent");
+          if (accent && /^#[0-9a-f]{6}$/.test(accent)) {
+            var n = parseInt(accent.slice(1), 16);
+            var bright = (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 160;
+            root.style.setProperty("--accent", accent);
+            root.style.setProperty("--accent-fg", bright ? "#17130a" : "#ffffff");
+          }
+        } catch (e) {}
         // Built-in skins only restyle the public pages.
         var skin = meta("vespera-skin");
         var admin = meta("vespera-admin-base") || "/admin";

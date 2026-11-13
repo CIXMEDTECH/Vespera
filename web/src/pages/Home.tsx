@@ -1,4 +1,3 @@
-import { VisitorBadge } from "../components/home/VisitorBadge";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
@@ -224,7 +223,6 @@ export default function Home() {
         </div>
       </main>
       <SiteFooter />
-      <VisitorBadge />
       {chart && <NodeChartDialog uuid={chart.uuid} name={chart.name} initial={site.data?.card_chart} onClose={() => setChart(null)} />}
     </div>
   );

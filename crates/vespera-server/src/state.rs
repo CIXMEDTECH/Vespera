@@ -100,10 +100,6 @@ pub struct Settings {
     pub agent_channel: String,
     /// First path segment of the admin UI.
     pub admin_path: String,
-    /// A node with this many notifications within the window below is called out on the
-    /// dashboard. 0: never.
-    pub noisy_threshold: u32,
-    pub noisy_window_min: u32,
     /// Ask GitHub once an hour whether a newer panel release is out.
     pub update_check: bool,
     /// Short name of the public theme; `default` is the built-in UI.
@@ -161,8 +157,6 @@ impl Default for Settings {
             agent_auto_update: true,
             agent_channel: "beta".into(),
             admin_path: DEFAULT_ADMIN_PATH.into(),
-            noisy_threshold: 10,
-            noisy_window_min: 60,
             update_check: true,
             active_theme: "default".into(),
             session_ttl_hours: DEFAULT_SESSION_TTL_HOURS,
@@ -327,9 +321,6 @@ pub struct AppState {
 
 pub type St = Arc<AppState>;
 
-/// Kinds a mute only covers when it names them: nobody should lose these by accident.
-pub const SECURITY_KINDS: &[&str] = &["ssh_login", "ssh_bruteforce"];
-
 /// The rule kind a notification belongs to: recoveries count as what they recover from.
 pub fn base_kind(event: &str) -> &str {
     match event {
@@ -338,15 +329,9 @@ pub fn base_kind(event: &str) -> &str {
     }
 }
 
-/// Whether a mute holds back notifications of `kind` at `t`. Without a list of kinds
-/// it covers everything but the security ones.
-pub fn mute_covers(m: &MuteRow, kind: &str, t: i64) -> bool {
-    if m.until_ts.is_some_and(|u| u <= t) {
-        return false;
-    }
-    let kind = base_kind(kind);
-    let kinds = m.kinds();
-    if kinds.is_empty() { !SECURITY_KINDS.contains(&kind) } else { kinds.iter().any(|k| k == kind) }
+/// Whether a mute is still on at `t`. It covers every notification about its node.
+pub fn mute_covers(m: &MuteRow, t: i64) -> bool {
+    m.until_ts.is_none_or(|u| u > t)
 }
 
 impl AppState {
@@ -440,9 +425,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether notifications of `kind` about `node_id` are muted at `t`.
-    pub fn is_muted(&self, node_id: i64, kind: &str, t: i64) -> bool {
-        self.mutes.read().get(&node_id).is_some_and(|m| mute_covers(m, kind, t))
+    /// Whether notifications about `node_id` are muted at `t`.
+    pub fn is_muted(&self, node_id: i64, t: i64) -> bool {
+        self.mutes.read().get(&node_id).is_some_and(|m| mute_covers(m, t))
     }
 
     /// Whether alerts about `node_id` are silenced at `t`.
@@ -496,23 +481,12 @@ impl AppState {
 mod tests {
     use super::*;
 
-    fn mute(until_ts: Option<i64>, kinds: &str) -> MuteRow {
-        MuteRow { node_id: 1, until_ts, kinds: kinds.into(), reason: String::new(), created_at: 0 }
-    }
-
     #[test]
-    fn mutes_cover_what_they_name() {
-        let all = mute(None, "[]");
-        assert!(mute_covers(&all, "offline", 100));
-        assert!(mute_covers(&all, "online", 100), "recoveries follow their alert");
-        assert!(mute_covers(&all, "load_recover", 100));
-        assert!(!mute_covers(&all, "ssh_login", 100), "security alerts need naming");
-        assert!(!mute_covers(&all, "ssh_bruteforce", 100));
-
-        let some = mute(Some(200), r#"["load","ssh_login"]"#);
-        assert!(mute_covers(&some, "load", 100));
-        assert!(mute_covers(&some, "ssh_login", 100));
-        assert!(!mute_covers(&some, "offline", 100));
-        assert!(!mute_covers(&some, "load", 200), "over once the time is up");
+    fn mutes_end() {
+        let mute = |until_ts| MuteRow { node_id: 1, until_ts, created_at: 0 };
+        assert!(mute_covers(&mute(None), 100), "until lifted by hand");
+        assert!(mute_covers(&mute(Some(200)), 100));
+        assert!(!mute_covers(&mute(Some(200)), 200), "over once the time is up");
+        assert_eq!((base_kind("online"), base_kind("load_recover"), base_kind("ping")), ("offline", "load", "ping"));
     }
 }

@@ -106,7 +106,7 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 { "ip": "203.0.113.7", "country": "JP", "country_name": "Japan", "region": "Tokyo", "city": "Tokyo", "asn": "AS2497", "org": "IIJ" }
 ```
 
-- 查不到的字段是 `null`。离线数据库通常只有国家；`asn` 和 `org` 需要 IPinfo 数据库或在线 GeoIP 服务，`region` 和 `city` 只有在线服务提供。
+- 查不到的字段是 `null`。`asn` 和 `org` 来自本地的 DB-IP ASN Lite 数据库；`region` 和 `city` 只有在线 GeoIP 服务提供。
 - 状态码：功能关闭时 `404`，私有站点的未登录访客 `401`，同一地址请求过于频繁（每分钟 20 次）时 `429`。
 - 响应带 `Cache-Control: private, no-store`。面板不保存访客地址，主题也不应该把它发往别处。
 - 建议像内置界面一样默认打码（如 `203.0.**.**`），由访客自己点开，并允许收起。

@@ -423,23 +423,6 @@ export interface Mute {
   node_name: string | null;
   /** Unix seconds; `null` until it is lifted by hand. */
   until: number | null;
-  /** Rule kinds; empty for all but the security ones. */
-  kinds: string[];
-  reason: string;
-  created_at: number;
-}
-
-/** One notification on record. */
-export interface AlertEventItem {
-  id: number;
-  ts: number;
-  kind: string;
-  node_id: number | null;
-  node_name: string | null;
-  title: string;
-  body: string;
-  muted: boolean;
-  error: string;
 }
 
 export interface MaintenanceWindow {
@@ -574,9 +557,6 @@ export interface Settings {
   card_spark: CardSpark;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
-  /** Notifications within the window that get a node called out on the dashboard; 0 never. */
-  noisy_threshold: number;
-  noisy_window_min: number;
   update_check: boolean;
   /** First path segment of the admin UI, without slashes. */
   admin_path: string;

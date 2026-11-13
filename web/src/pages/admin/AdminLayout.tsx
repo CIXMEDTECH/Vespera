@@ -129,7 +129,7 @@ function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
   const system = useSystem();
   const s = system.data;
   return (
-    <div className="shrink-0 pb-2">
+    <div className="shrink-0 pb-1">
       <a href="/" title={t("View site")} className="flex h-12 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
         <Logo />
         <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
@@ -180,7 +180,8 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const top = menu.filter((m) => !m.bottom);
   const bottom = menu.filter((m) => m.bottom);
   return (
-    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
+    // The padding leaves room for the ring of the active item, which the scroll box would clip.
+    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-1 pb-3">
       <div className="space-y-0.5">
         {top.map((m) => (m.children ? <NavGroup key={m.label} item={m} path={loc.pathname} onNavigate={onNavigate} /> : <NavItem key={m.to} item={m} onNavigate={onNavigate} />))}
       </div>

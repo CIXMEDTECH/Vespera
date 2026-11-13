@@ -45,21 +45,19 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
-# Muting: the node's SSH logins are still recorded, marked as muted; a plain mute leaves them alone.
-events() { curl -sf -b "$COOKIES" "$BASE/api/admin/alert-events?limit=5"; }
-[ "$(events | json "d[0]['muted']")" = False ] || fail "notifications not recorded"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
-mute() { curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$1" "$BASE/api/admin/mutes/1" >/dev/null; }
-mute '{"duration_s":3600,"kinds":[]}' || fail "mute"
+# Muting a node from the dashboard: its notifications are still recorded, marked as muted.
+alerts() { curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "$1"; }
+[ "$(alerts "[a['muted'] for a in d['alerts'] if a.get('node_name') == 'smoke'][0]")" = False ] || fail "notifications not recorded"
+[ "$(alerts "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":3600}' "$BASE/api/admin/mutes/1" >/dev/null || fail "mute"
 sleep 2.5
-[ "$(events | json "d[0]['muted']")" = False ] || fail "a plain mute silenced SSH alerts"
-mute '{"duration_s":null,"kinds":["ssh_login"]}' || fail "mute ssh"
-sleep 2.5
-[ "$(events | json "d[0]['muted']")" = True ] || fail "muted notification not marked"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "d['mutes'][0]['until']")" = None ] || fail "dashboard lacks the mute"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5,"kinds":[]}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+[ "$(alerts "[a['muted'] for a in d['alerts'] if a.get('node_name') == 'smoke'][0]")" = True ] || fail "muted notification not marked"
+[ "$(alerts "d['mutes'][0]['node_name'], d['mutes'][0]['until'] is not None")" = "smoke True" ] || fail "dashboard lacks the mute"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":null}' "$BASE/api/admin/mutes/1" >/dev/null || fail "permanent mute"
+[ "$(alerts "d['mutes'][0]['until']")" = None ] || fail "permanent mute has an end"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/mutes" | json "len(d)")" = 0 ] || fail "mute not lifted"
+[ "$(alerts "len(d['mutes'])")" = 0 ] || fail "mute not lifted"
 
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
@@ -291,14 +289,9 @@ echo "$PREVIEW" | grep -q 'smoke：' || fail "report lacks the node"
 [ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"name":"x","kind":"traffic_report","all_nodes":true,"enabled":true}' "$BASE/api/admin/rules")" = 400 ] || fail "traffic_report is still a rule kind"
 curl -sf "$BASE/api/health" >/dev/null || fail "panel died of a plugin"
 
-# Performance page: a summary, and a CPU profile where the build has the sampler.
+# Performance page: a summary of the panel's own process.
 [ "$(get /api/admin/perf/summary | json "d['hub']['nodes']")" = 1 ] || fail "perf summary"
 [ "$(status "$BASE/api/admin/perf/summary")" = 401 ] || fail "perf summary open to guests"
-if [ "$(get /api/admin/perf/summary | json "d['cpu_profile']['available']")" = True ]; then
-  curl -sf -b "$COOKIES" -X POST -o "$WORK/cpu.pb.gz" "$BASE/api/admin/perf/cpu?seconds=1&format=pprof" || fail "cpu profile"
-  gzip -t "$WORK/cpu.pb.gz" || fail "cpu profile is not gzip"
-fi
-[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/perf/cpu?seconds=31")" = 400 ] || fail "over-long profile accepted"
 
 # Visitor info: off by default, then the caller's own address, limited per address.
 [ "$(status "$BASE/api/public/visitor")" = 404 ] || fail "visitor info is on by default"

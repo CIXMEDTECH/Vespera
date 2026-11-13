@@ -6,7 +6,8 @@ name: Docker image
 #   :rc       newest rc or stable release
 #   :latest   newest stable release (exists once the first stable release is out)
 #   :0.1      newest stable 0.1.x release
-#   :edge     newest build of main;  :sha-<short>  a build of one main commit
+#   :edge     newest build of main or a development branch (beta*, dev);
+#             :sha-<short>  a build of one of their commits
 # A moving tag only moves when the release is the newest of what it follows, so
 # re-running an old release never moves it back.
 #
@@ -18,7 +19,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main]
+    branches: [main, "beta*", dev]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -116,8 +117,8 @@ jobs:
             type=raw,value=rc,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',rc,') }}
             type=raw,value=latest,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',latest,') }}
             type=raw,value=${{ steps.v.outputs.version_minor }},enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',minor,') }}
-            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
-            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=edge,enable=${{ github.ref_type == 'branch' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type == 'branch' }}
           labels: |
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
 

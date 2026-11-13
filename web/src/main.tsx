@@ -8,6 +8,7 @@ import { I18nProvider } from "./lib/i18n";
 import { ADMIN_BASE } from "./lib/adminBase";
 import { live } from "./lib/live";
 import { ConfirmProvider, Spinner, ToastProvider } from "./components/ui";
+import { VisitorBadge } from "./components/VisitorBadge";
 import Home from "./pages/Home";
 
 const NodeDetail = lazy(() => import("./pages/NodeDetail"));
@@ -50,6 +51,7 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="/:slug" element={<StatusPage />} />
                   </Routes>
                 </Suspense>
+                <VisitorBadge />
               </BrowserRouter>
             </ConfirmProvider>
           </ToastProvider>

@@ -749,7 +749,9 @@ pub async fn settings_put(
             return Err(ApiError::bad_request("a status page already uses this path"));
         }
     }
-    let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
+    // Showing visitors their network needs the ASN database.
+    let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s)
+        || old.visitor_info != s.visitor_info;
     let channel_changed = old.agent_channel != s.agent_channel;
     let update_check_changed = old.update_check != s.update_check;
     let (session_ttl, session_max) = (s.session_ttl_secs(), s.session_max);
@@ -858,8 +860,6 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         h => h.min(365 * 24),
     };
     s.session_max = s.session_max.clamp(0, 100);
-    s.noisy_threshold = s.noisy_threshold.min(10_000);
-    s.noisy_window_min = s.noisy_window_min.clamp(5, 1440);
     s.private_site |= s.strict_private;
     if !crate::state::CARD_CHARTS.contains(&s.card_chart.as_str()) {
         s.card_chart = "ping".into();
