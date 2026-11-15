@@ -98,9 +98,20 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
 
+### 状态徽章
+
+节点和状态页各有一张 SVG 徽章，不需要登录，可以嵌到任何地方：
+
+| 地址 | 说明 |
+|---|---|
+| `GET /badge/<节点 uuid>.svg` | 节点的在线状态。隐藏节点和私有站点返回 404 |
+| `GET /badge/status/<slug>.svg` | 状态页的整体状态（全部正常、部分故障、全部故障） |
+
+查询参数：`metric=uptime` 改为显示最近 30 天的可用率；`label=` 自定义左侧文字（默认是节点或状态页的名称）；`lang=zh` 用中文显示状态。徽章缓存 60 秒。
+
 ### 访客信息
 
-站点设置里打开“向访客显示其自己的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
+内置主题设置里打开“在首页显示访问者的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
 
 ```json
 { "ip": "203.0.113.7", "country": "JP", "country_name": "Japan", "region": "Tokyo", "city": "Tokyo", "asn": "AS2497", "org": "IIJ" }

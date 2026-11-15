@@ -1,9 +1,4 @@
-/**
- * The viewer's own accent color, picked from the menu in the top bar. It is kept in
- * this browser and wins over the site's accent; "default" gives the site's back.
- */
-
-/** Name (the i18n key) and color, in the order of the menu. */
+/** The colors of the accent menu in the admin UI: name (the i18n key) and color, in the menu's order. */
 export const ACCENTS: [string, string][] = [
   ["Gray", "#8d8d8d"],
   ["Gold", "#978365"],
@@ -32,46 +27,3 @@ export const ACCENTS: [string, string][] = [
   ["Mint", "#4ccfb5"],
   ["Sky", "#3fc5f0"],
 ];
-
-const KEY = "vespera-accent";
-const HEX = /^#[0-9a-f]{6}$/;
-
-/** The picked color, or `null` for the site's own. */
-export function savedAccent(): string | null {
-  try {
-    const v = localStorage.getItem(KEY);
-    return v && HEX.test(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Text on the accent: dark on bright colors, white on the rest. The boot script in index.html draws the same line. */
-function onAccent(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? "#17130a" : "#ffffff";
-}
-
-/** Put a color on the page, or take the viewer's choice off again. */
-export function paintAccent(hex: string | null) {
-  const style = document.documentElement.style;
-  if (hex) {
-    style.setProperty("--accent", hex);
-    style.setProperty("--accent-fg", onAccent(hex));
-  } else {
-    style.removeProperty("--accent");
-    style.removeProperty("--accent-fg");
-  }
-}
-
-export function setAccent(hex: string | null) {
-  try {
-    if (hex) localStorage.setItem(KEY, hex);
-    else localStorage.removeItem(KEY);
-  } catch {
-    /* ignore */
-  }
-  paintAccent(hex);
-  // Charts and the like read the color when they draw.
-  window.dispatchEvent(new Event("vespera-theme"));
-}

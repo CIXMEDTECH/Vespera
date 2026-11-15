@@ -73,8 +73,8 @@ export default function SiteSettings() {
               label={t("Admin path")}
               hint={
                 locked
-                  ? t("Set by VESPERA_ADMIN_PATH: {path}", { path: system.data?.admin_path ?? "" })
-                  : t("Where this admin UI lives. Once changed, /admin looks like any page that does not exist. If you forget it, run `vespera admin-path --reset` or set VESPERA_ADMIN_PATH. This keeps scanners away; your password still does the protecting.")
+                  ? t("Fixed by the server's configuration: {path}", { path: system.data?.admin_path ?? "" })
+                  : t("Where this admin area lives. Once changed, /admin looks like any page that does not exist, so keep the new address somewhere safe; the documentation explains how to get back in if it is lost. This keeps scanners away, while your password still does the protecting.")
               }
               className="sm:col-span-2"
             >
@@ -95,12 +95,6 @@ export default function SiteSettings() {
               <Switch checked={d.show_billing} onChange={(v) => set("show_billing", v)} label={t("Show price and expiry to visitors")} />
               <Switch checked={d.show_traffic} onChange={(v) => set("show_traffic", v)} label={t("Show cycle traffic and limits to visitors")} />
               <Switch checked={d.public_show_ip} onChange={(v) => set("public_show_ip", v)} label={t("Show IP addresses to visitors")} />
-              <div className="space-y-1">
-                <Switch checked={d.visitor_info} onChange={(v) => set("visitor_info", v)} label={t("Show everyone their own IP address")} />
-                <p className="text-xs text-faint">
-                  {t("A bar in the bottom left corner of every page, for whoever is looking at the panel: their IP address, region and network (ASN). A click on the address masks it and the bar can be folded away. Nothing is stored. The network comes from a local database (DB-IP ASN Lite, about 10 MB), downloaded when this is turned on.")}
-                </p>
-              </div>
               <div className="space-y-1">
                 <Switch checked={d.card_ping_test_public} onChange={(v) => set("card_ping_test_public", v)} label={t("Let visitors run latency tests")} />
                 <p className="text-xs text-faint">{t("Admins can always test. Visitors are rate limited and only see task names and results.")}</p>

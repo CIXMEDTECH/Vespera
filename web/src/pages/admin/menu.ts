@@ -77,7 +77,7 @@ export const MENU: MenuItem[] = [
       { label: "Site", to: adminPath("settings/site"), icon: House },
       { label: "Agent", to: adminPath("settings/agent"), icon: PlugZap },
       { label: "Database", to: adminPath("settings/database"), icon: Database },
-      { label: "Performance", to: adminPath("settings/performance"), icon: Gauge },
+      { label: "Panel status", to: adminPath("settings/performance"), icon: Gauge },
       { label: "GeoIP", to: adminPath("settings/geoip"), icon: Globe },
       { label: "Backup & restore", to: adminPath("settings/backup"), icon: ArchiveRestore },
     ],

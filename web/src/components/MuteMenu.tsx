@@ -32,7 +32,7 @@ export function MuteButton({ nodeId, name, className }: { nodeId: number; name: 
       setBusy(false);
     }
   };
-  const title = t("Mute notifications about {name}", { name });
+  const title = t("Mute notifications about {name} (SSH logins still come through)", { name });
   return (
     <span
       title={title}

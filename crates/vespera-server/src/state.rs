@@ -300,6 +300,10 @@ pub struct AppState {
     pub ping_gate: crate::ping_gate::PingGate,
     pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
+    /// Rendered status badges by address: (when, SVG).
+    pub badge_cache: Mutex<HashMap<String, (i64, String)>>,
+    /// The secret in the address of the expiry calendar; `None` until the admin makes one.
+    pub calendar_token: RwLock<Option<String>>,
     /// Keeps one address from hammering `/api/public/visitor`.
     pub visitor_gate: crate::rate::IpLimiter,
     /// Nodes whose notifications are muted, by node id.
@@ -329,9 +333,15 @@ pub fn base_kind(event: &str) -> &str {
     }
 }
 
-/// Whether a mute is still on at `t`. It covers every notification about its node.
+/// Whether a mute is still on at `t`.
 pub fn mute_covers(m: &MuteRow, t: i64) -> bool {
     m.until_ts.is_none_or(|u| u > t)
+}
+
+/// Notifications a mute never holds back: someone signing in to a machine is worth
+/// knowing about however noisy that machine is.
+pub fn unmutable(event: &str) -> bool {
+    base_kind(event) == "ssh_login"
 }
 
 impl AppState {
@@ -425,9 +435,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether notifications about `node_id` are muted at `t`.
-    pub fn is_muted(&self, node_id: i64, t: i64) -> bool {
-        self.mutes.read().get(&node_id).is_some_and(|m| mute_covers(m, t))
+    /// Whether a notification of `event` about `node_id` is muted at `t`.
+    pub fn is_muted(&self, node_id: i64, event: &str, t: i64) -> bool {
+        !unmutable(event) && self.mutes.read().get(&node_id).is_some_and(|m| mute_covers(m, t))
     }
 
     /// Whether alerts about `node_id` are silenced at `t`.
@@ -488,5 +498,7 @@ mod tests {
         assert!(mute_covers(&mute(Some(200)), 100));
         assert!(!mute_covers(&mute(Some(200)), 200), "over once the time is up");
         assert_eq!((base_kind("online"), base_kind("load_recover"), base_kind("ping")), ("offline", "load", "ping"));
+        assert!(unmutable("ssh_login"), "SSH logins always get through");
+        assert!(!unmutable("ssh_bruteforce") && !unmutable("offline") && !unmutable("online"));
     }
 }

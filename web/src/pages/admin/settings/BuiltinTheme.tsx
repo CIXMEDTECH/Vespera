@@ -55,6 +55,12 @@ export default function BuiltinThemeSettings() {
                   ))}
                 </Select>
               </Field>
+              <div className="space-y-1 sm:col-span-2">
+                <Switch checked={d.visitor_info} onChange={(v) => set("visitor_info", v)} label={t("Show visitors their IP address on the home page")} />
+                <p className="text-xs text-faint">
+                  {t("A small bar in the bottom left corner with the visitor's own IP address, region and network. A click on the address masks it, and the bar can be folded away. Nothing is stored.")}
+                </p>
+              </div>
             </Section>
 
             <Section

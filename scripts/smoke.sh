@@ -45,19 +45,48 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
-# Muting a node from the dashboard: its notifications are still recorded, marked as muted.
+# Muting a node from the dashboard. SSH logins are the one thing a mute lets through,
+# and they are what the simulated agent sends.
 alerts() { curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "$1"; }
 [ "$(alerts "[a['muted'] for a in d['alerts'] if a.get('node_name') == 'smoke'][0]")" = False ] || fail "notifications not recorded"
 [ "$(alerts "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":3600}' "$BASE/api/admin/mutes/1" >/dev/null || fail "mute"
 sleep 2.5
-[ "$(alerts "[a['muted'] for a in d['alerts'] if a.get('node_name') == 'smoke'][0]")" = True ] || fail "muted notification not marked"
 [ "$(alerts "d['mutes'][0]['node_name'], d['mutes'][0]['until'] is not None")" = "smoke True" ] || fail "dashboard lacks the mute"
+[ "$(alerts "any(a['muted'] for a in d['alerts'])")" = False ] || fail "a mute held back SSH logins"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":null}' "$BASE/api/admin/mutes/1" >/dev/null || fail "permanent mute"
 [ "$(alerts "d['mutes'][0]['until']")" = None ] || fail "permanent mute has an end"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
 [ "$(alerts "len(d['mutes'])")" = 0 ] || fail "mute not lifted"
+
+# Status badges: public images of a node and of a status page; nothing for hidden nodes.
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+curl -sf "$BASE/badge/$UUID.svg" | grep -q '>online<' || fail "node badge"
+curl -sf "$BASE/badge/$UUID.svg?lang=zh&label=box" | grep -q '>box<' || fail "badge label"
+curl -sf "$BASE/badge/$UUID.svg?metric=uptime" | grep -q '%<' || fail "uptime badge"
+curl -s -D - -o /dev/null "$BASE/badge/$UUID.svg" | grep -qi 'content-type: image/svg+xml' || fail "badge type"
+[ "$(code "$BASE/badge/nope.svg")" = 404 ] || fail "badge for an unknown node"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":true,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "hide node"
+[ "$(code "$BASE/badge/$UUID.svg?x=1")" = 404 ] || fail "badge for a hidden node"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":false,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "show node"
+
+# Expiry calendar: nothing until the admin makes its address.
+[ "$(code "$BASE/api/calendar/anything.ics")" = 404 ] || fail "calendar without an address"
+CAL=$(post /api/admin/calendar '{}' | json "d['path']") || fail "calendar address"
+curl -sf "$BASE$CAL" | grep -q 'BEGIN:VCALENDAR' || fail "calendar feed"
+curl -s -D - -o /dev/null "$BASE$CAL" | grep -qi 'content-type: text/calendar' || fail "calendar type"
+OLD=$CAL; CAL=$(post /api/admin/calendar '{}' | json "d['path']")
+[ "$(code "$BASE$OLD")" = 404 ] || fail "old calendar address still works"
+curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/calendar" >/dev/null || fail "calendar off"
+[ "$(code "$BASE$CAL")" = 404 ] || fail "calendar still on"
+
+# The accent picked in the admin UI is the site's, for everyone.
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":"#3e63dd"}' "$BASE/api/admin/accent" >/dev/null || fail "accent"
+curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' || fail "accent not on the public page"
+[ "$(code -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":"blue"}' "$BASE/api/admin/accent")" = 400 ] || fail "bad accent accepted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":""}' "$BASE/api/admin/accent" >/dev/null || fail "accent reset"
+curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' && fail "accent not reset"
 
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }

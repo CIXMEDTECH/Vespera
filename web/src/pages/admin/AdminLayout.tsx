@@ -7,6 +7,7 @@ import { adminPath } from "../../lib/adminBase";
 import { api, type SetupInfo } from "../../lib/api";
 import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
+import { AccentMenu } from "../../components/AccentMenu";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
 import Login from "../Login";
@@ -163,6 +164,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
       <div className="flex items-center gap-1">
         <span className="truncate px-2 text-xs text-faint">{username}</span>
         <div className="ml-auto flex">
+          <AccentMenu />
           <ThemeLangButtons />
           <IconButton onClick={onLogout} title={t("Logout")}>
             <LogOut className="size-4" />

@@ -24,7 +24,7 @@ const CACHE_SECS: i64 = 30;
 const HISTORY_DAYS: u64 = 90;
 const INCIDENTS_SHOWN: usize = 20;
 /// First path segments the panel itself uses.
-const RESERVED: &[&str] = &["api", "admin", "login", "node", "latency", "assets", "flags", "logo"];
+const RESERVED: &[&str] = &["api", "admin", "login", "node", "latency", "assets", "flags", "logo", "badge"];
 
 /// Whether `s` can be the first path segment of the admin UI.
 pub fn valid_admin_path(s: &str) -> bool {

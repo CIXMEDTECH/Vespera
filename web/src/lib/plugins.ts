@@ -30,13 +30,13 @@ export function pluginIcon(name: string | undefined): LucideIcon {
 export const PERMISSION_TEXT: Record<string, string> = {
   nodes: "Read the list of nodes, their live status and traffic totals",
   "nodes:ip": "Read the IP addresses of nodes",
-  events: "Hear when nodes go offline or come back, and of every notification sent",
-  "events:security": "Hear of SSH logins, failed SSH attempts and admin logins, with usernames and source addresses",
+  events: "Be told when nodes go offline or come back, and of every notification sent",
+  "events:security": "Be told of SSH logins, failed SSH attempts and admin logins, with usernames and source addresses",
   notify: "Send notifications through your channels (at most 30 an hour)",
-  http: "Make requests to the hosts listed below",
-  "http:private": "Make requests to private and local addresses, including this server's own network",
-  routes: "Answer requests under its own address, for signed-in admins",
-  "routes:public": "Answer requests from anyone at the paths listed below",
+  http: "Connect to the sites listed below",
+  "http:private": "Connect to private addresses, including this server's own network",
+  routes: "Offer pages and actions of its own, to signed-in admins only",
+  "routes:public": "Be open to anyone at the addresses listed below",
 };
 
 /** Permissions worth a second look. */

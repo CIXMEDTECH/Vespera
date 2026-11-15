@@ -18,10 +18,10 @@ export function useSystem() {
   return useQuery({ queryKey: ["system"], queryFn: () => api.get<SystemInfo>("/api/admin/system"), staleTime: 60_000 });
 }
 
-/** `V0.1.0-BETA.8 · BUILD 3F2A1C9`; builds outside a release have no build id. */
+/** `v0.1.0-beta.8.2 (66ACE8C)`; builds outside a release have no build id. */
 export function buildLabel(s: Pick<SystemInfo, "version" | "git_sha">): string {
-  const build = s.git_sha && s.git_sha !== "unknown" ? ` · BUILD ${s.git_sha}` : "";
-  return `V${s.version}${build}`.toUpperCase();
+  const build = s.git_sha && s.git_sha !== "unknown" ? ` (${s.git_sha.toUpperCase()})` : "";
+  return `v${s.version}${build}`;
 }
 
 /** Whether this viewer may run latency tests. */
@@ -90,22 +90,55 @@ export function useNow(ms = 1000): number {
   return now;
 }
 
-export type Theme = "light" | "dark";
+/** What the viewer picked: light, dark, or whatever their device is in. */
+export type ThemeMode = "auto" | "light" | "dark";
 
-export function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
-  const toggle = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.classList.toggle("dark", next === "dark");
+const THEME_KEY = "vespera-theme";
+const systemDark = () => window.matchMedia("(prefers-color-scheme: dark)");
+
+function savedMode(): ThemeMode {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    if (v === "light" || v === "dark") return v;
+  } catch {
+    /* ignore */
+  }
+  return "auto";
+}
+
+/** Dark or not for a mode. "auto" is the site's default mode when it has one, else the device's. */
+function isDark(mode: ThemeMode): boolean {
+  if (mode !== "auto") return mode === "dark";
+  const site = document.querySelector('meta[name="vespera-color-mode"]')?.getAttribute("content");
+  if (site === "light" || site === "dark") return site === "dark";
+  return systemDark().matches;
+}
+
+function paint(mode: ThemeMode) {
+  const dark = isDark(mode);
+  if (document.documentElement.classList.contains("dark") === dark) return;
+  document.documentElement.classList.toggle("dark", dark);
+  window.dispatchEvent(new Event("vespera-theme"));
+}
+
+// Day turns to night on the device: follow, unless the viewer chose a side.
+systemDark().addEventListener("change", () => paint(savedMode()));
+
+/** The viewer's mode and a function that moves on to the next: auto, light, dark. */
+export function useTheme(): [ThemeMode, () => void] {
+  const [mode, setMode] = useState<ThemeMode>(savedMode);
+  const cycle = () => {
+    const next: ThemeMode = mode === "auto" ? "light" : mode === "light" ? "dark" : "auto";
     try {
-      localStorage.setItem("vespera-theme", next);
+      if (next === "auto") localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, next);
     } catch {
       /* ignore */
     }
-    setTheme(next);
-    window.dispatchEvent(new Event("vespera-theme"));
+    setMode(next);
+    paint(next);
   };
-  return [theme, toggle];
+  return [mode, cycle];
 }
 
 export async function copyText(text: string): Promise<boolean> {

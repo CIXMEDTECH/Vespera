@@ -27,14 +27,14 @@ interface Summary {
   plugins: { id: string; memory: number; dropped_events: number }[];
 }
 
-/** Performance: what the panel's own process is doing right now. */
+/** How the panel itself is doing: memory, connections and what is waiting. */
 export default function Performance() {
   const { t } = useI18n();
   const q = useQuery({ queryKey: ["perf"], queryFn: () => api.get<Summary>("/api/admin/perf/summary"), refetchInterval: 5000 });
   const s = q.data;
   return (
     <>
-      <PageHeader title={t("Performance")} sub={t("What the panel's own process is doing right now.")} />
+      <PageHeader title={t("Panel status")} sub={t("How the panel itself is doing right now.")} />
       {!s ? (
         <div className="flex justify-center py-20">
           <Spinner />
@@ -42,32 +42,25 @@ export default function Performance() {
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Tile label={t("Memory")} value={s.process.rss === null ? "–" : bytes(s.process.rss)} sub={s.process.rss === null ? t("Not reported on {os}", { os: s.process.os }) : t("resident")} />
-            <Tile label={t("Tasks")} value={s.runtime.tasks} sub={t("{n} worker threads", { n: s.runtime.workers })} warn={s.runtime.queued > 100} />
-            <Tile label={t("Connections")} value={s.hub.agents + s.hub.browsers} sub={t("{agents} agents · {browsers} browsers", { agents: s.hub.agents, browsers: s.hub.browsers })} />
-            <Tile label={t("Panel uptime")} value={duration(s.uptime_s, true)} sub={`${s.process.os} · ${s.process.arch}`} />
+            <Tile label={t("Memory in use")} value={s.process.rss === null ? "–" : bytes(s.process.rss)} sub={s.process.rss === null ? t("Not available on this system") : undefined} />
+            <Tile label={t("Nodes online")} value={`${s.hub.online} / ${s.hub.nodes}`} />
+            <Tile label={t("Open pages")} value={s.hub.browsers} sub={t("Browsers watching live data")} />
+            <Tile label={t("Panel uptime")} value={duration(s.uptime_s, true)} />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
-              <CardHeader title={t("Queues")} sub={t("Work waiting its turn. These stay near zero on a healthy panel.")} />
+              <CardHeader title={t("Waiting work")} sub={t("What the panel has not got to yet. These stay near zero when all is well.")} />
               <div className="space-y-3 p-5">
-                <Meter label={t("Database writes")} q={s.queues.writer} />
-                <Meter label={t("Events for notifications")} q={s.queues.alerts} />
-                <Meter label={t("GeoIP lookups")} q={s.queues.geoip} />
-                <Meter label={t("Runtime queue")} q={{ len: s.runtime.queued, max: 1000 }} />
+                <Meter label={t("Monitoring data to save")} q={s.queues.writer} />
+                <Meter label={t("Events to check for notifications")} q={s.queues.alerts} />
+                <Meter label={t("IP addresses to look up")} q={s.queues.geoip} />
               </div>
             </Card>
             <Card>
-              <CardHeader title={t("Database connections")} sub={t("Busy connections of each pool. A pool that stays full makes requests wait.")} />
+              <CardHeader title={t("Database connections")} sub={t("Connections in use. Pages load slowly when one stays full.")} />
               <div className="space-y-3 p-5">
-                <Meter label={t("Settings and nodes (SQLite)")} q={{ len: s.db.meta.busy, max: s.db.meta.max }} />
+                <Meter label={t("Settings and nodes")} q={{ len: s.db.meta.busy, max: s.db.meta.max }} />
                 {s.db.mon && <Meter label={`${t("Monitoring data")} (${s.db.mon_kind === "postgres" ? "PostgreSQL" : "SQLite"})`} q={{ len: s.db.mon.busy, max: s.db.mon.max }} />}
-                <dl className="num grid grid-cols-2 gap-x-6 gap-y-1.5 pt-1 text-xs text-muted">
-                  <Stat k={t("Nodes online")} v={`${s.hub.online} / ${s.hub.nodes}`} />
-                  <Stat k={t("Open files")} v={s.process.fds ?? "–"} />
-                  <Stat k={t("Virtual memory")} v={s.process.virt === null ? "–" : bytes(s.process.virt)} />
-                  <Stat k={t("CPU threads")} v={s.process.threads} />
-                </dl>
               </div>
             </Card>
           </div>
@@ -77,8 +70,8 @@ export default function Performance() {
               <dl className="num divide-y divide-line text-sm">
                 {s.plugins.map((p) => (
                   <div key={p.id} className="flex items-center gap-3 px-5 py-2.5">
-                    <dt className="min-w-0 flex-1 truncate font-mono text-xs">{p.id}</dt>
-                    {p.dropped_events > 0 && <span className="text-xs text-warn">{t("{n} events dropped", { n: p.dropped_events })}</span>}
+                    <dt className="min-w-0 flex-1 truncate">{p.id}</dt>
+                    {p.dropped_events > 0 && <span className="text-xs text-warn">{t("{n} events missed", { n: p.dropped_events })}</span>}
                     <dd>{bytes(p.memory)}</dd>
                   </div>
                 ))}
@@ -91,22 +84,13 @@ export default function Performance() {
   );
 }
 
-function Tile({ label, value, sub, warn }: { label: string; value: ReactNode; sub?: ReactNode; warn?: boolean }) {
+function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <Card className="px-5 py-4">
       <div className="text-xs text-muted">{label}</div>
-      <div className={cx("num mt-1 text-2xl font-semibold tracking-tight", warn && "text-warn")}>{value}</div>
+      <div className="num mt-1 text-2xl font-semibold tracking-tight">{value}</div>
       {sub && <div className="mt-0.5 truncate text-[11px] text-faint">{sub}</div>}
     </Card>
-  );
-}
-
-function Stat({ k, v }: { k: string; v: ReactNode }) {
-  return (
-    <div className="flex justify-between gap-2">
-      <dt>{k}</dt>
-      <dd className="text-fg">{v}</dd>
-    </div>
   );
 }
 

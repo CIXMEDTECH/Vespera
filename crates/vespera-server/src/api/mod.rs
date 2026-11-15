@@ -1,6 +1,8 @@
 mod admin;
 mod auth;
 mod backup;
+mod badge;
+mod calendar;
 pub mod dashboard;
 mod maintenance;
 mod mutes;
@@ -97,6 +99,11 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/plugins/{id}/ui-token", post(plugins::ui_token))
         .route("/api/plugin/{id}/{*rest}", any(plugins::dispatch).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/admin/perf/summary", get(perf::summary))
+        .route("/api/admin/accent", put(admin::accent_put))
+        .route("/api/admin/calendar", get(calendar::get).post(calendar::create).delete(calendar::delete))
+        .route("/api/calendar/{file}", get(calendar::feed))
+        .route("/badge/{file}", get(badge::node))
+        .route("/badge/status/{file}", get(badge::status_page))
         .route("/api/admin/mutes/{node_id}", put(mutes::set).delete(mutes::delete))
         .route("/api/admin/channels", get(admin::channels_list).post(admin::channel_create))
         .route("/api/admin/channels/{id}", put(admin::channel_update).delete(admin::channel_delete))

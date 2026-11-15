@@ -13,7 +13,7 @@ use super::now;
 // nodes
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, Default, FromRow)]
 pub struct Node {
     pub id: i64,
     pub uuid: String,

@@ -353,7 +353,7 @@ fn channels_for(st: &St, row: &RuleRow) -> Vec<models::ChannelRow> {
 /// Record the notification and send it to every channel at once, unless its node is
 /// muted; returns the first error.
 pub async fn deliver(st: &St, channels: Vec<models::ChannelRow>, c: &Composed) -> anyhow::Result<()> {
-    let muted = c.node_id.is_some_and(|id| st.is_muted(id, now()));
+    let muted = c.node_id.is_some_and(|id| st.is_muted(id, &c.event, now()));
     let line = format!("{} | {}", c.title, c.body.replace('\n', " / "));
     models::audit(&st.meta.pool, "alert", &if muted { format!("[muted] {line}") } else { line }, "").await;
     let mut first_err = None;

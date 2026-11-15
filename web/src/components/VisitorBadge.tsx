@@ -1,9 +1,7 @@
 import { useState } from "react";
-import { useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Globe, X } from "lucide-react";
-import { ADMIN_BASE } from "../lib/adminBase";
 import { api, type VisitorInfo } from "../lib/api";
 import { countryName } from "../lib/flags";
 import { useSite } from "../lib/hooks";
@@ -33,14 +31,13 @@ export function maskIp(ip: string): string {
 }
 
 /**
- * "Your IP: … | region | network" in the bottom left corner of every page of the
- * panel, for whoever is looking at it. A click on the address masks it, and the
+ * "Your IP: … | region | network" in the bottom left corner of the home page, for
+ * whoever is looking at it. A click on the address masks it, and the
  * whole bar folds into its icon.
  */
 export function VisitorBadge() {
   const { t, lang } = useI18n();
   const site = useSite();
-  const loc = useLocation();
   const [mode, setModeState] = useState<Mode>(saved);
   const q = useQuery({
     queryKey: ["visitor"],
@@ -62,10 +59,8 @@ export function VisitorBadge() {
   };
   const place = [v.city, v.region, countryName(v.country, lang) || v.country_name].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", ");
   const network = [v.asn, v.org].filter(Boolean).join(" ");
-  // Past the sidebar on admin pages.
-  const admin = !!ADMIN_BASE && (loc.pathname === ADMIN_BASE || loc.pathname.startsWith(`${ADMIN_BASE}/`));
   const surface =
-    "border border-line bg-panel/80 shadow-lg shadow-black/5 backdrop-blur-xl backdrop-saturate-150 " +
+    "border border-line/70 bg-panel/50 shadow-lg shadow-black/5 backdrop-blur-xl backdrop-saturate-150 " +
     "[@media(prefers-reduced-transparency:reduce)]:bg-panel [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none";
   // Both forms leave and arrive through the corner they sit in.
   const spring = { type: "spring", bounce: 0, duration: 0.35 } as const;
@@ -73,7 +68,7 @@ export function VisitorBadge() {
   const sep = <span className="shrink-0 text-faint/60">|</span>;
 
   return (
-    <div className={cx("pointer-events-none fixed bottom-4 left-4 z-40 max-w-[calc(100vw-2rem)]", admin && "lg:left-64 lg:max-w-[calc(100vw-17rem)]")}>
+    <div className="pointer-events-none fixed bottom-4 left-4 z-40 max-w-[calc(100vw-2rem)]">
       <AnimatePresence mode="wait" initial={false}>
         {mode === "hidden" ? (
           <motion.button

@@ -1,7 +1,6 @@
-import { AccentMenu } from "./AccentMenu";
 import { Link } from "react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun } from "lucide-react";
+import { Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun, SunMoon } from "lucide-react";
 import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { live as liveStore, useLive } from "../lib/live";
@@ -42,16 +41,17 @@ export function SiteFooter() {
 }
 
 export function ThemeLangButtons() {
-  const [theme, toggle] = useTheme();
+  const [mode, cycle] = useTheme();
   const { lang, setLang, t } = useI18n();
+  const Icon = mode === "auto" ? SunMoon : mode === "dark" ? Moon : Sun;
+  const label = mode === "auto" ? t("Theme: follows your device") : mode === "dark" ? t("Theme: dark") : t("Theme: light");
   return (
     <>
       <IconButton title={t("Language")} onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
         <Languages className="size-4" />
       </IconButton>
-      <AccentMenu />
-      <IconButton title={t("Theme")} onClick={toggle}>
-        {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+      <IconButton title={label} aria-label={label} onClick={cycle}>
+        <Icon className="size-4" />
       </IconButton>
     </>
   );
@@ -151,14 +151,6 @@ export function TopBar() {
           </Link>
           <ConnectionPill />
           <div className="ml-auto flex items-center gap-1">
-            <Link
-              to="/latency"
-              title={t("Latency overview")}
-              className="topbar-btn inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
-            >
-              <Activity className="size-3.5" />
-              <span className="hidden sm:inline">{t("Latency")}</span>
-            </Link>
             <ThemeLangButtons />
             {me.data ? (
               // A full page load: only pages under the admin path are told where it is.

@@ -5,6 +5,7 @@ import { ExternalLink, Gauge, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type AdminNode, type PingTask, type StatusPageConfig } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { Badge, Button, Card, Checkbox, Empty, Field, IconButton, Input, Modal, Spinner, Switch, Textarea, errorText, useConfirm, useToast } from "../../components/ui";
+import { BadgeSnippet } from "../../components/BadgeSnippet";
 import { NodeSelector } from "../../components/NodeSelector";
 import { PageHeader } from "./AdminLayout";
 
@@ -161,6 +162,12 @@ function PageEditor({ page, nodes, tasks, onClose, onSaved }: { page: StatusPage
           )}
           <Switch checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label={t("Published")} />
         </div>
+        {page && (
+          <div className="space-y-1.5 sm:col-span-2">
+            <span className="text-xs font-medium text-muted">{t("Badge")}</span>
+            <BadgeSnippet path={`/badge/status/${page.slug}.svg`} link={`/${page.slug}`} name={page.title} unavailable={page.enabled ? undefined : t("Publish the page to get its badge.")} />
+          </div>
+        )}
         <p className="text-xs text-warn sm:col-span-2">
           {t("Anyone with the link can see this page without logging in, even on a private site, and hidden nodes picked here are shown. It lists node names, regions, availability and the chosen task names, never IP addresses or probe targets.")}
         </p>

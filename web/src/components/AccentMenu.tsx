@@ -2,20 +2,32 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Droplet } from "lucide-react";
-import { ACCENTS, savedAccent, setAccent } from "../lib/accent";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ACCENTS } from "../lib/accent";
+import { api, type Settings } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { IconButton, cx } from "./ui";
+import { applyThemeColors } from "../lib/themeColors";
+import { IconButton, cx, errorText, useToast } from "./ui";
 
 const WIDTH = 176;
 const MAX_HEIGHT = 420;
 
-/** The droplet in the top bar: a menu of named colors to tint the panel with, for this viewer only. */
+/**
+ * The droplet in the admin sidebar: a menu of named colors. The pick becomes the
+ * site's accent, in light and dark mode alike, for everyone who visits.
+ */
 export function AccentMenu() {
   const { t } = useI18n();
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState<string | null>(savedAccent);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: () => api.get<Settings>("/api/admin/settings") });
+  // One color in both modes is a pick from this menu; anything else was set under Appearance.
+  const s = settings.data;
+  const current = s && s.accent_light && s.accent_light === s.accent_dark ? s.accent_light : null;
+  const custom = !!s && !current && !!(s.accent_light || s.accent_dark);
   // Where the menu goes: under the button, or above it when there is more room there.
   const [place, setPlace] = useState({ left: 0, top: 0, height: MAX_HEIGHT, origin: "top right" });
 
@@ -46,9 +58,20 @@ export function AccentMenu() {
     };
   }, [open]);
 
-  const pick = (hex: string | null) => {
-    setCurrent(hex);
-    setAccent(hex);
+  const pick = async (hex: string | null) => {
+    if (!s) return;
+    const next = { ...s, accent_light: hex ?? "", accent_dark: hex ?? "" };
+    // Shown at once here; visitors get it with their next page.
+    qc.setQueryData(["settings"], next);
+    applyThemeColors(next);
+    window.dispatchEvent(new Event("vespera-theme"));
+    try {
+      await api.put("/api/admin/accent", { color: hex ?? "" });
+    } catch (e) {
+      qc.setQueryData(["settings"], s);
+      applyThemeColors(s);
+      toast(errorText(e), "bad");
+    }
   };
   const item = "flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors hover:bg-panel-2 active:bg-line/60";
 
@@ -71,10 +94,10 @@ export function AccentMenu() {
               style={{ left: place.left, top: place.top, maxHeight: place.height, width: WIDTH, transformOrigin: place.origin }}
               className="fixed z-[70] flex flex-col overflow-y-auto overscroll-contain rounded-xl border border-line bg-panel/95 p-1.5 shadow-xl shadow-black/10 backdrop-blur-xl"
             >
-              <button type="button" role="menuitemradio" aria-checked={current === null} className={item} onClick={() => pick(null)}>
+              <button type="button" role="menuitemradio" aria-checked={current === null && !custom} className={item} onClick={() => pick(null)}>
                 <span className="size-3 shrink-0 rounded-full border border-line bg-panel-2" />
                 <span className="min-w-0 flex-1 truncate">{t("Default")}</span>
-                {current === null && <Check className="size-3.5 text-muted" />}
+                {current === null && !custom && <Check className="size-3.5 text-muted" />}
               </button>
               {ACCENTS.map(([name, hex]) => (
                 <button key={hex} type="button" role="menuitemradio" aria-checked={current === hex} className={item} onClick={() => pick(hex)}>

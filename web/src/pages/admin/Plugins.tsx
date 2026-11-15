@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, ExternalLink, Puzzle, ScrollText, Settings2, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { adminPath } from "../../lib/adminBase";
 import { api, ApiError, localText, type PluginInfo } from "../../lib/api";
-import { bytes } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { PERMISSION_TEXT, SENSITIVE, pluginIcon, usePlugins } from "../../lib/plugins";
 import { hasSettings } from "../../components/ConfigForm";
@@ -79,7 +78,7 @@ export default function PluginsPage() {
     <>
       <PageHeader
         title={t("Plugins")}
-        sub={t("Plugins add to what the panel does. Each runs in a sandbox and can only do what you approve, but a plugin you approve does act on your panel: install ones you trust.")}
+        sub={t("Plugins add to what the panel does. A plugin can only do what you approve, and what you approve it really does: install only ones you trust.")}
         right={
           <>
             <input
@@ -177,8 +176,7 @@ export default function PluginsPage() {
                       {t("Settings")}
                     </Link>
                   )}
-                  {p.stats && <span className="num ml-2 text-[11px] text-faint">{bytes(p.stats.memory)}</span>}
-                  <span className="ml-auto flex">
+                                    <span className="ml-auto flex">
                     <IconButton title={t("Log")} onClick={() => setLogs(p)}>
                       <ScrollText className="size-4" />
                     </IconButton>
@@ -246,7 +244,6 @@ function ReviewDialog({ plugin, busy, onClose, onApprove }: { plugin: PluginInfo
             </li>
           ))}
         </ul>
-        <p className="text-xs text-faint">{t("Limits: {mem} MB of memory, {ms} ms per run.", { mem: m.limits.memory_mb, ms: m.limits.timeout_ms })}</p>
       </div>
     </Modal>
   );
@@ -272,7 +269,7 @@ function LogDialog({ plugin, onClose }: { plugin: PluginInfo; onClose: () => voi
           {q.data.lines.join("\n")}
         </pre>
       )}
-      <p className="mt-2 text-xs text-faint">{t("The last 64 KB, kept in memory only.")}</p>
+      <p className="mt-2 text-xs text-faint">{t("Only the latest entries are kept; they are cleared when the panel restarts.")}</p>
     </Modal>
   );
 }

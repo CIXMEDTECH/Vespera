@@ -720,6 +720,32 @@ pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQ
 // settings, sessions, system
 // ---------------------------------------------------------------------------
 
+#[derive(Deserialize)]
+pub struct AccentReq {
+    /// `#rrggbb`, or empty for the theme's own accent.
+    color: String,
+}
+
+/// Set the site's accent for both color modes: the droplet menu of the admin UI.
+pub async fn accent_put(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<AccentReq>,
+) -> JsonResult {
+    let color = req.color.trim().to_lowercase();
+    if !color.is_empty() && !super::valid_hex_color(&color) {
+        return Err(ApiError::bad_request("colors must look like #rrggbb"));
+    }
+    let mut s = (*st.settings()).clone();
+    s.accent_light = color.clone();
+    s.accent_dark = color;
+    st.save_settings(s).await?;
+    crate::static_files::invalidate_index();
+    models::audit(&st.meta.pool, "settings_changed", "accent", &ip).await;
+    ok()
+}
+
 pub async fn settings_get(State(st): State<St>, _u: AdminUser) -> Json<Settings> {
     Json(st.settings().masked())
 }

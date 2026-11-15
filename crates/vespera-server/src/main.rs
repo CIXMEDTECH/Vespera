@@ -231,6 +231,10 @@ async fn serve(cfg: Config) -> Result<()> {
         maintenance: RwLock::new(Arc::new(models::maintenance_all(&db.pool).await?)),
         status_pages: RwLock::new(Arc::new(models::status_pages_all(&db.pool).await?)),
         mutes: Default::default(),
+        badge_cache: Mutex::new(Default::default()),
+        calendar_token: RwLock::new(
+            models::settings_all(&db.pool).await?.remove("calendar_token").filter(|t| !t.is_empty()),
+        ),
         visitor_gate: rate::IpLimiter::new(20, Duration::from_secs(60)),
         status_cache: Mutex::new(Default::default()),
         ping_overview_cache: Default::default(),
