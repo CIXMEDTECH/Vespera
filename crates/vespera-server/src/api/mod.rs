@@ -89,6 +89,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
         .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
         .route("/api/admin/plugins", get(plugins::list).post(plugins::upload).layer(DefaultBodyLimit::max(16 << 20)))
+        .route("/api/admin/plugins/market", get(plugins::market))
+        .route("/api/admin/plugins/market/{id}/install", post(plugins::market_install))
         .route("/api/admin/plugins/{id}", delete(plugins::delete))
         .route("/api/admin/plugins/{id}/enable", post(plugins::enable))
         .route("/api/admin/plugins/{id}/disable", post(plugins::disable))

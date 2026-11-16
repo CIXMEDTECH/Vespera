@@ -10,7 +10,7 @@ import { Section, SettingsForm, type Setter } from "./SettingsForm";
 export default function AgentSettings() {
   const { t } = useI18n();
   return (
-    <SettingsForm title={t("Agent")} sub={t("Install commands and automatic updates.")}>
+    <SettingsForm title={t("Agent")} sub={t("Install commands, downloads and automatic updates.")}>
       {(d, set) => (
         <>
           <Section title={t("Installation")}>
@@ -20,6 +20,17 @@ export default function AgentSettings() {
               className="sm:col-span-2"
             >
               <Input value={d.install_mirror} placeholder="https://ghfast.top/" onChange={(e) => set("install_mirror", e.target.value)} />
+            </Field>
+            <Field
+              label={t("Plugin market address")}
+              hint={t("The catalog the plugin market reads. Leave empty for the official one; the download mirror above also applies to it.")}
+              className="sm:col-span-2"
+            >
+              <Input
+                value={d.plugin_market_url}
+                placeholder="https://raw.githubusercontent.com/CIXMEDTECH/Vespera-Plugin-Market/main/v1.json"
+                onChange={(e) => set("plugin_market_url", e.target.value)}
+              />
             </Field>
           </Section>
           <AgentUpdates d={d} set={set} />

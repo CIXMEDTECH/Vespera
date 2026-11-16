@@ -1,8 +1,16 @@
 # 插件开发
 
-插件用来给 Vespera 增加功能：定时任务、对节点事件作出反应、发送通知、提供自己的接口和后台页面。插件是一个 zip 包，里面有一份清单 `vespera-plugin.json` 和一个 JavaScript 脚本，在 **管理 → 插件** 里上传、审批、启用。
+插件用来给 Vespera 增加功能：定时任务、对节点事件作出反应、发送通知、提供自己的接口和后台页面。插件是一个 zip 包，里面有一份清单 `vespera-plugin.json` 和一个 JavaScript 脚本。在 **插件 → 插件市场** 里安装，或在 **插件 → 已安装** 里上传 zip，然后审批、启用。
 
-内置的流量报告、续费日历和状态图片都是插件，用的接口和第三方插件完全一样，是最完整的参考：[`examples/plugin-traffic-report`](../examples/plugin-traffic-report)（定时任务与发送通知）、[`examples/plugin-billing-calendar`](../examples/plugin-billing-calendar)（后台页面与带密钥的公开地址）、[`examples/plugin-status-image`](../examples/plugin-status-image)（公开的图片地址）。最小的示例见 [`examples/plugin-hello`](../examples/plugin-hello)，打包方式：
+面板本身不再附带插件。官方插件各有自己的仓库，是最完整的参考，也都带有测试、可复现的打包脚本和发布工作流：
+
+| 仓库 | 演示了什么 |
+|---|---|
+| [Plugin-Traffic-Report](https://github.com/CIXMEDTECH/Plugin-Traffic-Report) | 定时任务与发送通知 |
+| [Plugin-Billing-Calendar](https://github.com/CIXMEDTECH/Plugin-Billing-Calendar) | 后台页面与带密钥的公开地址 |
+| [Plugin-Status-Image](https://github.com/CIXMEDTECH/Plugin-Status-Image) | 公开的图片地址、PNG/JPEG 与实时流、自带字体 |
+
+最小的示例见 [`examples/plugin-hello`](../examples/plugin-hello)，打包方式：
 
 ```bash
 cd examples/plugin-hello && zip -r ../hello.zip . && cd -
@@ -50,7 +58,7 @@ fonts/…               可选，.ttf / .otf / .ttc 字体，面板把插件的 
 
 | 字段 | 说明 |
 |---|---|
-| `id` | 必需。1–32 位小写字母、数字、`-`、`_`，同时是接口路径的一部分。不能和内置插件重名 |
+| `id` | 必需。1–32 位小写字母、数字、`-`、`_`，同时是接口路径的一部分。不能是 `market` |
 | `name`、`description` | `name` 必需。字符串，或按语言给出的对象（`zh`、`en`） |
 | `author`、`version`、`url` | 显示在插件列表里 |
 | `icon` | 图标名：`bell`、`bar-chart`、`file`、`globe`、`hand`、`mail`、`send`、`server`、`settings`、`shield`、`wrench`，其他值显示为拼图块 |
@@ -80,7 +88,7 @@ fonts/…               可选，.ttf / .otf / .ttc 字体，面板把插件的 
 | `routes` | 注册需要管理员登录才能访问的路由 |
 | `routes:public` | 让 `public_routes` 里的路径对所有人开放 |
 
-第三方插件安装后默认是关闭的。启用时后台会列出它申请的全部权限、可访问的主机和公开路径，管理员批准后才会运行。批准记录的是这组内容本身：升级后的版本如果申请了别的权限、主机或公开路径，插件会被停用，直到重新批准。
+插件安装后默认是关闭的，无论是上传的还是从插件市场安装的。启用时后台会列出它申请的全部权限、可访问的主机和公开路径，管理员批准后才会运行。批准记录的是这组内容本身：升级后的版本如果申请了别的权限、主机或公开路径，插件会被停用，直到重新批准。
 
 ## 脚本
 
@@ -113,7 +121,7 @@ v.cron("0 9 * * *", async () => {
 | `v.storage.set(key, value)` | – | 保存任意可 JSON 序列化的值。键最长 128 字节，值最大 64 KiB，每个插件最多 1000 个键 |
 | `v.storage.delete(key)`、`v.storage.keys(prefix)` | – | 删除；列出以 `prefix` 开头的键 |
 | `v.time.now()` | – | 同步。服务器本地时间：`{ ts, year, month, day, hour, minute, second, weekday, date, offset_min }`，`weekday` 为 1（周一）到 7（周日） |
-| `v.site.info()` | – | `{ name, url, version, private }`。`private` 为真时站点要求登录，对外公开内容的插件应当不再提供 |
+| `v.site.info()` | – | `{ name, url, version, private }`。`private` 为真时站点要求登录；插件的公开地址（`public_routes`）不受影响，是否在私有站点上继续提供由插件自己决定 |
 | `v.token()` | – | 一个随机密钥（48 位十六进制），来自系统的安全随机源。脚本里只有 `Math.random`，不要用它生成密钥 |
 | `v.cron(expr, fn)` | – | 同步注册。五段式表达式“分 时 日 月 周”，按服务器时区，支持 `*`、`a-b`、`a,b`、`*/n`；周日为 0 或 7 |
 | `v.nodes.list()` | `nodes` | 节点数组：`id`、`uuid`、`name`、`group`、`tags`、`weight`、`hidden`、`online`、`region`、`os`、`arch`、`cpu_cores`、`mem_total`、`disk_total`、`expired_at`、`traffic_limit`；有 `nodes:ip` 时还有 `ipv4`、`ipv6`；有 `nodes:billing` 时还有 `price`、`currency`、`billing_cycle`（天）、`auto_renew` |
@@ -188,7 +196,7 @@ v.route("GET", "/live.mjpeg", () => ({ stream: async () => drawSvg(), interval: 
 - SVG 里引用的外部文件和网址不会被读取。
 - 同一个插件同时最多 32 路实时流，每路最长 1 小时；看的人关掉页面，流就结束，`stream` 函数随之释放。同一地址（路径加参数）的多个观看者共用每一帧，一百个人看也只画一次。
 - 画某一帧时 `stream` 抛出异常或超时（10 秒），这一帧跳过；连续 3 次失败，流结束。
-- 内置的“状态图片”插件就是这样做的，见 [`examples/plugin-status-image`](../examples/plugin-status-image)。
+- “状态图片”插件就是这样做的，见 [Plugin-Status-Image](https://github.com/CIXMEDTECH/Plugin-Status-Image)。
 
 ## 配置项
 
@@ -247,8 +255,20 @@ v.route("GET", "/live.mjpeg", () => ({ stream: async () => drawSvg(), interval: 
 - **接口调用**：同时进行中的调用最多 64 个，单次调用最长 30 秒。
 - 一个插件出错或被停用不影响面板和其他插件。
 
+## 发布到插件市场
+
+[插件市场](https://github.com/CIXMEDTECH/Vespera-Plugin-Market) 是一个目录仓库：它记录每个插件的信息、安装包地址和安装包的 SHA-256，安装包仍由作者自己托管。面板下载安装包后先核对 SHA-256，再像上传的 zip 一样安装。
+
+1. 把插件放在一个公开的 GitHub 仓库里。可以照搬官方插件仓库的 `scripts/pack.mjs` 和 `.github/workflows/release.yml`：推送 `v<版本>` 标签就会测试、打包，并把 `<id>-<版本>.zip` 附到 Release 上。
+2. 在插件市场仓库用“在 GitHub 中开源的插件”模板提一个 Issue，只需要填仓库地址和分类。检查通过后会自动发起上架 PR。
+3. 之后每发布一个新的 Release，市场会在 6 小时内发起更新 PR。新版本申请了更多权限时，面板升级后会停用插件，直到管理员重新批准。
+
+安装包的要求：清单在 zip 根目录（或唯一的一层目录下），`version` 与 Release 标签一致，同一个地址的内容以后不再改变。
+
+管理员可以在 **系统 → Agent → 插件市场地址** 里换成自建的目录，格式见插件市场仓库的 README。
+
 ## 调试
 
 插件列表里每个插件都有日志按钮，显示 `v.log.*` 和 `console.*` 的输出，以及未捕获的异常、被中断的超时。日志只保留最近的 64 KB，存在内存里，面板重启后清空。
 
-修改代码后重新打包上传即可，已启用且权限没有变化的插件会直接以新代码重新启动。**系统 → 性能分析** 的概览里可以看到每个运行中插件占用的内存和被丢弃的事件数。
+修改代码后重新打包上传即可，已启用且权限没有变化的插件会直接以新代码重新启动。插件的逻辑可以脱离面板测试：官方插件仓库的 `test/vm.mjs` 在 Node 里加载 `main.js` 并替换掉 `vespera` 接口。**系统 → 性能分析** 的概览里可以看到每个运行中插件占用的内存和被丢弃的事件数。

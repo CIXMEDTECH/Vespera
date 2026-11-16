@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AppWindow, ExternalLink, Puzzle, ScrollText, Settings2, ShieldAlert, Trash2, Upload } from "lucide-react";
+import { AppWindow, ArrowUpCircle, Download, ExternalLink, Puzzle, ScrollText, Settings2, ShieldAlert, Store, Trash2, Upload } from "lucide-react";
 import { adminPath } from "../../lib/adminBase";
 import { api, ApiError, localText, type PluginInfo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { PERMISSION_TEXT, SENSITIVE, pluginIcon, usePlugins } from "../../lib/plugins";
+import { PERMISSION_TEXT, SENSITIVE, pluginIcon, useMarket, usePlugins } from "../../lib/plugins";
 import { hasSettings } from "../../components/ConfigForm";
 import { Badge, Button, Card, Empty, IconButton, Modal, Spinner, Switch, cx, errorText, useConfirm, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
@@ -17,6 +17,9 @@ export default function PluginsPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const list = usePlugins();
+  // Versions on offer, for update hints; nothing is shown when the market is unreachable.
+  const market = useMarket();
+  const offered = new Map((market.data?.plugins ?? []).map((m) => [m.id, m]));
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [review, setReview] = useState<PluginInfo | null>(null);
@@ -63,6 +66,19 @@ export default function PluginsPage() {
       refresh();
     }
   };
+  const fromMarket = async (p: PluginInfo) => {
+    setBusy(p.id);
+    try {
+      const r = await api.post<{ id: string; version: string }>(`/api/admin/plugins/market/${p.id}/install`);
+      toast(t("Installed {name}", { name: `${r.id} ${r.version}` }));
+    } catch (e) {
+      toast(errorText(e), "bad");
+    } finally {
+      setBusy(null);
+      refresh();
+      qc.invalidateQueries({ queryKey: ["plugin-market"] });
+    }
+  };
   const remove = async (p: PluginInfo) => {
     const name = localText(p.manifest?.name, lang) || p.id;
     if (!(await confirm({ title: t("Delete plugin"), body: t("{name}, with its settings and everything it stored.", { name }), confirmText: t("Delete"), danger: true }))) return;
@@ -92,10 +108,17 @@ export default function PluginsPage() {
                 e.target.value = "";
               }}
             />
-            <Button variant="primary" loading={uploading} onClick={() => input.current?.click()}>
+            <Button loading={uploading} onClick={() => input.current?.click()}>
               <Upload className="size-4" />
               {t("Upload plugin")}
             </Button>
+            <Link
+              to={adminPath("plugins/market")}
+              className="ui-btn ui-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-3.5 text-sm font-medium whitespace-nowrap text-accent-fg transition-[filter] hover:brightness-105"
+            >
+              <Store className="size-4" />
+              {t("Plugin market")}
+            </Link>
           </>
         }
       />
@@ -106,6 +129,10 @@ export default function PluginsPage() {
       ) : !list.data?.length ? (
         <Card>
           <Empty icon={<Puzzle className="size-6" />} title={t("No plugins installed")}>
+            <Link to={adminPath("plugins/market")} className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+              <Store className="size-3.5" />
+              {t("Browse the plugin market")}
+            </Link>
             <a
               href="https://github.com/CIXMEDTECH/Vespera/blob/main/docs/PLUGIN.md"
               target="_blank"
@@ -122,6 +149,8 @@ export default function PluginsPage() {
           {list.data.map((p) => {
             const m = p.manifest;
             const Icon = pluginIcon(m?.icon);
+            const offer = offered.get(p.id);
+            const update = !!offer?.update;
             return (
               <Card key={p.id} className="flex flex-col">
                 <div className="flex items-start gap-3 p-5">
@@ -132,8 +161,10 @@ export default function PluginsPage() {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="truncate text-sm font-semibold">{localText(m?.name, lang) || p.id}</span>
                       <span className="num text-xs text-faint">v{p.version}</span>
-                      {p.builtin && <Badge>{t("Built in")}</Badge>}
-                      {p.running ? (
+                      {update && <Badge tone="accent">{t("{v} available", { v: offer!.version })}</Badge>}
+                      {p.missing ? (
+                        <Badge tone="warn">{t("Not installed")}</Badge>
+                      ) : p.running ? (
                         <Badge tone="ok">{t("Running")}</Badge>
                       ) : p.last_error ? (
                         <Badge tone="bad">{t("Stopped")}</Badge>
@@ -143,7 +174,7 @@ export default function PluginsPage() {
                         <Badge>{t("Off")}</Badge>
                       )}
                     </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-muted">{localText(m?.description, lang)}</p>
+                    <p className="mt-1 line-clamp-2 text-xs text-muted">{localText(m?.description, lang) || (offer && localText(offer.description, lang))}</p>
                     {m?.author && <p className="mt-1 text-[11px] text-faint">{m.author}</p>}
                   </div>
                   {m && (
@@ -152,10 +183,21 @@ export default function PluginsPage() {
                     </span>
                   )}
                 </div>
+                {p.missing && (
+                  <p className="mx-5 mb-4 rounded-md border border-warn/25 bg-warn/10 px-3 py-2 text-xs text-warn">
+                    {t("This plugin no longer comes with the panel. Its settings and data are kept: install it from the plugin market to use it again.")}
+                  </p>
+                )}
                 {p.last_error && (
                   <p className="mx-5 mb-4 rounded-md border border-bad/20 bg-bad/10 px-3 py-2 text-xs break-words text-bad">{p.last_error}</p>
                 )}
                 <div className="mt-auto flex flex-wrap items-center gap-1 border-t border-line px-3 py-2">
+                  {(update || (p.missing && offer)) && (
+                    <Button size="sm" variant="primary" loading={busy === p.id} disabled={!!offer?.incompatible} onClick={() => fromMarket(p)}>
+                      {p.missing ? <Download className="size-3.5" /> : <ArrowUpCircle className="size-3.5" />}
+                      {p.missing ? t("Install") : t("Upgrade")}
+                    </Button>
+                  )}
                   {p.running &&
                     m?.pages.map((page, i) => (
                       <Link
@@ -176,7 +218,7 @@ export default function PluginsPage() {
                       {t("Settings")}
                     </Link>
                   )}
-                                    <span className="ml-auto flex">
+                  <span className="ml-auto flex">
                     <IconButton title={t("Log")} onClick={() => setLogs(p)}>
                       <ScrollText className="size-4" />
                     </IconButton>
@@ -191,11 +233,9 @@ export default function PluginsPage() {
                         <ExternalLink className="size-4" />
                       </a>
                     )}
-                    {!p.builtin && (
-                      <IconButton title={t("Delete")} onClick={() => remove(p)} className="hover:text-bad">
-                        <Trash2 className="size-4" />
-                      </IconButton>
-                    )}
+                    <IconButton title={t("Delete")} onClick={() => remove(p)} className="hover:text-bad">
+                      <Trash2 className="size-4" />
+                    </IconButton>
                   </span>
                 </div>
               </Card>

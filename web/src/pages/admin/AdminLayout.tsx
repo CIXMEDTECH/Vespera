@@ -32,6 +32,7 @@ const GeoIpSettings = lazy(() => import("./settings/GeoIp"));
 const BackupSettings = lazy(() => import("./settings/Backup"));
 const Performance = lazy(() => import("./settings/Performance"));
 const PluginsPage = lazy(() => import("./Plugins"));
+const PluginMarket = lazy(() => import("./PluginMarket"));
 const PluginSettings = lazy(() => import("./PluginSettings"));
 const PluginPage = lazy(() => import("./PluginPage"));
 
@@ -99,6 +100,7 @@ export default function AdminLayout() {
                 <Route path="themes" element={<ThemesPage />} />
                 <Route path="appearance" element={<ThemeGlobal />} />
                 <Route path="plugins" element={<PluginsPage />} />
+                <Route path="plugins/market" element={<PluginMarket />} />
                 <Route path="plugins/:id/settings" element={<PluginSettings />} />
                 <Route path="plugins/:id/page/:index" element={<PluginPage />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />

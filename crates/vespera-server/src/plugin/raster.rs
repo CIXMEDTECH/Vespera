@@ -161,12 +161,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vespera-raster-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("fonts")).unwrap();
-        // The font the status image plugin ships.
-        std::fs::write(
-            dir.join("fonts/font.ttf"),
-            include_bytes!("../../../../examples/plugin-status-image/fonts/NotoSansSC-Medium-subset.ttf"),
-        )
-        .unwrap();
+        // A few characters of the font the status image plugin ships.
+        std::fs::write(dir.join("fonts/font.ttf"), include_bytes!("../../tests/fixtures/noto-sans-sc-test.ttf"))
+            .unwrap();
         let fonts = load_fonts(&dir);
         assert!(!fonts.is_empty());
         let only_text = SVG.replace(r##"<rect x="10" y="10" width="40" height="20" fill="#ff0000"/>"##, "");

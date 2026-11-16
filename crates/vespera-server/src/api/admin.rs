@@ -824,6 +824,16 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
         s.install_mirror.push('/');
     }
+    s.plugin_market_url = s.plugin_market_url.trim().to_string();
+    if s.plugin_market_url == crate::plugin::market::DEFAULT_URL {
+        s.plugin_market_url.clear();
+    }
+    if !s.plugin_market_url.is_empty()
+        && !s.plugin_market_url.starts_with("https://")
+        && !s.plugin_market_url.starts_with("http://")
+    {
+        return Err(ApiError::bad_request("the plugin market address must start with http:// or https://"));
+    }
     s.split_accent();
     for c in [&mut s.accent_light, &mut s.accent_dark, &mut s.bg_color_light, &mut s.bg_color_dark] {
         *c = c.trim().to_lowercase();

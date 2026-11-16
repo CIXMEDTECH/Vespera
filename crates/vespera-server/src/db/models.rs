@@ -1094,6 +1094,7 @@ pub struct PluginRow {
     pub id: String,
     pub version: String,
     pub enabled: i64,
+    /// Shipped inside the panel (before beta.8.4); see `Plugins::unbundle`.
     pub builtin: i64,
     /// Hash of the permissions the admin agreed to; see `plugin::Manifest::approval_hash`.
     pub approved_hash: String,
@@ -1104,7 +1105,7 @@ pub struct PluginRow {
 }
 
 pub async fn plugins_all(pool: &AnyPool) -> Result<Vec<PluginRow>> {
-    Ok(sqlx::query_as("SELECT * FROM plugins ORDER BY builtin DESC, id").fetch_all(pool).await?)
+    Ok(sqlx::query_as("SELECT * FROM plugins ORDER BY id").fetch_all(pool).await?)
 }
 
 pub async fn plugin_get(pool: &AnyPool, id: &str) -> Result<Option<PluginRow>> {
@@ -1112,17 +1113,35 @@ pub async fn plugin_get(pool: &AnyPool, id: &str) -> Result<Option<PluginRow>> {
 }
 
 /// Record an installed version; an existing row keeps its state and configuration.
-pub async fn plugin_upsert(pool: &AnyPool, id: &str, version: &str, builtin: bool) -> Result<()> {
+pub async fn plugin_upsert(pool: &AnyPool, id: &str, version: &str) -> Result<()> {
     sqlx::query(
-        "INSERT INTO plugins (id, version, builtin, installed_at, updated_at) VALUES ($1,$2,$3,$4,$4) \
-         ON CONFLICT (id) DO UPDATE SET version=excluded.version, builtin=excluded.builtin, updated_at=excluded.updated_at",
+        "INSERT INTO plugins (id, version, builtin, installed_at, updated_at) VALUES ($1,$2,0,$3,$3) \
+         ON CONFLICT (id) DO UPDATE SET version=excluded.version, builtin=0, updated_at=excluded.updated_at",
     )
     .bind(id)
     .bind(version)
-    .bind(builtin as i64)
     .bind(now())
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+/// A plugin that came with the panel becomes one like any other, keeping its configuration.
+pub async fn plugin_unbundle(
+    pool: &AnyPool,
+    id: &str,
+    version: &str,
+    enabled: bool,
+    approved_hash: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE plugins SET builtin=0, version=$1, enabled=$2, approved_hash=$3, updated_at=$4 WHERE id=$5")
+        .bind(version)
+        .bind(enabled as i64)
+        .bind(approved_hash)
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

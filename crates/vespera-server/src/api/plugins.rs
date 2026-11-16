@@ -37,8 +37,36 @@ pub async fn list(State(st): State<St>, _u: AdminUser) -> JsonResult {
 }
 
 pub async fn upload(State(st): State<St>, _u: AdminUser, ClientIp(ip): ClientIp, body: Bytes) -> JsonResult {
-    let m = st.plugins.install(&st, &body).await.map_err(|e| bad(format!("{e:#}")))?;
+    let m = st.plugins.install(&st, &body, None).await.map_err(|e| bad(format!("{e:#}")))?;
     models::audit(&st.meta.pool, "plugin_installed", &format!("{} {}", m.id, m.version), &ip).await;
+    Ok(Json(json!({"id": m.id, "version": m.version})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct MarketQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+/// The plugin market's catalog, with what is installed of each plugin.
+pub async fn market(
+    State(st): State<St>,
+    _u: AdminUser,
+    axum::extract::Query(q): axum::extract::Query<MarketQuery>,
+) -> JsonResult {
+    Ok(Json(crate::plugin::market::listing(&st, q.refresh).await?))
+}
+
+/// Install a plugin from the market, or upgrade to the market's version. Like an
+/// upload: a new plugin starts off, an upgrade that asks for more is turned off.
+pub async fn market_install(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<String>,
+) -> JsonResult {
+    let m = crate::plugin::market::install(&st, &id).await.map_err(|e| bad(format!("{e:#}")))?;
+    models::audit(&st.meta.pool, "plugin_installed", &format!("{} {} (market)", m.id, m.version), &ip).await;
     Ok(Json(json!({"id": m.id, "version": m.version})))
 }
 

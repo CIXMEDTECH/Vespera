@@ -97,7 +97,7 @@ pub async fn call(st: &St, p: &PluginCtx, op: &str, args: Value) -> OpResult {
             let s = st.settings();
             Ok(json!({
                 "name": s.site_name, "url": s.panel_url, "version": crate::consts::VERSION,
-                // Plugins that publish anything should hold back on a private site.
+                // Public routes stay open on a private site: each plugin decides for itself.
                 "private": s.private_site,
             }))
         }
@@ -240,8 +240,7 @@ async fn notify(st: &St, p: &PluginCtx, args: &Value) -> OpResult {
     let event = args.get("event").and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or("plugin");
     let c = Composed {
         from_plugin: true,
-        // Built-in plugins keep plain names, as webhooks knew them before they were plugins.
-        event: if p.builtin { event.to_string() } else { format!("plugin:{}:{event}", p.id) },
+        event: event_name(&p.id, event),
         rule_id: None,
         node_id: args.get("node_id").and_then(Value::as_i64),
         title: title.to_string(),
@@ -251,6 +250,15 @@ async fn notify(st: &St, p: &PluginCtx, args: &Value) -> OpResult {
     let n = channels.len();
     crate::alert::deliver(st, channels, &c).await.map_err(|e| format!("{e:#}"))?;
     Ok(json!({"channels": n}))
+}
+
+/// Notifications that were the panel's own before they moved into a plugin keep their
+/// plain event names, as webhooks know them: (plugin, event).
+const PLAIN_EVENTS: &[(&str, &str)] = &[(crate::plugin::TRAFFIC_REPORT, "traffic_report")];
+
+/// The event a plugin's notification goes out as: `plugin:<id>:<event>`.
+pub fn event_name(plugin: &str, event: &str) -> String {
+    if PLAIN_EVENTS.contains(&(plugin, event)) { event.to_string() } else { format!("plugin:{plugin}:{event}") }
 }
 
 /// Whether `host` is one the manifest lists: an exact name or `*.example.com`.

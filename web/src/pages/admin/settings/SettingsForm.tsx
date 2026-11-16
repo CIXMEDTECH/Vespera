@@ -73,6 +73,7 @@ export function SettingsForm({
       await qc.invalidateQueries({ queryKey: ["settings"] });
       qc.invalidateQueries({ queryKey: ["site"] });
       qc.invalidateQueries({ queryKey: ["geoip"] });
+      qc.invalidateQueries({ queryKey: ["plugin-market"] });
       setTimeout(() => qc.invalidateQueries({ queryKey: ["agent-release"] }), 3000);
       onSaved?.(d);
     } catch (e) {

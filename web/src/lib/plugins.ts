@@ -1,10 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bell, CalendarDays, ChartColumn, FileText, Globe, Hand, Image, Mail, Puzzle, Send, Server, Settings2, Shield, Wrench, type LucideIcon } from "lucide-react";
-import { api, type PluginInfo } from "./api";
+import { api, type MarketListing, type PluginInfo } from "./api";
 
 export function usePlugins() {
   return useQuery({ queryKey: ["plugins"], queryFn: () => api.get<PluginInfo[]>("/api/admin/plugins"), staleTime: 30_000 });
 }
+
+/** The plugin market's catalog; the panel itself refetches it every few minutes. */
+export function useMarket(enabled = true) {
+  return useQuery({
+    queryKey: ["plugin-market"],
+    queryFn: () => api.get<MarketListing>("/api/admin/plugins/market"),
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
+/** Categories of the market, in the order they are offered. */
+export const CATEGORY_TEXT: Record<string, string> = {
+  notify: "Notifications",
+  monitoring: "Monitoring and alerts",
+  report: "Reports",
+  integration: "Data and integrations",
+  security: "Login and security",
+  display: "Display and embeds",
+  utility: "System and utilities",
+  "": "Uncategorized",
+};
 
 /** Icons a manifest can name; anything else gets the puzzle piece. */
 const ICONS: Record<string, LucideIcon> = {

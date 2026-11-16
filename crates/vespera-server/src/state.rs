@@ -27,6 +27,8 @@ pub struct Settings {
     pub panel_url: String,
     /// Optional GitHub proxy prefix for install script/binary downloads, e.g. `https://ghfast.top/`.
     pub install_mirror: String,
+    /// Catalog of the plugin market; empty for the official one.
+    pub plugin_market_url: String,
     /// Extra HTML injected into `<head>` of the web UI.
     pub custom_head: String,
     /// Extra HTML injected before `</body>` of the web UI.
@@ -119,6 +121,7 @@ impl Default for Settings {
             site_description: String::new(),
             panel_url: String::new(),
             install_mirror: String::new(),
+            plugin_market_url: String::new(),
             custom_head: String::new(),
             custom_body: String::new(),
             accent_color: String::new(),

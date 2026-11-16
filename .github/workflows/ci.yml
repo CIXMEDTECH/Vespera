@@ -87,6 +87,13 @@ jobs:
         options: --health-cmd "pg_isready -U vespera" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+      # The smoke test installs these through a local plugin market.
+      - uses: actions/checkout@v4
+        with: { repository: CIXMEDTECH/Plugin-Traffic-Report, path: plugins/Plugin-Traffic-Report }
+      - uses: actions/checkout@v4
+        with: { repository: CIXMEDTECH/Plugin-Billing-Calendar, path: plugins/Plugin-Billing-Calendar }
+      - uses: actions/checkout@v4
+        with: { repository: CIXMEDTECH/Plugin-Status-Image, path: plugins/Plugin-Status-Image }
       - uses: actions/download-artifact@v4
         with:
           name: debug-bins
@@ -102,7 +109,7 @@ jobs:
           if [ "${{ matrix.db }}" = postgres ]; then
             export VESPERA_DATABASE_URL=postgres://vespera:vespera@127.0.0.1:5432/vespera
           fi
-          bash scripts/smoke.sh target/debug
+          PLUGINS_DIR=plugins bash scripts/smoke.sh target/debug
 
   # The agent repository keeps a copy of vespera-proto (synced with its
   # scripts/sync-proto.sh). Only warns: the panel is updated first by design.
