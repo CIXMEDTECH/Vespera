@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChartColumn, FileText, Globe, Hand, Mail, Puzzle, Send, Server, Settings2, Shield, Wrench, type LucideIcon } from "lucide-react";
+import { Bell, CalendarDays, ChartColumn, FileText, Globe, Hand, Image, Mail, Puzzle, Send, Server, Settings2, Shield, Wrench, type LucideIcon } from "lucide-react";
 import { api, type PluginInfo } from "./api";
 
 export function usePlugins() {
@@ -9,6 +9,8 @@ export function usePlugins() {
 /** Icons a manifest can name; anything else gets the puzzle piece. */
 const ICONS: Record<string, LucideIcon> = {
   bell: Bell,
+  calendar: CalendarDays,
+  image: Image,
   "bar-chart": ChartColumn,
   chart: ChartColumn,
   file: FileText,
@@ -30,6 +32,7 @@ export function pluginIcon(name: string | undefined): LucideIcon {
 export const PERMISSION_TEXT: Record<string, string> = {
   nodes: "Read the list of nodes, their live status and traffic totals",
   "nodes:ip": "Read the IP addresses of nodes",
+  "nodes:billing": "Read what each node costs and when it renews",
   events: "Be told when nodes go offline or come back, and of every notification sent",
   "events:security": "Be told of SSH logins, failed SSH attempts and admin logins, with usernames and source addresses",
   notify: "Send notifications through your channels (at most 30 an hour)",

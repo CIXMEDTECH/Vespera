@@ -60,25 +60,38 @@ curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
 [ "$(alerts "len(d['mutes'])")" = 0 ] || fail "mute not lifted"
 
-# Status badges: public images of a node and of a status page; nothing for hidden nodes.
+# Status images, from the built-in plugin: public pictures of a node, never of a hidden one.
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-curl -sf "$BASE/badge/$UUID.svg" | grep -q '>online<' || fail "node badge"
-curl -sf "$BASE/badge/$UUID.svg?lang=zh&label=box" | grep -q '>box<' || fail "badge label"
-curl -sf "$BASE/badge/$UUID.svg?metric=uptime" | grep -q '%<' || fail "uptime badge"
-curl -s -D - -o /dev/null "$BASE/badge/$UUID.svg" | grep -qi 'content-type: image/svg+xml' || fail "badge type"
-[ "$(code "$BASE/badge/nope.svg")" = 404 ] || fail "badge for an unknown node"
+IMG="$BASE/api/plugin/status-image"
+curl -sf "$IMG/badge/node/$UUID.svg" | grep -q '>online<' || fail "node badge"
+curl -sf "$IMG/badge/node/$UUID.svg?lang=zh&label=box" | grep -q '>box<' || fail "badge label"
+curl -sf "$IMG/badge/node/$UUID.svg?metric=uptime" | grep -q '%<' || fail "uptime badge"
+curl -s -D - -o /dev/null "$IMG/badge/node/$UUID.svg" | grep -qi 'content-type: image/svg+xml' || fail "badge type"
+curl -sf "$IMG/card/$UUID.svg?theme=dark" | grep -q 'smoke' || fail "node card"
+curl -sf "$IMG/board.svg" | grep -q '1 / 1 online' || fail "status board"
+[ "$(code "$IMG/badge/node/nope.svg")" = 404 ] || fail "badge for an unknown node"
+[ "$(code "$IMG/targets")" = 401 ] || fail "the plugin's admin route is open"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":true,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "hide node"
-[ "$(code "$BASE/badge/$UUID.svg?x=1")" = 404 ] || fail "badge for a hidden node"
+sleep 3.5
+[ "$(code "$IMG/badge/node/$UUID.svg")" = 404 ] || fail "badge for a hidden node"
+curl -sf "$IMG/board.svg" | grep -q 'smoke' && fail "hidden node on the board"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":false,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "show node"
 
-# Expiry calendar: nothing until the admin makes its address.
-[ "$(code "$BASE/api/calendar/anything.ics")" = 404 ] || fail "calendar without an address"
-CAL=$(post /api/admin/calendar '{}' | json "d['path']") || fail "calendar address"
-curl -sf "$BASE$CAL" | grep -q 'BEGIN:VCALENDAR' || fail "calendar feed"
+# Billing calendar, the other built-in plugin: a month of dates, and a feed behind a secret address.
+CALP="$BASE/api/plugin/billing-calendar"
+EXP=$(python3 -c "import time; print(int(time.time()) + 5 * 86400)")
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "{\"name\":\"smoke\",\"traffic_limit\":1073741824,\"price\":5,\"currency\":\"USD\",\"billing_cycle\":30,\"auto_renew\":true,\"expired_at\":$EXP}" "$BASE/api/admin/nodes/1" >/dev/null || fail "bill node"
+[ "$(curl -sf -b "$COOKIES" "$CALP/month" | json "d['upcoming'][0]['name'], d['upcoming'][0]['days'], d['average']")" = "smoke 5 {'USD': 5.07}" ] || fail "calendar month"
+[ "$(code "$CALP/month")" = 401 ] || fail "calendar open to guests"
+[ "$(curl -sf -b "$COOKIES" "$CALP/feed-link" | json "d['path']")" = None ] || fail "calendar feed exists unasked"
+[ "$(code "$CALP/feed/anything.ics")" = 404 ] || fail "calendar feed without an address"
+CAL=$(post /api/plugin/billing-calendar/feed-link '{}' | json "d['path']") || fail "calendar address"
+curl -sf "$BASE$CAL" | grep -q 'SUMMARY:smoke 续费' || fail "calendar feed"
+curl -sf "$BASE$CAL?lang=en" | grep -q 'RRULE:FREQ=DAILY;INTERVAL=30' || fail "calendar feed repeats"
 curl -s -D - -o /dev/null "$BASE$CAL" | grep -qi 'content-type: text/calendar' || fail "calendar type"
-OLD=$CAL; CAL=$(post /api/admin/calendar '{}' | json "d['path']")
+OLD=$CAL; CAL=$(post /api/plugin/billing-calendar/feed-link '{}' | json "d['path']")
 [ "$(code "$BASE$OLD")" = 404 ] || fail "old calendar address still works"
-curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/calendar" >/dev/null || fail "calendar off"
+curl -sf -b "$COOKIES" -X DELETE "$CALP/feed-link" >/dev/null || fail "calendar off"
 [ "$(code "$BASE$CAL")" = 404 ] || fail "calendar still on"
 
 # The accent picked in the admin UI is the site's, for everyone.
@@ -301,7 +314,7 @@ bad_plugin sneaky 'require("vespera").nodes.list().then(() => { throw 1 }); unde
 printf 'not a zip' > "$WORK/junk.zip"
 [ "$(upload "$WORK/junk.zip")" = 400 ] || fail "junk accepted as a plugin"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/hello" >/dev/null || fail "plugin delete"
-[ "$(get /api/admin/plugins | json "[p['id'] for p in d]")" = "['traffic-report']" ] || fail "plugins left behind"
+[ "$(get /api/admin/plugins | json "sorted(p['id'] for p in d)")" = "['billing-calendar', 'status-image', 'traffic-report']" ] || fail "plugins left behind"
 # Traffic reports are a built-in plugin: on from the start, configured like any other.
 [ "$(plugin traffic-report "['running']") $(plugin traffic-report "['builtin']")" = "True True" ] || fail "traffic reports are not running"
 [ "$(status -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/traffic-report")" = 400 ] || fail "built-in plugin deleted"

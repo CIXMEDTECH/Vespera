@@ -98,16 +98,18 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
 
-### 状态徽章
+### 状态图片
 
-节点和状态页各有一张 SVG 徽章，不需要登录，可以嵌到任何地方：
+内置插件“状态图片”提供可以直接嵌入的 SVG 图片，不需要登录：
 
 | 地址 | 说明 |
 |---|---|
-| `GET /badge/<节点 uuid>.svg` | 节点的在线状态。隐藏节点和私有站点返回 404 |
-| `GET /badge/status/<slug>.svg` | 状态页的整体状态（全部正常、部分故障、全部故障） |
+| `GET /api/plugin/status-image/badge/node/<节点 uuid>.svg` | 节点徽章：在线状态，`?metric=uptime` 为 30 天可用率 |
+| `GET /api/plugin/status-image/badge/page/<slug>.svg` | 状态页徽章：整体状态或平均可用率 |
+| `GET /api/plugin/status-image/card/<节点 uuid>.svg` | 节点卡片：名称、状态和用量 |
+| `GET /api/plugin/status-image/board.svg` | 状态看板：所有可见节点，`?group=` 只显示某个分组 |
 
-查询参数：`metric=uptime` 改为显示最近 30 天的可用率；`label=` 自定义左侧文字（默认是节点或状态页的名称）；`lang=zh` 用中文显示状态。徽章缓存 60 秒。
+通用参数：`lang=zh` 用中文，`theme=dark` 深色（卡片和看板），`label=` 自定义徽章左侧文字。隐藏节点不会出现在任何图片里，私有站点没有图片；插件被停用时这些地址返回 404。
 
 ### 访客信息
 

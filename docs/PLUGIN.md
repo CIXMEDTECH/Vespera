@@ -2,7 +2,7 @@
 
 插件用来给 Vespera 增加功能：定时任务、对节点事件作出反应、发送通知、提供自己的接口和后台页面。插件是一个 zip 包，里面有一份清单 `vespera-plugin.json` 和一个 JavaScript 脚本，在 **管理 → 插件** 里上传、审批、启用。
 
-内置的流量报告就是一个插件，它用的接口和第三方插件完全一样，是最完整的参考：[`examples/plugin-traffic-report`](../examples/plugin-traffic-report)。最小的示例见 [`examples/plugin-hello`](../examples/plugin-hello)，打包方式：
+内置的流量报告、续费日历和状态图片都是插件，用的接口和第三方插件完全一样，是最完整的参考：[`examples/plugin-traffic-report`](../examples/plugin-traffic-report)（定时任务与发送通知）、[`examples/plugin-billing-calendar`](../examples/plugin-billing-calendar)（后台页面与带密钥的公开地址）、[`examples/plugin-status-image`](../examples/plugin-status-image)（公开的图片地址）。最小的示例见 [`examples/plugin-hello`](../examples/plugin-hello)，打包方式：
 
 ```bash
 cd examples/plugin-hello && zip -r ../hello.zip . && cd -
@@ -70,6 +70,7 @@ ui/…                  可选，插件自己的后台页面和它们用到的�
 |---|---|
 | `nodes` | 读取节点列表、实时状态和流量统计（`nodes.list`、`nodes.live`、`traffic.between`） |
 | `nodes:ip` | 节点列表里附带 IP 地址 |
+| `nodes:billing` | 节点列表里附带价格、货币、计费周期和是否自动续费 |
 | `events` | 收到 `node.online`、`node.offline` 和非安全类的 `alert` 事件 |
 | `events:security` | 收到 `ssh.login`、`ssh.failures`、`admin.login` 以及安全类的 `alert` 事件 |
 | `notify` | 通过面板的通知渠道发送通知，每小时最多 30 条 |
@@ -111,10 +112,13 @@ v.cron("0 9 * * *", async () => {
 | `v.storage.set(key, value)` | – | 保存任意可 JSON 序列化的值。键最长 128 字节，值最大 64 KiB，每个插件最多 1000 个键 |
 | `v.storage.delete(key)`、`v.storage.keys(prefix)` | – | 删除；列出以 `prefix` 开头的键 |
 | `v.time.now()` | – | 同步。服务器本地时间：`{ ts, year, month, day, hour, minute, second, weekday, date, offset_min }`，`weekday` 为 1（周一）到 7（周日） |
-| `v.site.info()` | – | `{ name, url, version }` |
+| `v.site.info()` | – | `{ name, url, version, private }`。`private` 为真时站点要求登录，对外公开内容的插件应当不再提供 |
+| `v.token()` | – | 一个随机密钥（48 位十六进制），来自系统的安全随机源。脚本里只有 `Math.random`，不要用它生成密钥 |
 | `v.cron(expr, fn)` | – | 同步注册。五段式表达式“分 时 日 月 周”，按服务器时区，支持 `*`、`a-b`、`a,b`、`*/n`；周日为 0 或 7 |
-| `v.nodes.list()` | `nodes` | 节点数组：`id`、`uuid`、`name`、`group`、`tags`、`weight`、`hidden`、`online`、`region`、`os`、`arch`、`cpu_cores`、`mem_total`、`disk_total`、`expired_at`、`traffic_limit`；有 `nodes:ip` 时还有 `ipv4`、`ipv6` |
-| `v.nodes.live(id?)` | `nodes` | 一个节点的 `{ online, since, report }`，`report` 是最近一次上报（CPU、内存、网速等），离线时为 `null`。不传 `id` 时返回以节点 id 为键的对象 |
+| `v.nodes.list()` | `nodes` | 节点数组：`id`、`uuid`、`name`、`group`、`tags`、`weight`、`hidden`、`online`、`region`、`os`、`arch`、`cpu_cores`、`mem_total`、`disk_total`、`expired_at`、`traffic_limit`；有 `nodes:ip` 时还有 `ipv4`、`ipv6`；有 `nodes:billing` 时还有 `price`、`currency`、`billing_cycle`（天）、`auto_renew` |
+| `v.nodes.live(id?)` | `nodes` | 一个节点的 `{ online, since, report, maintenance }`，`report` 是最近一次上报（CPU、内存、网速等），离线时为 `null`。不传 `id` 时返回以节点 id 为键的对象 |
+| `v.nodes.uptime(days)` | `nodes` | 最近 `days` 天（1–90，默认 30）各节点的可用率：`{ "<节点 id>": 百分比 }`，跟踪时间不足时为 `null`。计划内维护不计入故障 |
+| `v.status.pages()` | `nodes` | 状态页：`[{ slug, title, enabled, node_ids }]` |
 | `v.traffic.between(from, to)` | `nodes` | 两个日期（如 `20261101`，含两端）之间各节点的流量：`{ "<节点 id>": { rx, tx } }`，单位字节 |
 | `v.notify.channels()` | `notify` | 通知渠道：`[{ id, name, kind, enabled }]`，不包含渠道的密钥 |
 | `v.notify.send({ title, body, channels?, event?, data?, node_id? })` | `notify` | 发送通知。`channels` 是渠道 id 数组，不传或为空表示所有已启用的渠道。带 `node_id` 的通知在该节点被静音时不会发出 |
@@ -138,7 +142,7 @@ v.cron("0 9 * * *", async () => {
 
 ### 路由
 
-路由挂在 `/api/plugin/<id>/` 下。默认只有登录的管理员能访问；清单 `public_routes` 里的路径对所有人开放，并按来源地址限流（每分钟 60 次）。
+路由挂在 `/api/plugin/<id>/` 下。默认只有登录的管理员能访问；清单 `public_routes` 里的路径对所有人开放，并按来源地址限流（每分钟 240 次）。
 
 ```js
 v.route("GET", "/summary", async (req) => {
@@ -190,7 +194,7 @@ v.route("POST", "/hook/*", (req) => {
 <script src="_sdk.js"></script>
 <script>
   vespera.onContext(async (c) => {
-    // c: { lang, dark, accent, plugin }；面板切换语言或明暗模式时会再次调用
+    // c: { lang, dark, accent, plugin, origin }；面板切换语言或明暗模式时会再次调用
     const res = await vespera.fetch("/summary");
     document.body.textContent = JSON.stringify(res.json());
   });
@@ -200,7 +204,8 @@ v.route("POST", "/hook/*", (req) => {
 | 接口 | 说明 |
 |---|---|
 | `vespera.fetch(path, { method?, body?, json? })` | 调用本插件的路由，以管理员身份。返回 `{ status, ok, text, json() }` |
-| `vespera.onContext(fn)` | 取得并跟随 `{ lang, dark, accent, plugin }`。SDK 会按 `dark` 给 `<html>` 加上或去掉 `dark` 类 |
+| `vespera.onContext(fn)` | 取得并跟随 `{ lang, dark, accent, plugin, origin }`，`origin` 是面板当前的访问地址。SDK 会按 `dark` 给 `<html>` 加上或去掉 `dark` 类 |
+| `vespera.copy(text)` | 把文字复制到剪贴板（沙箱里的页面自己做不到，由外层页面代劳） |
 | `vespera.resize(height?)` | 告诉外层页面内容的高度。页面大小变化时会自动调用 |
 
 页面的脚本、样式、图片用相对路径引用 `ui/` 下的文件即可。页面不能使用 Cookie、`localStorage`，要保存的东西放到插件的 `storage` 里。

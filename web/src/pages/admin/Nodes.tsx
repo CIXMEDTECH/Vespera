@@ -33,8 +33,6 @@ import {
 } from "../../components/ui";
 import { RegionFlag } from "../../components/RegionFlag";
 import { useDragReorder } from "../../components/reorder";
-import { BadgeSnippet } from "../../components/BadgeSnippet";
-import { CalendarLink } from "../../components/CalendarLink";
 import { PageHeader } from "./AdminLayout";
 
 const GB = 1024 ** 3;
@@ -123,7 +121,6 @@ export default function Nodes() {
                 {t("Upgrade all")} ({outdated})
               </Button>
             )}
-            <CalendarLink />
             <Button variant="primary" onClick={() => setEditing("new")}>
               <Plus className="size-4" />
               {t("Add node")}
@@ -335,7 +332,7 @@ function NodeEditor({ node, onClose, onSaved }: { node: AdminNode | null; onClos
   const { t } = useI18n();
   const toast = useToast();
   const [d, setD] = useState<Draft>(() => toDraft(node));
-  const [tab, setTab] = useState<"basic" | "billing" | "traffic" | "badge">("basic");
+  const [tab, setTab] = useState<"basic" | "billing" | "traffic">("basic");
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }));
 
@@ -393,18 +390,8 @@ function NodeEditor({ node, onClose, onSaved }: { node: AdminNode | null; onClos
           { value: "basic", label: t("Basic") },
           { value: "billing", label: t("Billing") },
           { value: "traffic", label: t("Traffic") },
-          // A badge needs a node that exists.
-          ...(node ? [{ value: "badge" as const, label: t("Badge") }] : []),
         ]}
       />
-      {tab === "badge" && node && (
-        <BadgeSnippet
-          path={`/badge/${node.uuid}.svg`}
-          link={`/node/${node.uuid}`}
-          name={node.name}
-          unavailable={node.hidden ? t("Hidden nodes have no badge.") : undefined}
-        />
-      )}
       {tab === "basic" && (
         <div className="grid gap-3.5 sm:grid-cols-2">
           <Field label={t("Name")} className="sm:col-span-2">

@@ -300,10 +300,6 @@ pub struct AppState {
     pub ping_gate: crate::ping_gate::PingGate,
     pub maintenance: RwLock<Arc<Vec<MaintenanceRow>>>,
     pub status_pages: RwLock<Arc<Vec<StatusPageRow>>>,
-    /// Rendered status badges by address: (when, SVG).
-    pub badge_cache: Mutex<HashMap<String, (i64, String)>>,
-    /// The secret in the address of the expiry calendar; `None` until the admin makes one.
-    pub calendar_token: RwLock<Option<String>>,
     /// Keeps one address from hammering `/api/public/visitor`.
     pub visitor_gate: crate::rate::IpLimiter,
     /// Nodes whose notifications are muted, by node id.

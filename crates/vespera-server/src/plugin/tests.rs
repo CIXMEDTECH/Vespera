@@ -123,14 +123,22 @@ fn logs_keep_the_latest() {
 /// The traffic report plugin's own logic, run in the engine it ships on. The
 /// script's top-level functions are globals; `vespera` is a stand-in.
 fn traffic_report_vm() -> (rquickjs::Runtime, rquickjs::Context) {
-    let (_, files) = BUILTIN.iter().find(|(id, _)| *id == TRAFFIC_REPORT).unwrap();
+    plugin_vm(TRAFFIC_REPORT)
+}
+
+/// A built-in plugin's script loaded with a stand-in for `vespera`.
+fn plugin_vm(plugin: &str) -> (rquickjs::Runtime, rquickjs::Context) {
+    let (_, files) = BUILTIN.iter().find(|(id, _)| *id == plugin).unwrap();
     let script = std::str::from_utf8(files.iter().find(|(n, _)| *n == "main.js").unwrap().1).unwrap();
     let rt = rquickjs::Runtime::new().unwrap();
     let ctx = rquickjs::Context::full(&rt).unwrap();
     ctx.with(|js| {
         js.eval::<(), _>(
             "globalThis.setTimeout = () => 0;
-             globalThis.require = () => ({ cron() {}, route() {}, on() {}, log: { info() {}, warn() {} } });",
+             globalThis.require = () => ({
+                 cron() {}, route() {}, on() {}, log: { info() {}, warn() {} }, plugin: { id: 'x' },
+                 time: { now: () => ({ ts: 1795000000, year: 2026, month: 11, day: 16, hour: 9, minute: 5, offset_min: 480 }) },
+             });",
         )
         .unwrap();
         js.eval::<(), _>(script).unwrap();
@@ -319,4 +327,96 @@ async fn a_fresh_install_gets_the_plugin_with_no_reports() {
     assert_eq!(row.config, r#"{"reports":[]}"#);
     assert!(!models::settings_all(&db.pool).await.unwrap().contains_key(LEGACY_KEY));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn billing_calendar_dates_and_totals() {
+    let (_rt, ctx) = plugin_vm("billing-calendar");
+    let eval = |code: &str| ctx.with(|js| js.eval::<String, _>(code.to_string()).unwrap());
+    // Renews every 30 days from 2026-11-10; the other one just expires on 2026-11-20.
+    let nodes = "[{id:1,name:'a',price:5,currency:'USD',cycle:30,renews:true,due:day(2026,11,10)}, \
+                  {id:2,name:'b',price:12,currency:'EUR',cycle:365,renews:false,due:day(2026,11,20)}, \
+                  {id:3,name:'c',price:2.5,currency:'USD',cycle:30,renews:true,due:day(2026,11,25)}]";
+    let month = |y: i32, m: u32| {
+        eval(&format!(
+            "(() => {{ const r = month({nodes}, {y}, {m}); \
+             return Object.keys(r.days).sort().map((d) => d + ':' + r.days[d].map((e) => e.name).join('')).join(' ') \
+                 + ' | ' + JSON.stringify(r.totals) + ' | ' + r.count; }})()"
+        ))
+    };
+    assert_eq!(month(2026, 11), r#"2026-11-10:a 2026-11-20:b 2026-11-25:c | {"USD":7.5,"EUR":12} | 3"#);
+    // The cycle carries on, and counts back too; the one that only expires shows once.
+    assert_eq!(month(2026, 12), r#"2026-12-10:a 2026-12-25:c | {"USD":7.5} | 2"#);
+    assert_eq!(month(2026, 10), r#"2026-10-11:a 2026-10-26:c | {"USD":7.5} | 2"#);
+    // Two payments of a 30-day cycle can land in one month.
+    assert_eq!(month(2027, 3), r#"2027-03-10:a 2027-03-25:c | {"USD":7.5} | 2"#);
+    assert_eq!(month(2027, 1), r#"2027-01-09:a 2027-01-24:c | {"USD":7.5} | 2"#);
+    assert_eq!(eval(&format!("JSON.stringify(monthlyAverage({nodes}))")), r#"{"USD":7.61,"EUR":1}"#);
+    // A timestamp late in the UTC day is already the next day at UTC+8.
+    assert_eq!(eval("iso(dateOf(Date.UTC(2026, 10, 16, 20) / 1000, 480))"), "2026-11-17");
+    assert_eq!(eval("iso(dateOf(Date.UTC(2026, 10, 16, 20) / 1000, 0))"), "2026-11-16");
+}
+
+#[test]
+fn billing_calendar_feed() {
+    let (_rt, ctx) = plugin_vm("billing-calendar");
+    let eval = |code: &str| ctx.with(|js| js.eval::<String, _>(code.to_string()).unwrap());
+    let ics = eval(
+        "ical('Site', [{id:1,name:'a, b; c',price:5,currency:'USD',cycle:30,renews:true,due:day(2026,12,24)}, \
+                       {id:2,name:'plain',price:0,currency:'',cycle:0,renews:false,due:day(2026,12,1)}], true, 3)",
+    );
+    assert!(ics.starts_with("BEGIN:VCALENDAR\r\n") && ics.ends_with("END:VCALENDAR\r\n"));
+    assert_eq!(ics.matches("BEGIN:VEVENT").count(), 2);
+    assert!(ics.contains("SUMMARY:a\\, b\\; c renews\r\n"), "text is escaped");
+    assert!(
+        ics.contains("DTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261225\r\nRRULE:FREQ=DAILY;INTERVAL=30\r\n")
+    );
+    assert!(ics.contains("SUMMARY:plain expires\r\n") && ics.contains("TRIGGER:-P3D"));
+    assert_eq!(ics.matches("RRULE").count(), 1, "only the renewing one repeats");
+    assert!(ics.find("SUMMARY:plain").unwrap() < ics.find("SUMMARY:a").unwrap(), "soonest first");
+    // No reminder when it is set to 0, and long lines fold at 75 octets.
+    assert!(
+        !eval("ical('Site', [{id:1,name:'x',price:0,currency:'',cycle:0,renews:false,due:day(2026,12,1)}], false, 0)")
+            .contains("VALARM")
+    );
+    let folded = eval("fold('SUMMARY:' + '节点'.repeat(40))");
+    assert!(folded.lines().all(|l| l.len() <= 75), "{folded}");
+    assert_eq!(folded.replace("\r\n ", "").trim_end(), format!("SUMMARY:{}", "节点".repeat(40)));
+}
+
+#[test]
+fn status_images_are_well_formed() {
+    let (_rt, ctx) = plugin_vm("status-image");
+    let eval = |code: &str| ctx.with(|js| js.eval::<String, _>(code.to_string()).unwrap());
+    let b = eval(r#"badge('a<b>&"c', 'online', GREEN)"#);
+    assert!(b.starts_with("<svg ") && b.ends_with("</svg>"));
+    assert!(b.contains("a&lt;b&gt;&amp;&quot;c") && !b.contains("<b>"), "names cannot break out of the image");
+    assert_eq!(
+        eval("[percent(100).text, percent(99.999).text, percent(97.5).text, percent(null).text].join(' ')"),
+        "100% 99.99% 97.50% –"
+    );
+    assert_eq!(
+        eval("[percent(100).color === GREEN, percent(97.5).color === AMBER, percent(80).color === RED].join()"),
+        "true,true,true"
+    );
+    assert_eq!(eval("fit('a very long node name indeed', 60, 11)"), "a very …");
+    assert_eq!(eval("[size(0), size(1536), size(5 * 1024 * 1024)].join(' ')"), "0B 1.5K 5.0M");
+    // A node with a report draws its bars; without usage it is name and state only.
+    let node = "{id:1,uuid:'u',name:'东京 <1>',online:true,region:'JP',os:'Debian', \
+                 live:{report:{cpu:42,mem_used:1,mem_total:4,disk_used:9,disk_total:10,net_rx:2048,net_tx:1024}}}";
+    let card = eval(&format!("card({node}, {{usage:true}}, true, THEMES.dark)"));
+    assert!(
+        card.contains("东京 &lt;1&gt;") && card.contains(">42%<") && card.contains(">90%<") && card.contains("在线")
+    );
+    assert!(!eval(&format!("card({node}, {{usage:false}}, false, THEMES.light)")).contains("42%"));
+    let board = eval(&format!(
+        "board({{usage:true,limit:1,site:{{name:'Site'}}}}, [{node}, Object.assign({{}}, {node}, {{online:false,live:{{}}}})], false, THEMES.light, '09:05')"
+    ));
+    assert!(board.contains("1 / 2 online · 09:05") && board.contains("and 1 more"));
+    assert_eq!(
+        eval(
+            "[status({online:false,live:{maintenance:true}}, true).text, status({online:false,live:{}}, false).text].join()"
+        ),
+        "维护中,offline"
+    );
 }

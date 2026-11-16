@@ -1,0 +1,231 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root { --fg: #15171c; --muted: #5f6573; --faint: #9aa0ac; --line: #e2e0da; --soft: rgba(0, 0, 0, 0.035); --field: #ffffff; --accent: #c7841a; --bad: #dc3d43; --ok: #16a36a; color-scheme: light; }
+      :root.dark { --fg: #e8eaef; --muted: #9aa1ae; --faint: #636a77; --line: #2a2f39; --soft: rgba(255, 255, 255, 0.04); --field: #1a1d24; --bad: #f0575d; --ok: #34c486; color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 4px; font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fg); background: transparent; font-variant-numeric: tabular-nums; }
+      button { font: inherit; color: inherit; cursor: pointer; background: var(--field); border: 1px solid var(--line); border-radius: 6px; height: 32px; padding: 0 12px; transition: transform 0.1s ease-out; }
+      button:active { transform: scale(0.97); }
+      button.icon { width: 32px; padding: 0; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+      button.danger { color: var(--bad); }
+      .layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; }
+      @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+      .head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+      .head h1 { margin: 0 8px 0 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; min-width: 7.5em; }
+      .head .spacer { flex: 1; }
+      .total { color: var(--muted); font-size: 13px; }
+      .total b { color: var(--fg); font-weight: 600; }
+      .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+      .dow { padding: 6px 8px; font-size: 11px; color: var(--faint); border-bottom: 1px solid var(--line); background: var(--soft); }
+      .cell { min-height: 84px; padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+      .cell:nth-child(7n) { border-right: 0; }
+      .cell.out { background: var(--soft); }
+      .cell .n { font-size: 12px; color: var(--muted); width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+      .cell.today .n { background: var(--accent); color: #fff; font-weight: 600; }
+      .ev { display: flex; align-items: center; gap: 5px; margin-top: 3px; padding: 2px 6px; border-radius: 5px; font-size: 11.5px; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+      .ev.expires { background: color-mix(in srgb, var(--bad) 13%, transparent); }
+      .ev span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ev i { font-style: normal; color: var(--muted); flex-shrink: 0; }
+      .side h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+      .box { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+      .row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; font-size: 13px; }
+      .row span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .row em { font-style: normal; color: var(--muted); flex-shrink: 0; font-size: 12px; }
+      .row em.soon { color: var(--bad); }
+      .big { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+      .note { margin: 6px 0 0; font-size: 12px; color: var(--faint); }
+      .empty { color: var(--faint); font-size: 13px; }
+      input { width: 100%; height: 32px; padding: 0 8px; margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: inherit; font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; }
+      .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+      .legend { display: flex; gap: 14px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+      .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+      .legend i.expires { background: color-mix(in srgb, var(--bad) 35%, transparent); }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <div>
+        <div class="head">
+          <h1 id="title">…</h1>
+          <button class="icon" id="prev" aria-label="previous month">‹</button>
+          <button id="now"></button>
+          <button class="icon" id="next" aria-label="next month">›</button>
+          <span class="spacer"></span>
+          <span class="total" id="total"></span>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="legend"><span><i></i><span id="l-renews"></span></span><span><i class="expires"></i><span id="l-expires"></span></span></div>
+      </div>
+      <div class="side">
+        <div class="box">
+          <h2 id="h-average"></h2>
+          <div id="average"></div>
+          <p class="note" id="n-average"></p>
+        </div>
+        <div class="box">
+          <h2 id="h-upcoming"></h2>
+          <div id="upcoming"></div>
+        </div>
+        <div class="box" id="overdue-box" hidden>
+          <h2 id="h-overdue"></h2>
+          <div id="overdue"></div>
+        </div>
+        <div class="box">
+          <h2 id="h-feed"></h2>
+          <p class="note" id="n-feed" style="margin-top: 0"></p>
+          <div id="feed"></div>
+        </div>
+      </div>
+    </div>
+    <script src="_sdk.js"></script>
+    <script>
+      const TEXT = {
+        zh: {
+          today: "本月", renews: "自动续费", expires: "到期", dow: ["一", "二", "三", "四", "五", "六", "日"],
+          total: (n, sum) => (n ? `本月 <b>${n}</b> 笔${sum ? `，合计 <b>${sum}</b>` : ""}` : "本月没有续费或到期"),
+          average: "月均支出", averageNote: "把每个节点的价格按它的计费周期折算到每个月。", noPrice: "还没有填写价格的节点。",
+          upcoming: "接下来", none: "没有设置到期时间的节点。", inDays: (d) => (d === 0 ? "今天" : d === 1 ? "明天" : `${d} 天后`),
+          overdue: "已过期", feed: "订阅到日历应用",
+          feedNote: "在手机或电脑的日历应用里订阅这个地址，续费和到期日会出现在日历里，并提前提醒。",
+          feedWarn: "拿到这个地址的人可以看到节点名称、价格和日期。如果地址泄露，请换一个。",
+          create: "生成订阅地址", copy: "复制", rotate: "换一个地址", off: "停用",
+          month: (y, m) => `${y} 年 ${m} 月`,
+        },
+        en: {
+          today: "This month", renews: "Renews automatically", expires: "Expires", dow: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+          total: (n, sum) => (n ? `<b>${n}</b> this month${sum ? `, <b>${sum}</b> in all` : ""}` : "Nothing renews or expires this month"),
+          average: "Average per month", averageNote: "Each node's price spread over its billing cycle.", noPrice: "No node has a price yet.",
+          upcoming: "Coming up", none: "No node has an expiry date.", inDays: (d) => (d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`),
+          overdue: "Past their date", feed: "Subscribe in a calendar app",
+          feedNote: "Subscribe to this address in the calendar app on your phone or computer: renewals and expiry dates show up there, with a reminder ahead.",
+          feedWarn: "Anyone with this address can see node names, prices and dates. Make a new one if it gets out.",
+          create: "Create the address", copy: "Copy", rotate: "New address", off: "Turn off",
+          month: (y, m) => new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" }),
+        },
+      };
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+      };
+      let t = TEXT.en, ctx = null, shown = null, feed = null;
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      const money = (totals) => Object.keys(totals).sort().map((c) => `${totals[c]}${c ? " " + c : ""}`).join(" + ");
+      const pad = (n) => String(n).padStart(2, "0");
+
+      async function load(y, m) {
+        const q = y ? `?year=${y}&month=${m}` : "";
+        const d = (await vespera.fetch("/month" + q)).json();
+        shown = d;
+        $("title").textContent = t.month(d.year, d.month);
+        $("total").innerHTML = t.total(d.count, esc(money(d.totals)));
+        // Monday first.
+        const first = new Date(Date.UTC(d.year, d.month - 1, 1));
+        const lead = (first.getUTCDay() + 6) % 7;
+        const days = new Date(Date.UTC(d.year, d.month, 0)).getUTCDate();
+        const cells = Math.ceil((lead + days) / 7) * 7;
+        const grid = $("grid");
+        grid.replaceChildren(...t.dow.map((w) => el("div", "dow", w)));
+        for (let i = 0; i < cells; i++) {
+          const n = i - lead + 1;
+          const cell = el("div", "cell");
+          if (n < 1 || n > days) cell.classList.add("out");
+          else {
+            const key = `${d.year}-${pad(d.month)}-${pad(n)}`;
+            if (key === d.today) cell.classList.add("today");
+            cell.append(el("span", "n", n));
+            for (const e of d.days[key] || []) {
+              const ev = el("div", "ev" + (e.renews ? "" : " expires"));
+              ev.title = `${e.name} · ${e.renews ? t.renews : t.expires}${e.price ? ` · ${e.price} ${e.currency}` : ""}`;
+              ev.append(el("span", "", e.name));
+              if (e.price) ev.append(el("i", "", String(e.price)));
+              cell.append(ev);
+            }
+          }
+          grid.append(cell);
+        }
+        const avg = money(d.average);
+        $("average").replaceChildren(avg ? el("div", "big", avg) : el("div", "empty", t.noPrice));
+        $("upcoming").replaceChildren(
+          ...(d.upcoming.length
+            ? d.upcoming.map((u) => {
+                const row = el("div", "row");
+                row.append(el("span", "", u.name), el("em", u.days <= 7 ? "soon" : "", `${u.date.slice(5)} · ${t.inDays(u.days)}`));
+                return row;
+              })
+            : [el("div", "empty", t.none)]),
+        );
+        $("overdue-box").hidden = d.overdue.length === 0;
+        $("overdue").replaceChildren(
+          ...d.overdue.map((o) => {
+            const row = el("div", "row");
+            row.append(el("span", "", o.name), el("em", "soon", o.date));
+            return row;
+          }),
+        );
+        vespera.resize();
+      }
+
+      function drawFeed() {
+        const box = $("feed");
+        if (!feed || !feed.path) {
+          const b = el("button", "primary", t.create);
+          b.onclick = () => link("POST");
+          box.replaceChildren(b);
+          return vespera.resize();
+        }
+        const url = ((ctx && ctx.origin) || "") + feed.path + (ctx && ctx.lang === "zh" ? "" : "?lang=en");
+        const input = el("input");
+        input.readOnly = true;
+        input.value = url;
+        input.onfocus = () => input.select();
+        const copy = el("button", "", t.copy), rotate = el("button", "", t.rotate), off = el("button", "danger", t.off);
+        copy.onclick = () => vespera.copy(url);
+        rotate.onclick = () => link("POST");
+        off.onclick = () => link("DELETE");
+        const btns = el("div", "btns");
+        btns.append(copy, rotate, off);
+        box.replaceChildren(input, btns, el("p", "note", t.feedWarn));
+        vespera.resize();
+      }
+      async function link(method) {
+        feed = (await vespera.fetch("/feed-link", { method })).json();
+        if (method === "DELETE") feed = { path: null };
+        drawFeed();
+      }
+
+      const step = (by) => {
+        if (!shown) return;
+        const d = new Date(Date.UTC(shown.year, shown.month - 1 + by, 1));
+        load(d.getUTCFullYear(), d.getUTCMonth() + 1);
+      };
+      $("prev").onclick = () => step(-1);
+      $("next").onclick = () => step(1);
+      $("now").onclick = () => load();
+
+      vespera.onContext((c) => {
+        ctx = c;
+        t = TEXT[c.lang] || TEXT.en;
+        document.documentElement.style.setProperty("--accent", c.accent);
+        $("now").textContent = t.today;
+        $("l-renews").textContent = t.renews;
+        $("l-expires").textContent = t.expires;
+        $("h-average").textContent = t.average;
+        $("n-average").textContent = t.averageNote;
+        $("h-upcoming").textContent = t.upcoming;
+        $("h-overdue").textContent = t.overdue;
+        $("h-feed").textContent = t.feed;
+        $("n-feed").textContent = t.feedNote;
+        shown ? load(shown.year, shown.month) : load();
+        link("GET");
+      });
+    </script>
+  </body>
+</html>

@@ -38,19 +38,47 @@ const DEFAULT_TIMEOUT_MS: u32 = 5000;
 const MAX_TIMEOUT_MS: u32 = 30_000;
 
 /// Everything a manifest can ask for.
-pub const PERMISSIONS: &[&str] =
-    &["nodes", "nodes:ip", "events", "events:security", "notify", "http", "http:private", "routes", "routes:public"];
+pub const PERMISSIONS: &[&str] = &[
+    "nodes",
+    "nodes:ip",
+    "nodes:billing",
+    "events",
+    "events:security",
+    "notify",
+    "http",
+    "http:private",
+    "routes",
+    "routes:public",
+];
 
 /// Plugins that ship inside the binary: (id, files). They are unpacked on every
 /// start, so they follow the panel's version, and need no approval.
-pub const BUILTIN: &[(&str, &[PackedFile])] = &[(
-    TRAFFIC_REPORT,
-    &[
-        (MANIFEST, include_bytes!("../../../../examples/plugin-traffic-report/vespera-plugin.json")),
-        ("main.js", include_bytes!("../../../../examples/plugin-traffic-report/main.js")),
-        ("ui/index.html", include_bytes!("../../../../examples/plugin-traffic-report/ui/index.html")),
-    ],
-)];
+pub const BUILTIN: &[(&str, &[PackedFile])] = &[
+    (
+        TRAFFIC_REPORT,
+        &[
+            (MANIFEST, include_bytes!("../../../../examples/plugin-traffic-report/vespera-plugin.json")),
+            ("main.js", include_bytes!("../../../../examples/plugin-traffic-report/main.js")),
+            ("ui/index.html", include_bytes!("../../../../examples/plugin-traffic-report/ui/index.html")),
+        ],
+    ),
+    (
+        "billing-calendar",
+        &[
+            (MANIFEST, include_bytes!("../../../../examples/plugin-billing-calendar/vespera-plugin.json")),
+            ("main.js", include_bytes!("../../../../examples/plugin-billing-calendar/main.js")),
+            ("ui/index.html", include_bytes!("../../../../examples/plugin-billing-calendar/ui/index.html")),
+        ],
+    ),
+    (
+        "status-image",
+        &[
+            (MANIFEST, include_bytes!("../../../../examples/plugin-status-image/vespera-plugin.json")),
+            ("main.js", include_bytes!("../../../../examples/plugin-status-image/main.js")),
+            ("ui/index.html", include_bytes!("../../../../examples/plugin-status-image/ui/index.html")),
+        ],
+    ),
+];
 
 /// Traffic reports were part of the alert rules before beta.8.
 pub const TRAFFIC_REPORT: &str = "traffic-report";
@@ -399,7 +427,8 @@ impl Plugins {
             logs: Mutex::new(HashMap::new()),
             ui_tokens: Mutex::new(HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
-            public_gate: crate::rate::IpLimiter::new(60, Duration::from_secs(60)),
+            // Generous: images embedded elsewhere are often fetched through one shared proxy.
+            public_gate: crate::rate::IpLimiter::new(240, Duration::from_secs(60)),
         }
     }
 
