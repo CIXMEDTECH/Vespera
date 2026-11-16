@@ -47,6 +47,8 @@ tar = { version = "0.4", default-features = false }
 webauthn_rp = { version = "0.3", features = ["serde_relaxed"] }
 # The JavaScript engine plugins run in.
 rquickjs = { version = "0.9", default-features = false }
+resvg = { version = "0.50.0", default-features = false, features = ["text"] }
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 p256 = { version = "0.13", features = ["ecdsa"] }

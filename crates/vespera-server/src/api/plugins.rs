@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::auth::{self, AdminUser, ClientIp};
 use crate::db::models;
 use crate::error::{ApiError, ApiResult};
+use crate::plugin::raster::{self, Format, Look};
 use crate::state::St;
 
 /// How long a plugin has to answer a request.
@@ -203,8 +204,11 @@ pub async fn dispatch(
         .filter(|(k, _)| !matches!(k.as_str(), "cookie" | "authorization" | "proxy-authorization"))
         .filter_map(|(k, v)| Some((k.to_string(), json!(v.to_str().ok()?))))
         .collect();
+    let query = query.unwrap_or_default();
+    // What viewers of the very same picture share.
+    let address = format!("{id}|{path}?{query}");
     let req = json!({
-        "method": method.as_str(), "path": path, "query": query.unwrap_or_default(),
+        "method": method.as_str(), "path": path, "query": query,
         "headers": passed, "body": text, "admin": admin, "ip": ip,
     });
     let Some(rx) = st.plugins.http(&id, req) else {
@@ -215,7 +219,187 @@ pub async fn dispatch(
         Ok(Err(_)) => return ApiError::new(StatusCode::BAD_GATEWAY, "the plugin stopped").into_response(),
         Err(_) => return ApiError::new(StatusCode::GATEWAY_TIMEOUT, "the plugin did not answer").into_response(),
     };
+    if let Some(stream) = answer.get("stream").and_then(Value::as_u64) {
+        return confined(live(st, id, address, stream, &answer).await);
+    }
+    if let Some(svg) = answer.get("image").and_then(Value::as_str) {
+        return confined(picture(&st, &id, svg, &answer).await);
+    }
     confined(plugin_response(&answer))
+}
+
+fn format_of(v: &Value) -> Format {
+    match v.get("format").and_then(Value::as_str) {
+        Some("jpeg" | "jpg") => Format::Jpeg,
+        _ => Format::Png,
+    }
+}
+
+/// Turn a plugin's SVG into a picture, off the async threads.
+async fn draw(st: &St, plugin: &str, svg: String, look: Look) -> Result<Bytes, String> {
+    let fonts = st.plugins.fonts(plugin);
+    match tokio::task::spawn_blocking(move || raster::render(&svg, &fonts, look)).await {
+        Ok(Ok(data)) => Ok(Bytes::from(data)),
+        Ok(Err(e)) => Err(format!("{e:#}")),
+        Err(_) => Err("drawing failed".into()),
+    }
+}
+
+/// `{image: svg, format: "png" | "jpeg", scale?, background?, quality?}`: one picture.
+async fn picture(st: &St, plugin: &str, svg: &str, v: &Value) -> Response {
+    let look = Look::from_answer(v, format_of(v));
+    match draw(st, plugin, svg.to_string(), look).await {
+        Ok(data) => {
+            let mime = if look.format == Format::Jpeg { "image/jpeg" } else { "image/png" };
+            let status = v.get("status").and_then(Value::as_u64).and_then(|s| StatusCode::from_u16(s as u16).ok());
+            let mut resp = (status.unwrap_or(StatusCode::OK), data).into_response();
+            resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            plugin_headers(resp.headers_mut(), v);
+            resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            resp
+        }
+        Err(e) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("the picture could not be drawn: {e}"))
+            .into_response(),
+    }
+}
+
+/// Pictures in a stream are this far apart at least, and at most.
+const MIN_INTERVAL_MS: u64 = 1000;
+const MAX_INTERVAL_MS: u64 = 60_000;
+/// A stream ends after this long; whoever still watches can load it again.
+const STREAM_LIFE: Duration = Duration::from_secs(3600);
+/// How long a plugin has to draw one picture.
+const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const BOUNDARY: &str = "vespera-frame";
+
+/// One viewer's live stream. Dropped when the viewer goes away, which tells the plugin.
+struct Live {
+    st: St,
+    plugin: String,
+    stream: u64,
+    address: String,
+    interval: Duration,
+    look: Look,
+    started: std::time::Instant,
+    /// The picture drawn before the response went out.
+    first: Option<Bytes>,
+    failures: u32,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.st.plugins.end_stream(&self.plugin, self.stream);
+    }
+}
+
+impl Live {
+    /// The next picture: the one another viewer of the same address just got, or a new one.
+    async fn next(&self) -> Result<Bytes, String> {
+        if let Some(f) = self.st.plugins.shared_frame(&self.address, self.interval) {
+            return Ok(f);
+        }
+        let rx = self.st.plugins.frame(&self.plugin, self.stream).ok_or("the plugin is not running or is busy")?;
+        let v = match tokio::time::timeout(FRAME_TIMEOUT, rx).await {
+            Ok(Ok(v)) => v,
+            Ok(Err(_)) => return Err("the plugin stopped".into()),
+            Err(_) => return Err("the plugin did not draw in time".into()),
+        };
+        let Some(svg) = v.get("svg").and_then(Value::as_str) else {
+            return Err(v.get("error").and_then(Value::as_str).unwrap_or("no picture").to_string());
+        };
+        let frame = draw(&self.st, &self.plugin, svg.to_string(), self.look).await?;
+        self.st.plugins.keep_frame(self.address.clone(), frame.clone());
+        Ok(frame)
+    }
+}
+
+/// One part of a multipart stream.
+fn part(jpeg: &[u8]) -> Bytes {
+    let mut out = Vec::with_capacity(jpeg.len() + 96);
+    out.extend_from_slice(
+        format!("--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len()).as_bytes(),
+    );
+    out.extend_from_slice(jpeg);
+    out.extend_from_slice(b"\r\n");
+    Bytes::from(out)
+}
+
+/// `{stream, interval?, scale?, background?, quality?}`: an MJPEG stream, a new JPEG
+/// every `interval` milliseconds for as long as someone watches (up to an hour).
+async fn live(st: St, plugin: String, address: String, stream: u64, v: &Value) -> Response {
+    if !st.plugins.open_stream(&plugin) {
+        st.plugins.close_stream(&plugin, stream);
+        return ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "too many live streams; try again later")
+            .into_response();
+    }
+    let interval = v.get("interval").and_then(Value::as_u64).unwrap_or(2000).clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS);
+    let mut live = Live {
+        st,
+        plugin,
+        stream,
+        address,
+        interval: Duration::from_millis(interval),
+        look: Look::from_answer(v, Format::Jpeg),
+        started: std::time::Instant::now(),
+        first: None,
+        failures: 0,
+    };
+    // A stream that cannot draw its first picture is an error, not an empty stream.
+    match live.next().await {
+        Ok(f) => live.first = Some(f),
+        Err(e) => {
+            return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("the picture could not be drawn: {e}"))
+                .into_response();
+        }
+    }
+    let body = futures_util::stream::unfold(live, |mut s| async move {
+        if let Some(first) = s.first.take() {
+            return Some((Ok::<_, std::convert::Infallible>(part(&first)), s));
+        }
+        tokio::time::sleep(s.interval).await;
+        if s.started.elapsed() > STREAM_LIFE {
+            return None;
+        }
+        match s.next().await {
+            Ok(f) => {
+                s.failures = 0;
+                Some((Ok(part(&f)), s))
+            }
+            // A hiccup keeps the last picture up; three in a row end the stream.
+            Err(_) if s.failures < 2 => {
+                s.failures += 1;
+                Some((Ok(Bytes::new()), s))
+            }
+            Err(_) => None,
+        }
+    });
+    let mut resp = Response::new(axum::body::Body::from_stream(body));
+    let h = resp.headers_mut();
+    plugin_headers(h, v);
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&format!("multipart/x-mixed-replace; boundary={BOUNDARY}")).expect("valid"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-store"));
+    // Reverse proxies such as nginx would otherwise hold frames back.
+    h.insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+    resp
+}
+
+/// The headers a plugin asked for, but not the ones that frame the response.
+fn plugin_headers(h: &mut HeaderMap, v: &Value) {
+    if let Some(headers) = v.get("headers").and_then(Value::as_object) {
+        for (k, val) in headers {
+            let (Ok(name), Some(Ok(value))) =
+                (HeaderName::from_bytes(k.as_bytes()), val.as_str().map(HeaderValue::from_str))
+            else {
+                continue;
+            };
+            if !matches!(name.as_str(), "content-length" | "transfer-encoding" | "connection" | "set-cookie") {
+                h.insert(name, value);
+            }
+        }
+    }
 }
 
 /// `{status, headers, body | json}` from a plugin as an HTTP response.
@@ -231,19 +415,7 @@ fn plugin_response(v: &Value) -> Response {
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(default_type));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some(headers) = v.get("headers").and_then(Value::as_object) {
-        for (k, val) in headers {
-            let (Ok(name), Some(Ok(value))) =
-                (HeaderName::from_bytes(k.as_bytes()), val.as_str().map(HeaderValue::from_str))
-            else {
-                continue;
-            };
-            // Framing is the server's business.
-            if !matches!(name.as_str(), "content-length" | "transfer-encoding" | "connection" | "set-cookie") {
-                h.insert(name, value);
-            }
-        }
-    }
+    plugin_headers(h, v);
     resp
 }
 

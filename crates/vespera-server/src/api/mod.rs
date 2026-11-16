@@ -15,6 +15,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{any, delete, get, post, put};
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 use crate::state::St;
 
@@ -140,7 +141,11 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/geoip/update", post(admin::geoip_update))
         .route("/api/admin/geoip/test", post(admin::geoip_test))
         .route("/api/admin/geoip/cache", delete(admin::geoip_clear_cache))
-        .layer(CompressionLayer::new());
+        // Live picture streams go out as they come: compressing them would hold frames back.
+        .layer(
+            CompressionLayer::new()
+                .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("multipart/x-mixed-replace"))),
+        );
 
     Router::new()
         .merge(api)

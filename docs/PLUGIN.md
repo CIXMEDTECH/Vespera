@@ -16,6 +16,7 @@ cd examples/plugin-hello && zip -r ../hello.zip . && cd -
 vespera-plugin.json   必需，插件清单
 main.js               必需，脚本（文件名可以用清单的 entry 改）
 ui/…                  可选，插件自己的后台页面和它们用到的静态文件
+fonts/…               可选，.ttf / .otf / .ttc 字体，面板把插件的 SVG 转成图片时使用
 ```
 
 - zip 外面可以套一层目录，面板会自动去掉。
@@ -160,6 +161,34 @@ v.route("POST", "/hook/*", (req) => {
 - 返回值：带数字 `status` 的对象是一个完整的响应 `{ status, headers?, body? | json? }`；`undefined` 返回 204；字符串按纯文本返回；其他值按 JSON 返回。
 - 插件的响应不能设置 Cookie，并且都带有 `Content-Security-Policy: sandbox`，即使被浏览器直接打开，也运行在与面板隔离的来源里。
 - 30 秒内没有应答时请求以 504 结束。
+
+### 图片与实时流
+
+插件画 SVG，面板负责把它变成像素：
+
+```js
+// 一张 PNG 或 JPEG
+v.route("GET", "/card.png", async () => ({ image: drawSvg(), format: "png", scale: 2 }));
+
+// MJPEG 实时流：在被查看期间，每隔 interval 毫秒调用一次 stream 画下一帧
+v.route("GET", "/live.mjpeg", () => ({ stream: async () => drawSvg(), interval: 2000, background: "#ffffff" }));
+```
+
+| 字段 | 说明 |
+|---|---|
+| `image` | SVG 文本（最大 2 MiB）。面板把它转成 `format` 指定的 `png`（默认）或 `jpeg`，作为响应正文 |
+| `stream` | 一个返回 SVG 文本（或其 Promise）的函数。响应变成 `multipart/x-mixed-replace` 的 MJPEG 流，浏览器的 `<img>` 会不停换上新的一帧 |
+| `interval` | 实时流两帧之间的毫秒数，1000–60000，默认 2000 |
+| `scale` | 每个 SVG 单位画几个像素，1–4，默认 1。图片最大 4096 像素一边 |
+| `background` | `#rrggbb`，透明处的底色。JPEG 和实时流没有透明，默认白色；PNG 不给则保持透明 |
+| `quality` | JPEG 质量，30–100，默认 85 |
+| `status`、`headers` | 同普通响应，例如设置 `cache-control` |
+
+- 文字用插件 `fonts/` 目录下的字体来画：SVG 里写的 `font-family` 找不到时，一律落到第一个字体上。插件不带字体时，图片里的文字不会显示。字体要能嵌入分发（如 SIL OFL），并附上它的许可证。
+- SVG 里引用的外部文件和网址不会被读取。
+- 同一个插件同时最多 32 路实时流，每路最长 1 小时；看的人关掉页面，流就结束，`stream` 函数随之释放。同一地址（路径加参数）的多个观看者共用每一帧，一百个人看也只画一次。
+- 画某一帧时 `stream` 抛出异常或超时（10 秒），这一帧跳过；连续 3 次失败，流结束。
+- 内置的“状态图片”插件就是这样做的，见 [`examples/plugin-status-image`](../examples/plugin-status-image)。
 
 ## 配置项
 

@@ -8,6 +8,7 @@
 //! stored values live in the database and stay.
 
 pub mod host;
+pub mod raster;
 pub mod runtime;
 
 use std::collections::{HashMap, VecDeque};
@@ -76,6 +77,12 @@ pub const BUILTIN: &[(&str, &[PackedFile])] = &[
             (MANIFEST, include_bytes!("../../../../examples/plugin-status-image/vespera-plugin.json")),
             ("main.js", include_bytes!("../../../../examples/plugin-status-image/main.js")),
             ("ui/index.html", include_bytes!("../../../../examples/plugin-status-image/ui/index.html")),
+            // Noto Sans SC, cut down to common simplified and traditional characters; SIL OFL 1.1.
+            (
+                "fonts/NotoSansSC-Medium-subset.ttf",
+                include_bytes!("../../../../examples/plugin-status-image/fonts/NotoSansSC-Medium-subset.ttf"),
+            ),
+            ("fonts/OFL.txt", include_bytes!("../../../../examples/plugin-status-image/fonts/OFL.txt")),
         ],
     ),
 ];
@@ -417,7 +424,17 @@ pub struct Plugins {
     /// Installing, starting and stopping happen one at a time.
     lifecycle: tokio::sync::Mutex<()>,
     pub public_gate: crate::rate::IpLimiter,
+    /// Fonts of each plugin, loaded when it first draws a picture.
+    fonts: Mutex<HashMap<String, Arc<raster::fontdb::Database>>>,
+    /// Live streams open per plugin.
+    streams: Mutex<HashMap<String, usize>>,
+    /// The last picture of each stream address: (when, JPEG). Viewers of the same
+    /// address share it, so a hundred of them cost one drawing.
+    frames: Mutex<HashMap<String, (std::time::Instant, bytes::Bytes)>>,
 }
+
+/// Live streams one plugin may have open at once.
+pub const MAX_STREAMS: usize = 32;
 
 impl Plugins {
     pub fn new(data_dir: &Path) -> Self {
@@ -429,6 +446,9 @@ impl Plugins {
             lifecycle: tokio::sync::Mutex::new(()),
             // Generous: images embedded elsewhere are often fetched through one shared proxy.
             public_gate: crate::rate::IpLimiter::new(240, Duration::from_secs(60)),
+            fonts: Mutex::new(HashMap::new()),
+            streams: Mutex::new(HashMap::new()),
+            frames: Mutex::new(HashMap::new()),
         }
     }
 
@@ -556,7 +576,68 @@ impl Plugins {
         }
     }
 
+    /// The fonts a plugin ships, for turning its SVG into pictures.
+    pub fn fonts(&self, id: &str) -> Arc<raster::fontdb::Database> {
+        if let Some(f) = self.fonts.lock().get(id) {
+            return f.clone();
+        }
+        let f = raster::load_fonts(&self.root(id));
+        self.fonts.lock().insert(id.to_string(), f.clone());
+        f
+    }
+
+    /// Count a new stream of a plugin, unless it has as many as it may.
+    pub fn open_stream(&self, id: &str) -> bool {
+        let mut s = self.streams.lock();
+        let n = s.entry(id.to_string()).or_default();
+        if *n >= MAX_STREAMS {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    /// A stream ended: tell the plugin and count it out.
+    pub fn end_stream(&self, id: &str, stream: u64) {
+        if let Some(n) = self.streams.lock().get_mut(id) {
+            *n = n.saturating_sub(1);
+        }
+        self.close_stream(id, stream);
+    }
+
+    /// Let the plugin drop a stream it answered with, counted or not.
+    pub fn close_stream(&self, id: &str, stream: u64) {
+        if let Some(r) = self.running.read().get(id) {
+            r.handle.close_stream(stream);
+        }
+    }
+
+    /// Ask a running plugin for the next picture of a stream.
+    pub fn frame(&self, id: &str, stream: u64) -> Option<tokio::sync::oneshot::Receiver<Value>> {
+        let r = self.running.read().get(id).cloned()?;
+        r.handle.frame(stream)
+    }
+
+    /// The picture last drawn for a stream address, if it is not older than `fresh`.
+    pub fn shared_frame(&self, key: &str, fresh: Duration) -> Option<bytes::Bytes> {
+        let frames = self.frames.lock();
+        frames.get(key).filter(|(at, _)| at.elapsed() < fresh).map(|(_, f)| f.clone())
+    }
+
+    pub fn keep_frame(&self, key: String, frame: bytes::Bytes) {
+        let mut frames = self.frames.lock();
+        if frames.len() > 256 {
+            frames.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+            if frames.len() > 256 {
+                frames.clear();
+            }
+        }
+        frames.insert(key, (std::time::Instant::now(), frame));
+    }
+
     async fn stop(&self, id: &str) {
+        self.fonts.lock().remove(id);
+        self.frames.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         let running = self.running.write().remove(id);
         if let Some(r) = running {
             r.ctx.log("info", "stopped");

@@ -69,6 +69,17 @@ curl -sf "$IMG/badge/node/$UUID.svg?metric=uptime" | grep -q '%<' || fail "uptim
 curl -s -D - -o /dev/null "$IMG/badge/node/$UUID.svg" | grep -qi 'content-type: image/svg+xml' || fail "badge type"
 curl -sf "$IMG/card/$UUID.svg?theme=dark" | grep -q 'smoke' || fail "node card"
 curl -sf "$IMG/board.svg" | grep -q '1 / 1 online' || fail "status board"
+# The same pictures as PNG and JPEG, drawn by the panel, and as a live MJPEG stream.
+magic() { curl -sf -o "$WORK/pic" "$1" && od -An -tx1 -N4 "$WORK/pic" | tr -d ' \n'; }
+[ "$(magic "$IMG/card/$UUID.png")" = 89504e47 ] || fail "PNG card"
+[ "$(magic "$IMG/board.jpg?theme=dark&scale=2" | cut -c1-6)" = ffd8ff ] || fail "JPEG board"
+curl -s -D - -o /dev/null "$IMG/badge/node/$UUID.png" | grep -qi 'content-type: image/png' || fail "PNG type"
+# The plugin's shortest refresh is 2 seconds by default, so 5 seconds bring 3 pictures.
+curl -s --max-time 5 -D "$WORK/mjpeg.h" -o "$WORK/mjpeg" "$IMG/board.mjpeg?interval=1" || true
+grep -qi 'content-type: multipart/x-mixed-replace; boundary=vespera-frame' "$WORK/mjpeg.h" || fail "MJPEG type"
+grep -qi 'content-encoding' "$WORK/mjpeg.h" && fail "MJPEG stream was compressed"
+[ "$(grep -c -a -- '--vespera-frame' "$WORK/mjpeg")" -ge 3 ] || fail "MJPEG stream did not keep going"
+grep -q -a 'Content-Type: image/jpeg' "$WORK/mjpeg" || fail "MJPEG frames"
 [ "$(code "$IMG/badge/node/nope.svg")" = 404 ] || fail "badge for an unknown node"
 [ "$(code "$IMG/targets")" = 401 ] || fail "the plugin's admin route is open"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":true,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "hide node"
