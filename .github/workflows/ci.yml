@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, edge]
   pull_request:
 
 concurrency:
@@ -13,6 +13,27 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Every merge to main is a release, so a pull request into main must carry a
+  # version that has no v<version> tag yet (bump it on edge first).
+  version:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: [self-hosted, Linux, X64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version is new and consistent
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -n1)
+          WEB=$(python3 -c 'import json;print(json.load(open("web/package.json"))["version"])')
+          [ "$VERSION" = "$WEB" ] || { echo "::error::Cargo.toml says $VERSION but web/package.json says $WEB"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error file=Cargo.toml::v$VERSION is already released; bump the version before merging into main"
+            exit 1
+          fi
+          echo "Merging releases v$VERSION, image tags :$VERSION and :latest"
+
   web:
     runs-on: [self-hosted, Linux, X64]
     steps:

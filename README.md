@@ -50,7 +50,7 @@
 # docker-compose.yml
 services:
   vespera:
-    image: ghcr.io/cixmedtech/vespera:beta
+    image: ghcr.io/cixmedtech/vespera:latest
     container_name: vespera
     restart: unless-stopped
     ports:
@@ -70,14 +70,13 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 
 | 标签 | 含义 |
 |---|---|
-| `beta` | 最新发布的版本，包括 beta、rc 和正式版。beta 期间请使用这个 |
+| `latest` | 最新发布的版本（每次合并到 main 就是一次发布），包括 beta、rc 和正式版。推荐使用 |
 | `0.1.0-beta.8.4` | 固定到某个具体版本，每次发版都会有 |
+| `beta` | 与 `latest` 相同，保留给已经在用它的安装 |
 | `rc` | 最新的 rc 或正式版（发布 rc 后才有） |
-| `latest`、`0.1` | 最新正式版（第一个正式版发布后才有） |
-| `edge` | main 分支的最新构建，可能不稳定 |
-| `sha-<commit>` | main 分支上某次提交的构建 |
-
-`beta` 和 `rc` 也会跟随更新的正式版，所以一直使用 `beta` 不会停在旧版本上。
+| `0.1` | 0.1.x 的最新正式版（第一个正式版发布后才有） |
+| `edge` | edge 分支的最新构建，包含尚未发布的改动，可能不稳定 |
+| `sha-<commit>` | edge 分支上某次提交的构建 |
 
 镜像同时提供 `linux/amd64` 和 `linux/arm64` 两种架构。
 
@@ -281,7 +280,7 @@ cargo run -p vespera-bench --release -- -e ws://127.0.0.1:25880 --tokens <token1
 # 冒烟测试（设置 VESPERA_DATABASE_URL 可以测试 PostgreSQL）
 cargo build --workspace && bash scripts/smoke.sh
 
-# 发版：改好 Cargo.toml 和 web/package.json 的版本号合并到 main 即可自动发版；也可以手动打 tag 推送
+# 发版：在 edge 上改好 Cargo.toml 和 web/package.json 的版本号，把 edge 合并到 main 即可自动发版；也可以手动打 tag 推送
 bash scripts/release.sh
 ```
 
@@ -319,9 +318,12 @@ examples/plugin-hello   最小示例插件
 
 版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.8.4`。
 
-1. 同时修改 `Cargo.toml` 和 `web/package.json` 里的版本号。
-2. 合并到 main。Docker 工作流发现这个版本还没有 `v<版本号>` 标签时，会自动打标签、构建双架构镜像推送到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 后缀的标记为预发布。
-3. 也可以手动打标签推送（`bash scripts/release.sh`），或者在 Actions 里手动运行 “Docker image” 并勾选 `release`。
+分支约定：新代码都提交到 `edge` 分支，每次推送都会构建 `edge` 和 `sha-<commit>` 镜像；`main` 只通过从 edge 发起的 Pull Request 更新，每次合并就是一次发布。
+
+1. 在 edge 上同时修改 `Cargo.toml` 和 `web/package.json` 里的版本号。
+2. 发起 edge → main 的 Pull Request。CI 会检查两处版本号一致，并且这个版本还没有 `v<版本号>` 标签。
+3. 合并后，Docker 工作流会自动打 `v<版本号>` 标签、构建双架构镜像，推送 `<版本号>` 和 `latest` 等标签到 GHCR，并创建 Release。版本号带 `-beta`、`-rc` 后缀的标记为预发布。如果合并时版本号没变，工作流不会发布任何镜像。
+4. 也可以手动打标签推送（`bash scripts/release.sh`），或者在 Actions 里对 main 手动运行 “Docker image” 并勾选 `release`。
 
 镜像标签的规则见上面的“镜像标签”一节，具体计算在 `scripts/channel-tags.py` 里。
 

@@ -1,25 +1,28 @@
 name: Docker image
 
+# Branches: new work lands on `edge`; `edge` reaches `main` through a pull request,
+# and every merge to main is a release.
+#
 # Image tags:
-#   :0.1.0-beta.4, :0.1.0-rc.1, :0.1.0   every release, fixed to that version
-#   :beta     newest release of any kind (beta, rc or stable)
+#   :edge     newest build of the edge branch;  :sha-<short>  a build of one edge commit
+#   :0.1.0-beta.4, :0.1.0-rc.1, :0.1.0   every release (merge to main), fixed to that version
+#   :latest   newest release of any kind (beta, rc or stable)
+#   :beta     same as :latest, kept for installs that already follow it
 #   :rc       newest rc or stable release
-#   :latest   newest stable release (exists once the first stable release is out)
 #   :0.1      newest stable 0.1.x release
-#   :edge     newest build of main or a development branch (beta*, dev);
-#             :sha-<short>  a build of one of their commits
 # A moving tag only moves when the release is the newest of what it follows, so
 # re-running an old release never moves it back.
 #
 # Releasing: bump [workspace.package] version in Cargo.toml (and web/package.json)
-# and merge to main. A push to main whose version has no v<version> tag yet tags
-# it and publishes the release in the same run. Pushing a v* tag yourself
-# (scripts/release.sh) or running this workflow by hand with "release" ticked
-# works too. The tag always equals the Cargo.toml version, without the leading "v".
+# on edge and merge edge into main. A push to main whose version has no v<version>
+# tag yet tags it and publishes the release in the same run; a push to main whose
+# version is already tagged publishes nothing. Pushing a v* tag yourself
+# (scripts/release.sh) or running this workflow by hand on main with "release"
+# ticked works too. The tag always equals the Cargo.toml version, without the "v".
 
 on:
   push:
-    branches: [main, "beta*", dev]
+    branches: [main, edge]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -85,7 +88,15 @@ jobs:
           if [ "$IS_TAG" = true ]; then
             MOVING=$(git tag -l 'v*' | python3 scripts/channel-tags.py "$VERSION" | paste -sd, -)
           fi
+          # Edge builds always publish; main publishes only when it releases.
+          PUBLISH=$IS_TAG
+          if [ "$GITHUB_REF" = refs/heads/edge ]; then
+            PUBLISH=true
+          elif [ "$IS_TAG" != true ]; then
+            echo "::notice::v$VERSION is already released; bump the version on edge to publish a new release"
+          fi
           {
+            echo "publish=$PUBLISH"
             echo "version=$VERSION"
             echo "version_minor=$(echo "$VERSION" | cut -d. -f1,2)"
             echo "is_tag=$IS_TAG"
@@ -99,14 +110,17 @@ jobs:
           echo "Version $VERSION (tag=$IS_TAG prerelease=$PRERELEASE moving tags: ${MOVING:-none})"
 
       - uses: docker/setup-buildx-action@v3
+        if: steps.v.outputs.publish == 'true'
 
       - uses: docker/login-action@v3
+        if: steps.v.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
+        if: steps.v.outputs.publish == 'true'
         uses: docker/metadata-action@v5
         with:
           images: ${{ steps.v.outputs.image }}
@@ -117,12 +131,13 @@ jobs:
             type=raw,value=rc,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',rc,') }}
             type=raw,value=latest,enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',latest,') }}
             type=raw,value=${{ steps.v.outputs.version_minor }},enable=${{ contains(format(',{0},', steps.v.outputs.moving), ',minor,') }}
-            type=raw,value=edge,enable=${{ github.ref_type == 'branch' }}
-            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type == 'branch' }}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/edge' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/edge' }}
           labels: |
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
 
       - uses: docker/build-push-action@v6
+        if: steps.v.outputs.publish == 'true'
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -147,4 +162,4 @@ jobs:
             ```bash
             docker pull ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
             ```
-            Or follow a channel in `docker-compose.yml`: `${{ steps.v.outputs.image }}:${{ steps.v.outputs.prerelease == 'true' && steps.v.outputs.channel || 'latest' }}`.
+            Or follow the newest release in `docker-compose.yml`: `${{ steps.v.outputs.image }}:latest`.
