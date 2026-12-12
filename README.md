@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/CIXMEDTECH/Vespera-Agent)。
 
-> 当前为 **beta** 版本（`0.1.0-beta.8.4`），接口和数据结构可能还会调整。
+> 当前版本为 `0.1.0`，第一个正式版。
 
 ## 特性
 
@@ -71,10 +71,10 @@ docker compose logs vespera | grep -A3 "admin account"   # 查看首次生成的
 | 标签 | 含义 |
 |---|---|
 | `latest` | 最新发布的版本（每次合并到 main 就是一次发布），包括 beta、rc 和正式版。推荐使用 |
-| `0.1.0-beta.8.4` | 固定到某个具体版本，每次发版都会有 |
+| `0.1.0` | 固定到某个具体版本，每次发版都会有 |
 | `beta` | 与 `latest` 相同，保留给已经在用它的安装 |
-| `rc` | 最新的 rc 或正式版（发布 rc 后才有） |
-| `0.1` | 0.1.x 的最新正式版（第一个正式版发布后才有） |
+| `rc` | 最新的 rc 或正式版 |
+| `0.1` | 0.1.x 的最新正式版 |
 | `edge` | edge 分支的最新构建，包含尚未发布的改动，可能不稳定 |
 | `sha-<commit>` | edge 分支上某次提交的构建 |
 
@@ -316,7 +316,7 @@ examples/plugin-hello   最小示例插件
 
 ## 版本与发布
 
-版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0-beta.8.4`。
+版本号写在 `Cargo.toml` 的 `[workspace.package] version` 里，遵循 SemVer，当前为 `0.1.0`。
 
 分支约定：新代码都提交到 `edge` 分支，每次推送都会构建 `edge` 和 `sha-<commit>` 镜像；`main` 只通过从 edge 发起的 Pull Request 更新，每次合并就是一次发布。
 

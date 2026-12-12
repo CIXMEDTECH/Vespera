@@ -330,6 +330,7 @@ mod tests {
         assert!(check_vespera(">=0.1.0-beta.10", "0.1.0-beta.9").is_err());
         assert!(check_vespera(">=0.1.0-beta.8.3", "0.1.0-beta.8.4").is_ok());
         assert!(check_vespera(">=0.1.0-beta.8.4", "0.1.0-beta.8.3").is_err());
+        assert!(check_vespera(">=0.1.0-beta.8.3", "0.1.0").is_ok(), "a release is newer than its betas");
         assert!(check_vespera(">=99.0.0", "dev").is_ok(), "development builds run anything");
         assert!(check_vespera(">=soon", "0.1.0").is_err());
     }
