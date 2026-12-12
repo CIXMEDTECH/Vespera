@@ -7,7 +7,7 @@ import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { History, LiveNode, NodeStatus } from "../../lib/live";
 import { osInfo } from "../../lib/os";
-import { Sparkline } from "../Chart";
+import { Sparkline } from "../Sparkline";
 import { OsLogo } from "../OsLogo";
 import { RegionFlag } from "../RegionFlag";
 import { Badge, Bar, cx } from "../ui";

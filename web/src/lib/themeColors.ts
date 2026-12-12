@@ -3,11 +3,11 @@ import type { Settings } from "./api";
 export type ColorMode = "light" | "dark";
 
 /** What the built-in theme uses when nothing is picked. */
-export const DEFAULT_ACCENT: Record<ColorMode, string> = { light: "#c7841a", dark: "#f0b04a" };
+export const DEFAULT_ACCENT: Record<ColorMode, string> = { light: "#3291ff", dark: "#3291ff" };
 
 export const ACCENT_PRESETS: Record<ColorMode, string[]> = {
-  light: ["#c7841a", "#d9480f", "#d6336c", "#7048e8", "#3b5bdb", "#1c7ed6", "#0c8599", "#2f9e44", "#5c6773"],
-  dark: ["#f0b04a", "#ff922b", "#f783ac", "#9775fa", "#748ffc", "#4dabf7", "#3bc9db", "#69db7c", "#adb5bd"],
+  light: ["#3291ff", "#d9480f", "#d6336c", "#7048e8", "#3b5bdb", "#1c7ed6", "#0c8599", "#2f9e44", "#5c6773"],
+  dark: ["#3291ff", "#ff922b", "#f783ac", "#9775fa", "#748ffc", "#4dabf7", "#3bc9db", "#69db7c", "#adb5bd"],
 };
 
 /** Pale papers and deep inks: far enough from white and black to read as a color. */

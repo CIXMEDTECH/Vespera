@@ -5,8 +5,8 @@ name: Docker image
 #
 # Image tags:
 #   :edge     newest build of the edge branch;  :sha-<short>  a build of one edge commit
-#   :0.1.0-beta.4, :0.1.0-rc.1, :0.1.0   every release (merge to main), fixed to that version
-#   :latest   newest release of any kind (beta, rc or stable)
+#   :0.1.1   every release (merge to main), fixed to that version
+#   :latest   newest release
 #   :beta     same as :latest, kept for installs that already follow it
 #   :rc       newest rc or stable release
 #   :0.1      newest stable 0.1.x release
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -n1)
-          [ -n "$VERSION" ] || { echo "::error::could not read version from Cargo.toml"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH"; exit 1; }
           IS_TAG=false
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             IS_TAG=true
@@ -75,13 +75,8 @@ jobs:
             git push origin "v$VERSION"
             IS_TAG=true
           fi
-          if [[ "$VERSION" == *-* ]]; then
-            PRERELEASE=true
-            CHANNEL=$(echo "${VERSION#*-}" | cut -d. -f1)   # beta.1 -> beta
-          else
-            PRERELEASE=false
-            CHANNEL=latest
-          fi
+          PRERELEASE=false
+          CHANNEL=latest
           # Each moving tag follows the newest release that is at least as stable as
           # it asks for (scripts/channel-tags.py); print the ones this version gets.
           MOVING=""

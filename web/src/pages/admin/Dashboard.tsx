@@ -247,7 +247,7 @@ function Stats({ d }: { d: DashboardData }) {
 
 function Stat({ icon, label, value, extra, bar }: { icon: ReactNode; label: string; value: ReactNode; extra?: ReactNode; bar?: number }) {
   return (
-    <Card className="p-4">
+    <Card className="dashboard-stat p-4">
       <div className="flex items-center gap-2 text-xs text-muted">
         {icon}
         {label}

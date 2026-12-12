@@ -63,7 +63,7 @@ export default function AdminLayout() {
 
   return (
     <div className="min-h-screen lg:flex">
-      <aside className="sticky top-0 z-30 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel lg:flex">
+      <aside className="admin-rail sticky top-0 z-30 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel lg:flex">
         <SidebarBrand />
         <SideNav />
         <SidebarFooter username={me.data.username} onLogout={logout} />
@@ -165,7 +165,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
     <div className="shrink-0 border-t border-line p-3">
       <div className="flex items-center gap-1">
         <span className="truncate px-2 text-xs text-faint">{username}</span>
-        <div className="ml-auto flex">
+        <div className="ml-auto flex gap-2">
           <AccentMenu />
           <ThemeLangButtons />
           <IconButton onClick={onLogout} title={t("Logout")}>
@@ -185,11 +185,11 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const bottom = menu.filter((m) => m.bottom);
   return (
     // The padding leaves room for the ring of the active item, which the scroll box would clip.
-    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-1 pb-3">
-      <div className="space-y-0.5">
+    <nav className="admin-nav flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-1 pb-3">
+      <div className="space-y-2">
         {top.map((m) => (m.children ? <NavGroup key={m.label} item={m} path={loc.pathname} onNavigate={onNavigate} /> : <NavItem key={m.to} item={m} onNavigate={onNavigate} />))}
       </div>
-      <div className="mt-auto space-y-0.5 pt-3">
+      <div className="mt-auto space-y-2 pt-3">
         {bottom.map((m) => (
           <NavItem key={m.to} item={m} onNavigate={onNavigate} />
         ))}
@@ -207,7 +207,7 @@ function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolea
       onClick={onNavigate}
       className={({ isActive }) =>
         cx(
-          "relative flex h-9 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
+          "relative flex h-10 items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
           nested && "h-8 pl-9 text-[13px]",
           isActive ? "font-medium text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
         )
@@ -244,7 +244,7 @@ function NavGroup({ item, path, onNavigate }: { item: MenuItem; path: string; on
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         className={cx(
-          "flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
+          "flex h-10 w-full items-center gap-2.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors",
           active ? "text-fg" : "text-muted hover:bg-panel-2/70 hover:text-fg",
         )}
       >
@@ -264,7 +264,7 @@ function NavGroup({ item, path, onNavigate }: { item: MenuItem; path: string; on
             className="relative overflow-hidden"
           >
             <span className="absolute top-1 bottom-1 left-[1.3rem] w-px bg-line" />
-            <div className="space-y-0.5 py-0.5">
+            <div className="space-y-2 py-0.5">
               {item.children!.map((c) => (
                 <NavItem key={c.to} item={c} nested onNavigate={onNavigate} />
               ))}

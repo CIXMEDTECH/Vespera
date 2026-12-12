@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#14161f"/><path d="M16 5l2.6 8.4L27 16l-8.4 2.6L16 27l-2.6-8.4L5 16l8.4-2.6z" fill="#f5b544"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sky" x2=".35" y2="1">
+      <stop stop-color="#65dfff"/><stop offset=".51" stop-color="#3291ff"/><stop offset="1" stop-color="#1746cd"/>
+    </linearGradient>
+    <linearGradient id="fold" x2="1" y2=".8">
+      <stop stop-color="white"/><stop offset="1" stop-color="#85dbff"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#sky)"/>
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="none" stroke="white" stroke-opacity=".3"/>
+  <path d="M9 17h8q5 0 8 6l12 23-2 3q-4 6-8 0Z" fill="url(#fold)"/>
+  <path d="M27 49 41 20q2-5 8-5h7L37 49q-5 8-10 0Z" fill="white"/>
+  <path d="m32 9 1.9 5.2L39 16l-5.1 1.8L32 23l-1.9-5.2L25 16l5.1-1.8Z" fill="white"/>
+</svg>

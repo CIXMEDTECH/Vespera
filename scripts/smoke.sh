@@ -93,7 +93,7 @@ plugins.append({"id": "tampered", "name": "x", "version": "1.0.0", "download": f
 plugins.append({"id": "Broken", "version": "x"})
 json.dump({"schema": 1, "updated_at": "2026-11-16T00:00:00Z", "plugins": sorted(plugins, key=lambda p: p["id"])}, open(os.path.join(out, "v1.json"), "w"))
 PY
-(cd "$WORK/market" && python3 -m http.server "$MARKET_PORT" --bind 127.0.0.1 >"$WORK/market.log" 2>&1) &
+(cd "$WORK/market" && exec python3 -m http.server "$MARKET_PORT" --bind 127.0.0.1 >"$WORK/market.log" 2>&1) &
 for _ in $(seq 1 50); do curl -sf "http://127.0.0.1:$MARKET_PORT/v1.json" >/dev/null && break; sleep 0.1; done
 put_settings_early() {
   curl -sf -b "$COOKIES" "$BASE/api/admin/settings" | python3 -c "import json,sys; d=json.load(sys.stdin); d.update($1); print(json.dumps(d))" \

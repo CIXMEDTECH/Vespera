@@ -13,8 +13,9 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
-import { AnimatePresence, animate, motion } from "motion/react";
+import { AnimatePresence, animate, motion, useReducedMotion } from "motion/react";
 import { Check, Copy, Loader2, X } from "lucide-react";
+import { press } from "../lib/glass";
 import { copyText } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 
@@ -32,10 +33,10 @@ export function Button({
   children,
   disabled,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md"; loading?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" | "lg"; loading?: boolean }) {
   const base =
     "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-[color,background-color,border-color,transform,filter] duration-150 active:scale-[0.97] select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent whitespace-nowrap";
-  const sizes = { sm: "h-7 px-2.5 text-xs", md: "h-9 px-3.5 text-sm" };
+  const sizes = { sm: "h-8 px-3 text-xs", md: "h-10 px-4 text-sm", lg: "h-12 px-5 text-base" };
   const variants: Record<Variant, string> = {
     primary: "bg-accent text-accent-fg hover:brightness-105 active:brightness-95",
     secondary: "bg-panel border border-line text-fg hover:bg-panel-2",
@@ -67,7 +68,7 @@ const field =
   "ui-field w-full rounded-md border border-line bg-panel px-3 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-60";
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cx(field, "h-9", className)} {...rest} />;
+  return <input className={cx(field, "h-10", className)} {...rest} />;
 }
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -76,7 +77,7 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cx(field, "h-9 pr-8", className)} {...rest}>
+    <select className={cx(field, "h-10 pr-8", className)} {...rest}>
       {children}
     </select>
   );
@@ -91,15 +92,15 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={cx(
-          "ui-switch relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+          "ui-switch relative h-8 w-14 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent",
           checked ? "bg-accent" : "bg-line",
         )}
       >
-        <span
-          className={cx(
-            "absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform",
-            checked && "translate-x-4",
-          )}
+        <motion.span
+          initial={false}
+          animate={{ x: checked ? 24 : 0 }}
+          transition={press}
+          className="absolute top-0.5 left-0.5 size-7 rounded-full bg-white shadow"
         />
       </button>
       {label && <span className="text-fg">{label}</span>}
@@ -165,7 +166,7 @@ export function StatusDot({ online, state }: { online?: boolean; state?: NodeSta
   const color = { online: "bg-ok", offline: "bg-faint", waiting: "bg-warn", syncing: "bg-info" }[s];
   return (
     <span className="relative inline-flex size-2 shrink-0">
-      {s !== "offline" && (
+      {s === "syncing" && (
         <span className={cx("absolute inline-flex size-full animate-ping rounded-full opacity-40", color)} />
       )}
       <span className={cx("relative inline-flex size-2 rounded-full transition-colors duration-500", color)} />
@@ -181,13 +182,14 @@ export function Skeleton({ className }: { className?: string }) {
 /** Number that tweens to new values instead of jumping. */
 export function AnimatedNumber({ value, format }: { value: number; format: (v: number) => string }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const reduced = useReducedMotion();
   const last = useRef(value);
   const fmt = useRef(format);
   fmt.current = format;
   useEffect(() => {
     const from = last.current;
     last.current = value;
-    if (from === value || !ref.current) return;
+    if (reduced || from === value || !ref.current) return;
     const ctl = animate(from, value, {
       duration: 0.6,
       ease: "easeOut",
@@ -196,7 +198,7 @@ export function AnimatedNumber({ value, format }: { value: number; format: (v: n
       },
     });
     return () => ctl.stop();
-  }, [value]);
+  }, [value, reduced]);
   return <span ref={ref}>{format(value)}</span>;
 }
 
@@ -319,9 +321,11 @@ export function Tabs<T extends string>({
       {items.map((it) => (
         <button
           key={it.value}
+          type="button"
+          aria-pressed={value === it.value}
           onClick={() => onChange(it.value)}
           className={cx(
-            "ui-tab relative h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+            "ui-tab relative h-8 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
             value === it.value ? "ui-tab-on text-fg" : "text-muted hover:text-fg",
           )}
         >
@@ -329,7 +333,7 @@ export function Tabs<T extends string>({
             <motion.span
               layoutId={`tab-${id}`}
               className="ui-tab-mark absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line"
-              transition={{ type: "spring", stiffness: 500, damping: 40 }}
+              transition={press}
             />
           )}
           <span className="relative">{it.label}</span>

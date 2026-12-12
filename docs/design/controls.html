@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vespera · Liquid Glass</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#efeff4; display:grid; place-items:center; height:100dvh; color:#1d1d1f; font:500 15px -apple-system,BlinkMacSystemFont,Arial,sans-serif }
+main { width:720px; height:720px; position:absolute; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:repeat(3,1fr) }
+section { background:white; display:flex; align-items:center; justify-content:center; gap:14px }
+section:nth-child(2),section:nth-child(3),section:nth-child(6){ background:#efeff4 }
+div,i { border-radius:99px; position:relative }
+div { display:flex; align-items:center; justify-content:center }
+i,.glass { background:linear-gradient(165deg,#fff,#ffffffbd 60%,#f7faffbf); box-shadow:0 2px 5px #1e30411a,0 6px 14px #0e254815,inset 0 0 0 1px #fff,inset 0 -2px 3px #7691ac2e,0 0 0 .5px #192a4314 }
+i { position:absolute; left:0; backdrop-filter:blur(2px) saturate(1.5) }
+#toggle,#tabs,#track { background:#dedee5; box-shadow:inset 0 1px 3px #15244512 }
+#toggle { width:58px; height:32px }
+#toggle i { width:28px; height:28px; left:3px }
+#tabs { width:264px; height:40px; font-size:14px; background:#e2e2e9 }
+#tabs i { width:84px; height:34px; left:3px }
+#tabs span { flex:1; text-align:center; z-index:1 }
+#track { width:185px; height:8px; justify-content:start }
+#track b { border-radius:99px; background:#3291ff; height:100% }
+#track i { height:25px; width:36px; left:-18px }
+#next,#start { height:48px; font-size:17px; font-weight:600; letter-spacing:-.35px }
+#next { width:164px }
+#start { width:194px; background:linear-gradient(#55a9ff,#3291ff 48%,#1678ed); color:white; gap:16px; box-shadow:0 5px 13px #157eff36,inset 0 1px 2px #ffffffc9,inset 0 -1px 2px #013f9b61 }
+#start svg { margin-right:-7px }
+#search { height:40px; gap:9px; padding:0 14px; color:#74747e; justify-content:start; font-weight:400 }
+svg { fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; width:21px;height:21px }
+</style>
+<main>
+<section><div id="toggle"><i></i></div></section>
+<section><div id="tabs"><i></i><span>Day</span><span>Week</span><span>Month</span></div></section>
+<section>
+<svg viewBox="0 0 24 24"><path d="M5 9h4l6-5v16l-6-5H5Z" fill="currentColor"/></svg>
+<div id="track"><b></b><i></i></div>
+<svg viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2Z" fill="currentColor"/><path d="M16 8q3 4 0 8M19 5q6 7 0 14"/></svg>
+</section>
+<section><div id="next" class="glass">Continue</div></section>
+<section><div id="start">Get Started<svg viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></div></section>
+<section><div id="search" class="glass"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search</div></section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+function fit(){ $('main').style.transform = 'scale('+Math.min(innerWidth,innerHeight)/720+')' }
+onresize=fit; fit();
+// Closed-form step response, sampled at exact frame times for export.
+function step(t,w=16,z=.6){
+  if(t<=0) return 0;
+  const a=Math.sqrt(1-z*z), b=w*a*t;
+  return 1-Math.exp(-z*w*t)*(Math.cos(b)+z/a*Math.sin(b));
+}
+function draw(t){
+  const pulse=(a,b,w,z)=>step(t-a,w,z)-step(t-b,w,z);
+  function lens(sel,x,k){
+    const el=$(sel);
+    el.style.transform='translateX('+x+'px) scale('+(1+k*.19)+','+(1+k*.13)+')';
+    el.style.backgroundColor='rgba(255,255,255,'+Math.max(0,1-k)+')';
+  }
+  const on=pulse(.55,4.56);
+  $('#toggle').style.backgroundColor='color-mix(in srgb,#3291ff '+Math.min(100,Math.max(0,100*on))+'%,#dedee5)';
+  lens('#toggle i',24*on,pulse(.45,.83)+pulse(4.46,4.84));
+  lens('#tabs i',87*pulse(.83,4.36),pulse(.74,1.1)+pulse(4.3,4.69));
+  const slide=u=>.5-.5*Math.cos(Math.PI*Math.min(1,Math.max(0,u)));
+  const x=46+96*(slide((t-1)/1.32)-slide((t-3.62)/1.32));
+  $('#track b').style.width=x+'px';
+  lens('#track i',x,pulse(.87,2.31)+pulse(3.5,4.93));
+  const down=pulse(1.58,2.15);
+  $('#next').style.transform='scale('+(1-.09*down)+')';
+  $('#next').style.filter='brightness('+(1-.07*down)+')';
+  $('#start').style.transform='scale('+(1+.064*pulse(2.02,3.83,17,.42))+','+(1+.11*pulse(2.02,3.83,12,.34))+')';
+  const focus=pulse(2.4,4.17);
+  $('#search').style.width=190+78*focus+'px';
+  $('#search').style.outline='2px solid rgba(50,145,255,'+Math.max(0,focus*.8)+')';
+  $('#search svg').style.color='color-mix(in srgb,#3291ff '+Math.min(100,Math.max(0,100*focus))+'%,#74747e)';
+}
+draw(0);
+if (!location.search && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  requestAnimationFrame(function loop(t){draw(t%6000/1000); requestAnimationFrame(loop)});
+</script>

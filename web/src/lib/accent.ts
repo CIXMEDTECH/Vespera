@@ -17,7 +17,7 @@ export const ACCENTS: [string, string][] = [
   ["Violet", "#6e56cf"],
   ["Iris", "#5b5bd6"],
   ["Indigo", "#3e63dd"],
-  ["Blue", "#0090ff"],
+  ["Blue", "#3291ff"],
   ["Cyan", "#00a2c7"],
   ["Teal", "#12a594"],
   ["Jade", "#29a383"],

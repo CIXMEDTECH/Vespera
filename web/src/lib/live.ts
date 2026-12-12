@@ -75,6 +75,12 @@ export interface LiveState {
 }
 
 const HISTORY = 60;
+function append(values: number[], next: number) {
+  const copy = values.slice(1 - HISTORY);
+  copy.push(next);
+  return copy;
+}
+
 /** After a panel restart, agents get this long to reconnect before showing as offline. */
 const WARMUP_S = 90;
 
@@ -102,6 +108,13 @@ class LiveStore {
     nodes: {},
     history: {},
   };
+  private connection = this.connectionState();
+  private connectionState() {
+    const { phase, synced, retryAt } = this.state;
+    return { phase, synced, retryAt };
+  }
+  getConnection = () => this.connection;
+
   private listeners = new Set<() => void>();
   private ws: WebSocket | null = null;
   private retry = 1000;
@@ -149,6 +162,10 @@ class LiveStore {
 
   private set(next: Partial<LiveState>) {
     this.state = { ...this.state, ...next };
+    const { phase, synced, retryAt } = this.connection;
+    if (phase !== this.state.phase || synced !== this.state.synced || retryAt !== this.state.retryAt) {
+      this.connection = this.connectionState();
+    }
     this.listeners.forEach((l) => l());
   }
 
@@ -169,19 +186,19 @@ class LiveStore {
         return;
       }
       if (f.type !== "live") return;
-      const nodes = f.full ? { ...f.nodes } : { ...this.state.nodes, ...f.nodes };
+      const nodes = f.full ? f.nodes : { ...this.state.nodes, ...f.nodes };
       const history = { ...this.state.history };
       for (const [uuid, n] of Object.entries(f.nodes)) {
         if (!n.r) continue;
         const h = history[uuid] ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
         const pct = (v: number, total: number) => (total > 0 ? (v / total) * 100 : 0);
         history[uuid] = {
-          cpu: [...h.cpu, n.r.cpu].slice(-HISTORY),
-          mem: [...h.mem, pct(n.r.mem, n.r.mem_total)].slice(-HISTORY),
-          disk: [...h.disk, pct(n.r.disk, n.r.disk_total)].slice(-HISTORY),
-          load: [...h.load, n.r.load[0] ?? 0].slice(-HISTORY),
-          rx: [...h.rx, n.r.rx].slice(-HISTORY),
-          tx: [...h.tx, n.r.tx].slice(-HISTORY),
+          cpu: append(h.cpu, n.r.cpu),
+          mem: append(h.mem, pct(n.r.mem, n.r.mem_total)),
+          disk: append(h.disk, pct(n.r.disk, n.r.disk_total)),
+          load: append(h.load, n.r.load[0] ?? 0),
+          rx: append(h.rx, n.r.rx),
+          tx: append(h.tx, n.r.tx),
         };
       }
       const metaChanged = this.state.meta !== 0 && f.meta !== this.state.meta;
@@ -214,4 +231,9 @@ export const live = new LiveStore();
 
 export function useLive(): LiveState {
   return useSyncExternalStore(live.subscribe, live.get);
+}
+
+/** Connection indicators need no renders for ordinary metric frames. */
+export function useConnection() {
+  return useSyncExternalStore(live.subscribe, live.getConnection);
 }

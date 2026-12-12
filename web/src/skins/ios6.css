@@ -276,7 +276,7 @@ html[data-skin="ios6"] {
     background: linear-gradient(#cfcfcf, #fdfdfd);
   }
   & .ui-switch[aria-checked="true"] > span {
-    translate: 26px 0;
+    translate: 2px 0;
   }
 
   /* Badges */

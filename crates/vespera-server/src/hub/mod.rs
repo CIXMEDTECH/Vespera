@@ -339,7 +339,7 @@ struct LiveFrame<'a> {
     /// Panel start time, in full frames only.
     #[serde(skip_serializing_if = "Option::is_none")]
     started: Option<i64>,
-    nodes: HashMap<&'a str, LiveNode>,
+    nodes: &'a HashMap<&'a str, LiveNode>,
 }
 
 fn live_node(l: &Live, traffic: bool) -> LiveNode {
@@ -718,21 +718,34 @@ impl Hub {
         let public_traffic = self.public_traffic.load(Ordering::Relaxed);
         let started = full.then_some(self.started);
         let build = |live: &mut dyn Iterator<Item = &Live>| {
-            let mut public = HashMap::new();
+            // Build the guest view first. When traffic is public we can add
+            // hidden nodes after encoding it, or share the encoded bytes.
+            let mut visible = HashMap::with_capacity(live.size_hint().0);
             let mut admin = HashMap::new();
             for l in live {
                 let uuid = l.node.uuid.as_str();
                 if l.node.hidden == 0 {
-                    public.insert(uuid, live_node(l, public_traffic));
+                    visible.insert(uuid, live_node(l, public_traffic));
                 }
-                admin.insert(uuid, live_node(l, true));
+                if !public_traffic || l.node.hidden != 0 {
+                    admin.insert(uuid, live_node(l, true));
+                }
             }
-            let enc = |nodes| {
+            let enc = |nodes: &HashMap<&str, LiveNode>| {
                 let s = serde_json::to_string(&LiveFrame { kind: "live", full, ts, meta, started, nodes })
                     .unwrap_or_default();
                 Utf8Bytes::from(s)
             };
-            Frame { public: enc(public), admin: enc(admin) }
+            let public = enc(&visible);
+            let admin = if !public_traffic {
+                enc(&admin)
+            } else if admin.is_empty() {
+                public.clone()
+            } else {
+                visible.extend(admin);
+                enc(&visible)
+            };
+            Frame { public, admin }
         };
         if full {
             // Full frames change nothing, so new connections do not hold up agent reports.
@@ -761,6 +774,26 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1 << 30;
+
+    #[test]
+    fn shared_frames_respect_node_and_traffic_visibility() {
+        let hub = Hub::new(vec![Node { id: 1, uuid: "a".into(), ..Default::default() }]);
+        let frame = hub.full_frame();
+        assert_eq!(frame.public.as_ptr(), frame.admin.as_ptr());
+        hub.upsert_node(Node { id: 2, uuid: "b".into(), hidden: 1, ..Default::default() });
+        for show in [true, false] {
+            hub.set_public_traffic(show);
+            hub.nodes.write().values_mut().for_each(|l| l.dirty = true);
+            for frame in [hub.full_frame(), hub.frame(false)] {
+                let public: serde_json::Value = serde_json::from_str(&frame.public).unwrap();
+                let admin: serde_json::Value = serde_json::from_str(&frame.admin).unwrap();
+                assert!(public["nodes"].get("b").is_none());
+                assert!(admin["nodes"]["b"].is_object());
+                assert!(admin["nodes"]["a"]["cycle_rx"].is_number());
+                assert_eq!(public["nodes"]["a"]["cycle_rx"].is_number(), show);
+            }
+        }
+    }
 
     #[test]
     fn first_report_counts_since_boot_traffic() {

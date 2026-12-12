@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -n1)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH"; exit 1; }
           WEB=$(python3 -c 'import json;print(json.load(open("web/package.json"))["version"])')
           [ "$VERSION" = "$WEB" ] || { echo "::error::Cargo.toml says $VERSION but web/package.json says $WEB"; exit 1; }
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then

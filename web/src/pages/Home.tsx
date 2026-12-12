@@ -11,9 +11,10 @@ import { SiteFooter, TopBar } from "../components/TopBar";
 import { Clock, SummaryGrid, SummaryPicker, useHomeCards } from "../components/home/Summary";
 import { NodeCard, nodeTraffic } from "../components/home/NodeCard";
 import { NodeTable } from "../components/home/NodeTable";
-import { NodeChartDialog } from "../components/home/NodeChartDialog";
+
 import { Card, Empty, Input, Select, Skeleton, Tabs } from "../components/ui";
 
+const NodeChartDialog = lazy(() => import("../components/home/NodeChartDialog").then(m => ({ default: m.NodeChartDialog })));
 const NodeGlobe = lazy(() => import("../components/home/NodeGlobe"));
 
 type View = "cards" | "table";
@@ -56,16 +57,21 @@ export default function Home() {
 
   const list = useMemo(() => nodes.data ?? [], [nodes.data]);
   const groups = useMemo(() => [...new Set(list.map((n) => n.group).filter(Boolean))].sort(), [list]);
+  const filtered = useMemo(() => {
+    const query = q.toLowerCase();
+    return list.filter(n => (group === "__all" || n.group === group)
+      && (!region || n.region?.toUpperCase() === region) && matchesQuery(n, query));
+  }, [list, group, region, q]);
   const shown = useMemo(
     () =>
       arrange(
-        list.filter((n) => (group === "__all" || n.group === group) && (!region || n.region?.toUpperCase() === region) && matchesQuery(n, q)),
+        filtered,
         live,
         sort,
         site.data?.offline_position ?? "last",
         now,
       ),
-    [list, group, region, q, live, sort, site.data?.offline_position, now],
+    [filtered, live, sort, site.data?.offline_position, now],
   );
 
   const summary = useMemo(() => {
@@ -100,7 +106,7 @@ export default function Home() {
       <main className="mx-auto max-w-[88rem] px-4 pt-5 pb-8 sm:px-6 lg:px-8">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="page-title truncate text-xl font-semibold tracking-tight sm:text-2xl">{site.data?.site_name ?? "Vespera"}</h1>
+            <h1 className="page-title truncate text-xl font-semibold tracking-tight sm:text-2xl">{skin ? site.data?.site_name ?? "Vespera" : t("Overview")}</h1>
             {description && <p className="page-desc mt-1 max-w-2xl text-sm text-muted">{description}</p>}
           </div>
           <div className="flex items-end gap-2">
@@ -133,7 +139,7 @@ export default function Home() {
           </div>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+        <div className="node-tools mt-5 flex flex-wrap items-center gap-2">
           <Tabs
             value={group}
             onChange={setGroup}
@@ -143,7 +149,7 @@ export default function Home() {
           <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
             <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search nodes")} className="h-8 pl-8 text-xs" />
+              <Input type="search" aria-label={t("Search nodes")} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search nodes")} className="h-8 pl-8 text-xs" />
             </div>
             <div className="w-28 shrink-0">
               <Select
@@ -225,19 +231,19 @@ export default function Home() {
       </main>
       <SiteFooter />
       <VisitorBadge />
-      {chart && <NodeChartDialog uuid={chart.uuid} name={chart.name} initial={site.data?.card_chart} onClose={() => setChart(null)} />}
+      {chart && <Suspense fallback={null}><NodeChartDialog uuid={chart.uuid} name={chart.name} initial={site.data?.card_chart} onClose={() => setChart(null)} /></Suspense>}
     </div>
   );
 }
 
 function matchesQuery(n: PublicNode, q: string): boolean {
   if (!q) return true;
-  return `${n.name} ${n.tags.join(" ")} ${n.os} ${n.group} ${n.region ?? ""}`.toLowerCase().includes(q.toLowerCase());
+  return `${n.name} ${n.tags.join(" ")} ${n.os} ${n.group} ${n.region ?? ""}`.toLowerCase().includes(q);
 }
 
 /** Apply the chosen sort, then move offline nodes as the site prefers. */
 function arrange(nodes: PublicNode[], live: LiveState, sort: Sort, offline: "last" | "first" | "keep", now: number): PublicNode[] {
-  const v = [...nodes];
+  const v = sort === "default" ? nodes : [...nodes];
   const cpu = (n: PublicNode) => (live.nodes[n.uuid]?.online ? (live.nodes[n.uuid]?.r?.cpu ?? 0) : -1);
   const traffic = (n: PublicNode) => nodeTraffic(n, live.nodes[n.uuid]).used;
   if (sort === "name") v.sort((a, b) => a.name.localeCompare(b.name));
@@ -245,8 +251,8 @@ function arrange(nodes: PublicNode[], live: LiveState, sort: Sort, offline: "las
   else if (sort === "traffic") v.sort((a, b) => traffic(b) - traffic(a));
   if (offline === "keep") return v;
   const isOff = (n: PublicNode) => nodeStatus(live, n.uuid, now) === "offline";
-  const on = v.filter((n) => !isOff(n));
-  const off = v.filter(isOff);
+  const on: PublicNode[] = [], off: PublicNode[] = [];
+  for (const n of v) (isOff(n) ? off : on).push(n);
   return offline === "first" ? [...off, ...on] : [...on, ...off];
 }
 

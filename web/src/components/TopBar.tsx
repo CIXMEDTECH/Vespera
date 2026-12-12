@@ -1,9 +1,10 @@
+import { memo } from "react";
 import { Link } from "react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Languages, LayoutDashboard, LogIn, Moon, RefreshCw, Sun, SunMoon } from "lucide-react";
 import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import { live as liveStore, useLive } from "../lib/live";
+import { live as liveStore, useConnection } from "../lib/live";
 import { IconButton, cx } from "./ui";
 import { SkinLayer } from "./SiteBackground";
 
@@ -11,12 +12,7 @@ export function Logo({ className }: { className?: string }) {
   const site = useSite();
   const v = site.data?.logo_version ?? 0;
   if (v > 0) return <img src={`/logo?v=${v}`} alt="" className={cx("size-7 rounded-lg object-contain", className)} />;
-  return (
-    <svg viewBox="0 0 32 32" className={cx("size-7", className)} aria-hidden>
-      <rect width="32" height="32" rx="8" className="fill-fg" />
-      <path d="M16 5l2.6 8.4L27 16l-8.4 2.6L16 27l-2.6-8.4L5 16l8.4-2.6z" fill="var(--accent)" />
-    </svg>
-  );
+  return <img src="/favicon.svg" alt="" className={cx("size-8", className)} />;
 }
 
 /** Small attribution / version footer for public pages. */
@@ -59,11 +55,11 @@ export function ThemeLangButtons() {
 
 /** Realtime connection state: connecting, live, or reconnecting with a retry button. */
 export function ConnectionPill() {
-  const { phase, synced, retryAt } = useLive();
+  const { phase, synced, retryAt } = useConnection();
   const { t } = useI18n();
-  const now = useNow(1000) * 1000;
+  useNow(phase === "reconnecting" ? 1000 : 0);
   const live = phase === "live" && synced;
-  const wait = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const wait = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
   const label = live
     ? t("Live")
     : phase === "reconnecting"
@@ -113,7 +109,7 @@ export function ConnectionPill() {
 
 /** Thin indeterminate bar under the header while the realtime feed is not live. */
 function ConnectingBar() {
-  const { phase, synced } = useLive();
+  const { phase, synced } = useConnection();
   const show = !(phase === "live" && synced);
   return (
     <AnimatePresence>
@@ -135,7 +131,7 @@ function ConnectingBar() {
   );
 }
 
-export function TopBar() {
+export const TopBar = memo(function TopBar() {
   const site = useSite();
   const me = useMe();
   const { t } = useI18n();
@@ -145,12 +141,12 @@ export function TopBar() {
       <header className="topbar sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
         <ConnectingBar />
         <div className="mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+          <Link to="/" aria-label={site.data?.site_name ?? "Vespera"} className="flex min-w-0 items-center gap-2.5">
             <Logo />
             <span className="topbar-title truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>
           </Link>
           <ConnectionPill />
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-2">
             <ThemeLangButtons />
             {me.data ? (
               // A full page load: only pages under the admin path are told where it is.
@@ -175,4 +171,4 @@ export function TopBar() {
       </header>
     </>
   );
-}
+});

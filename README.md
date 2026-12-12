@@ -2,7 +2,7 @@
 
 轻量、高性能的服务器探针面板，用 Rust 编写，设计上参考 [Komari](https://github.com/komari-monitor/komari)。被控端见 [Vespera-Agent](https://github.com/CIXMEDTECH/Vespera-Agent)。
 
-> 当前版本为 `0.1.0`，第一个正式版。
+> 当前源码版本为 `0.1.1`，后续使用 MAJOR.MINOR.PATCH 正式版本号。
 
 ## 特性
 

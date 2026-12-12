@@ -59,11 +59,11 @@ export default function Login() {
       <div className="flex flex-1 items-center justify-center px-4 pb-24">
         <form onSubmit={submit} className="w-full max-w-sm">
           <div className="mb-7 flex flex-col items-center text-center">
-            <Logo className="size-10" />
-            <h1 className="mt-4 text-lg font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</h1>
+            <Logo className="size-14" />
+            <h1 className="mt-4 text-2xl font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</h1>
             <p className="mt-1 text-sm text-muted">{t("Sign in to manage your servers")}</p>
           </div>
-          <div className="space-y-3.5 rounded-xl border border-line bg-panel p-5">
+          <div className="ui-card space-y-4 rounded-xl border border-line bg-panel p-6">
             {!needTotp ? (
               <>
                 <Field label={t("Username")}>
@@ -87,11 +87,11 @@ export default function Login() {
               </Field>
             )}
             {error && <p className="text-xs text-bad">{error}</p>}
-            <Button variant="primary" className="w-full" loading={busy} type="submit">
+            <Button size="lg" variant="primary" className="w-full" loading={busy} type="submit">
               {t("Sign in")}
             </Button>
             {!needTotp && passkeySupported() && (
-              <Button className="w-full" disabled={busy} onClick={passkey}>
+              <Button type="button" className="w-full" disabled={busy} onClick={passkey}>
                 <KeyRound className="size-4" />
                 {t("Sign in with a passkey")}
               </Button>

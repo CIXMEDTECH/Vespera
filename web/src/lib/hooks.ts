@@ -84,6 +84,7 @@ export function usePublicNodes() {
 export function useNow(ms = 1000): number {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
+    if (!ms) return;
     const id = window.setInterval(() => setNow(Date.now() / 1000), ms);
     return () => window.clearInterval(id);
   }, [ms]);
