@@ -27,9 +27,6 @@ pub enum AlertEvent {
 pub const KINDS: &[&str] =
     &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce", "admin_login"];
 
-/// Kinds whose notifications are about one node, and so can be muted with it.
-pub const NODE_KINDS: &[&str] = &["offline", "load", "ping", "expiry", "traffic", "ssh_login", "ssh_bruteforce"];
-
 pub fn channel() -> (mpsc::Sender<AlertEvent>, mpsc::Receiver<AlertEvent>) {
     mpsc::channel(1024)
 }

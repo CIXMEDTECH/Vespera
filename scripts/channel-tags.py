@@ -6,7 +6,7 @@ the moving tags VERSION (argv[1]) should carry:
 
   beta    newest release of any kind (beta, rc or stable)
   rc      newest rc or stable release
-  latest  newest stable release
+  latest  newest release of any kind, like beta: every merge to main is a release
   minor   newest stable release of its major.minor (the :0.1 tag)
 
 Used by .github/workflows/docker.yml; `--test` runs the self-checks.
@@ -16,7 +16,7 @@ import sys
 
 # How stable each kind of release is; a moving tag follows releases at least this stable.
 RANK = {"beta": 0, "rc": 1, "stable": 2}
-MOVING = {"beta": 0, "rc": 1, "latest": 2}
+MOVING = {"beta": 0, "rc": 1, "latest": 0}
 
 
 def parse(v):
@@ -51,17 +51,18 @@ def moving_tags(version, tags):
 
 def test():
     tags = ["v0.1.0-beta.1", "v0.1.0-beta.2", "v0.1.0-beta.3"]
-    assert moving_tags("0.1.0-beta.4", tags) == ["beta"]
+    assert moving_tags("0.1.0-beta.4", tags) == ["beta", "latest"]
     assert moving_tags("0.1.0-beta.2", tags) == [], "re-running an old beta moves nothing"
-    assert moving_tags("0.1.0-rc.1", tags) == ["beta", "rc"]
+    assert moving_tags("0.1.0-beta.8.4", tags + ["v0.1.0-beta.8"]) == ["beta", "latest"]
+    assert moving_tags("0.1.0-rc.1", tags) == ["beta", "rc", "latest"]
     tags += ["v0.1.0-rc.1"]
     assert moving_tags("0.1.0", tags) == ["beta", "rc", "latest", "minor"]
     tags += ["v0.1.0"]
-    assert moving_tags("0.2.0-beta.1", tags) == ["beta"], "a newer beta takes :beta from 0.1.0"
+    assert moving_tags("0.2.0-beta.1", tags) == ["beta", "latest"], "a newer beta takes :beta and :latest from 0.1.0"
     tags += ["v0.2.0-beta.1"]
-    assert moving_tags("0.1.1", tags) == ["rc", "latest", "minor"], "an older-line fix keeps :beta on 0.2.0-beta.1"
+    assert moving_tags("0.1.1", tags) == ["rc", "minor"], "an older-line fix keeps :beta and :latest on 0.2.0-beta.1"
     assert moving_tags("0.1.0", tags + ["v0.1.1"]) == []
-    assert moving_tags("10.0.0-beta.1", ["v9.0.0", "v10.0.0-alpha.1", "junk"]) == ["beta"]
+    assert moving_tags("10.0.0-beta.1", ["v9.0.0", "v10.0.0-alpha.1", "junk"]) == ["beta", "latest"]
     print("ok")
 
 

@@ -1,4 +1,4 @@
-import { VisitorBadge } from "../components/home/VisitorBadge";
+import { VisitorBadge } from "../components/VisitorBadge";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";

@@ -6,8 +6,13 @@
 //!
 //! Code lives in `plugins/<id>/` and is replaced on upgrade; configuration and
 //! stored values live in the database and stay.
+//!
+//! No plugin ships inside the binary: each one lives in a repository of its own and
+//! is installed by uploading its zip or from the plugin market (see [`market`]).
 
 pub mod host;
+pub mod market;
+pub mod raster;
 pub mod runtime;
 
 use std::collections::{HashMap, VecDeque};
@@ -38,25 +43,22 @@ const DEFAULT_TIMEOUT_MS: u32 = 5000;
 const MAX_TIMEOUT_MS: u32 = 30_000;
 
 /// Everything a manifest can ask for.
-pub const PERMISSIONS: &[&str] =
-    &["nodes", "nodes:ip", "events", "events:security", "notify", "http", "http:private", "routes", "routes:public"];
+pub const PERMISSIONS: &[&str] = &[
+    "nodes",
+    "nodes:ip",
+    "nodes:billing",
+    "events",
+    "events:security",
+    "notify",
+    "http",
+    "http:private",
+    "routes",
+    "routes:public",
+];
 
-/// Plugins that ship inside the binary: (id, files). They are unpacked on every
-/// start, so they follow the panel's version, and need no approval.
-pub const BUILTIN: &[(&str, &[PackedFile])] = &[(
-    TRAFFIC_REPORT,
-    &[
-        (MANIFEST, include_bytes!("../../../../examples/plugin-traffic-report/vespera-plugin.json")),
-        ("main.js", include_bytes!("../../../../examples/plugin-traffic-report/main.js")),
-        ("ui/index.html", include_bytes!("../../../../examples/plugin-traffic-report/ui/index.html")),
-    ],
-)];
-
-/// Traffic reports were part of the alert rules before beta.8.
+/// Traffic reports were part of the alert rules before beta.8, and a built-in plugin
+/// until the plugins moved out of the panel.
 pub const TRAFFIC_REPORT: &str = "traffic-report";
-
-/// (path inside the package, content)
-pub type PackedFile = (&'static str, &'static [u8]);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -110,10 +112,8 @@ pub fn valid_id(s: &str) -> bool {
         && s.len() <= 32
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
         && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-}
-
-fn is_builtin(id: &str) -> bool {
-    BUILTIN.iter().any(|(b, _)| *b == id)
+        // The admin API has `/api/admin/plugins/market` next to `/api/admin/plugins/{id}`.
+        && s != "market"
 }
 
 impl Manifest {
@@ -179,17 +179,7 @@ impl Manifest {
     }
 
     fn check_version(&self, current: &str) -> Result<()> {
-        let wanted = self.vespera.trim().trim_start_matches(">=").trim();
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        let min = crate::agent_release::parse_version(wanted)
-            .ok_or_else(|| anyhow!("manifest `vespera` must look like >=0.1.0-beta.8"))?;
-        // Builds without a parseable version (development) run anything.
-        if crate::agent_release::parse_version(current).is_some_and(|c| c < min) {
-            bail!("this plugin needs Vespera {min} or newer (this is {current})");
-        }
-        Ok(())
+        check_vespera(&self.vespera, current).map_err(|e| anyhow!("manifest `vespera`: {e}"))
     }
 
     pub fn allows(&self, permission: &str) -> bool {
@@ -217,15 +207,26 @@ impl Manifest {
     }
 }
 
+/// Whether `current` satisfies a requirement such as `>=0.1.0-beta.8`; empty asks for nothing.
+pub fn check_vespera(wanted: &str, current: &str) -> Result<()> {
+    let wanted = wanted.trim().trim_start_matches(">=").trim();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let min = crate::agent_release::parse_version(wanted).ok_or_else(|| anyhow!("must look like >=0.1.0-beta.8"))?;
+    // Builds without a parseable version (development) run anything.
+    if crate::agent_release::parse_version(current).is_some_and(|c| c < min) {
+        bail!("this plugin needs Vespera {min} or newer (this is {current})");
+    }
+    Ok(())
+}
+
 /// Validate a plugin zip and return its manifest and files.
 pub fn parse_zip(data: &[u8]) -> Result<(Manifest, Vec<crate::themes::ThemeFile>)> {
     let files = crate::themes::read_zip(data, MANIFEST, MAX_TOTAL, MAX_FILES)?;
     let raw = &files.iter().find(|(n, _)| n == MANIFEST).expect("read_zip found it").1;
     let mut manifest: Manifest = serde_json::from_slice(raw).context("invalid vespera-plugin.json")?;
     manifest.validate(&|path| files.iter().any(|(n, _)| n == path))?;
-    if is_builtin(&manifest.id) {
-        bail!("{} is a built-in plugin", manifest.id);
-    }
     Ok((manifest, files))
 }
 
@@ -271,9 +272,11 @@ fn report_from_rule(r: &models::RuleRow) -> Value {
     })
 }
 
-/// Once, on the first start of beta.8: turn the `traffic_report` rules into the
-/// configuration of the built-in plugin, with the record of what each already sent.
-/// All in one transaction, so a crash leaves either the old state or the new.
+/// Once, on the first start of beta.8 or later: turn the `traffic_report` rules into
+/// the configuration of the traffic report plugin, with the record of what each already
+/// sent. The plugin itself is no longer part of the panel: the row waits, off, for it to
+/// be installed from the market, and keeps the reports until then. Without any rules
+/// nothing is written. All in one transaction, so a crash leaves either the old state or the new.
 pub async fn migrate_traffic_reports(db: &crate::db::Db) -> Result<()> {
     let settings = models::settings_all(&db.pool).await?;
     if settings.contains_key(MIGRATED_KEY) {
@@ -293,15 +296,17 @@ pub async fn migrate_traffic_reports(db: &crate::db::Db) -> Result<()> {
         .collect();
     let t = now();
     let mut tx = db.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO plugins (id, version, enabled, builtin, config, installed_at, updated_at) VALUES ($1,'',1,1,$2,$3,$3) \
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(TRAFFIC_REPORT)
-    .bind(json!({"reports": reports}).to_string())
-    .bind(t)
-    .execute(&mut *tx)
-    .await?;
+    if !rules.is_empty() {
+        sqlx::query(
+            "INSERT INTO plugins (id, version, enabled, builtin, config, installed_at, updated_at) VALUES ($1,'',0,0,$2,$3,$3) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(TRAFFIC_REPORT)
+        .bind(json!({"reports": reports}).to_string())
+        .bind(t)
+        .execute(&mut *tx)
+        .await?;
+    }
     for (key, marker) in settings.iter().filter(|(k, _)| k.starts_with("report_marker:")) {
         // report_marker:{rule}:{kind} -> marker:{report}:{kind}; stored values are JSON.
         let Some(rest) = key.strip_prefix("report_marker:") else { continue };
@@ -324,7 +329,10 @@ pub async fn migrate_traffic_reports(db: &crate::db::Db) -> Result<()> {
     sqlx::query(set).bind(MIGRATED_KEY).bind(t.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;
     if !rules.is_empty() {
-        tracing::info!(reports = rules.len(), "traffic report rules moved into the traffic-report plugin");
+        tracing::info!(
+            reports = rules.len(),
+            "traffic report rules moved into the traffic-report plugin; install it from the plugin market"
+        );
     }
     Ok(())
 }
@@ -358,7 +366,6 @@ impl LogBuf {
 /// What a running plugin is and may do; shared with its VM thread.
 pub struct PluginCtx {
     pub id: String,
-    pub builtin: bool,
     pub manifest: Manifest,
     logs: Arc<LogBuf>,
     /// When it sent its notifications of the last hour.
@@ -389,7 +396,19 @@ pub struct Plugins {
     /// Installing, starting and stopping happen one at a time.
     lifecycle: tokio::sync::Mutex<()>,
     pub public_gate: crate::rate::IpLimiter,
+    /// Fonts of each plugin, loaded when it first draws a picture.
+    fonts: Mutex<HashMap<String, Arc<raster::fontdb::Database>>>,
+    /// Live streams open per plugin.
+    streams: Mutex<HashMap<String, usize>>,
+    /// The last picture of each stream address: (when, JPEG). Viewers of the same
+    /// address share it, so a hundred of them cost one drawing.
+    frames: Mutex<HashMap<String, (std::time::Instant, bytes::Bytes)>>,
+    /// The catalog of the plugin market, as last fetched.
+    pub market: market::Market,
 }
+
+/// Live streams one plugin may have open at once.
+pub const MAX_STREAMS: usize = 32;
 
 impl Plugins {
     pub fn new(data_dir: &Path) -> Self {
@@ -399,7 +418,12 @@ impl Plugins {
             logs: Mutex::new(HashMap::new()),
             ui_tokens: Mutex::new(HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
-            public_gate: crate::rate::IpLimiter::new(60, Duration::from_secs(60)),
+            // Generous: images embedded elsewhere are often fetched through one shared proxy.
+            public_gate: crate::rate::IpLimiter::new(240, Duration::from_secs(60)),
+            fonts: Mutex::new(HashMap::new()),
+            streams: Mutex::new(HashMap::new()),
+            frames: Mutex::new(HashMap::new()),
+            market: market::Market::default(),
         }
     }
 
@@ -447,23 +471,10 @@ impl Plugins {
         Ok(())
     }
 
-    /// Unpack the built-in plugins and start everything that is enabled.
+    /// Start everything that is enabled.
     pub async fn start_all(&self, st: &St) {
-        for (id, files) in BUILTIN {
-            let installed = async {
-                self.write_files(id, files)?;
-                let m = self.manifest(id)?;
-                let new = models::plugin_get(&st.meta.pool, id).await?.is_none();
-                models::plugin_upsert(&st.meta.pool, id, &m.version, true).await?;
-                if new {
-                    // Built-in plugins are part of the panel: on unless turned off.
-                    models::plugin_set_state(&st.meta.pool, id, true, &m.approval_hash(), "").await?;
-                }
-                anyhow::Ok(())
-            };
-            if let Err(e) = installed.await {
-                tracing::error!(plugin = id, "cannot install the built-in plugin: {e:#}");
-            }
+        if let Err(e) = self.unbundle(st).await {
+            tracing::error!("cannot take over the plugins that used to be built in: {e:#}");
         }
         let rows = match models::plugins_all(&st.meta.pool).await {
             Ok(r) => r,
@@ -486,9 +497,32 @@ impl Plugins {
         started
     }
 
+    /// Before beta.8.4 the traffic report, billing calendar and status image plugins came
+    /// with the panel, unpacked into `plugins/` on every start and run without approval.
+    /// Their files are still there: they become plugins like any other, approved for
+    /// what they ask for now if they were on, so nothing stops working. Updates then
+    /// come from the plugin market. One whose files are gone stays listed, off, with
+    /// its configuration, until it is installed again.
+    async fn unbundle(&self, st: &St) -> Result<()> {
+        for row in models::plugins_all(&st.meta.pool).await?.into_iter().filter(|r| r.builtin != 0) {
+            match self.manifest(&row.id) {
+                Ok(m) => {
+                    let hash = if row.enabled != 0 { m.approval_hash() } else { row.approved_hash.clone() };
+                    models::plugin_unbundle(&st.meta.pool, &row.id, &m.version, row.enabled != 0, &hash).await?;
+                    tracing::info!(plugin = %row.id, version = %m.version, "plugin is no longer built in; it updates from the plugin market");
+                }
+                Err(_) => {
+                    models::plugin_unbundle(&st.meta.pool, &row.id, &row.version, false, &row.approved_hash).await?;
+                    tracing::warn!(plugin = %row.id, "plugin is no longer built in and its files are gone; install it from the plugin market");
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn try_start(&self, st: &St, row: &PluginRow) -> Result<(), String> {
         let manifest = self.manifest(&row.id).map_err(|e| format!("{e:#}"))?;
-        if row.builtin == 0 && manifest.approval_hash() != row.approved_hash {
+        if manifest.approval_hash() != row.approved_hash {
             return Err("its permissions changed: review and enable it again".into());
         }
         let script = std::fs::read_to_string(self.root(&row.id).join(&manifest.entry))
@@ -500,13 +534,7 @@ impl Plugins {
         let logs = self.logbuf(&row.id);
         logs.push("info", &format!("starting {} {}", row.id, manifest.version));
         let wait = limits.timeout + Duration::from_secs(5);
-        let ctx = Arc::new(PluginCtx {
-            id: row.id.clone(),
-            builtin: row.builtin != 0,
-            manifest,
-            logs,
-            sent: Mutex::new(VecDeque::new()),
-        });
+        let ctx = Arc::new(PluginCtx { id: row.id.clone(), manifest, logs, sent: Mutex::new(VecDeque::new()) });
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let handle = runtime::start(st.clone(), ctx.clone(), script, limits, ready_tx)
             .map_err(|e| format!("cannot start a thread: {e}"))?;
@@ -527,7 +555,68 @@ impl Plugins {
         }
     }
 
+    /// The fonts a plugin ships, for turning its SVG into pictures.
+    pub fn fonts(&self, id: &str) -> Arc<raster::fontdb::Database> {
+        if let Some(f) = self.fonts.lock().get(id) {
+            return f.clone();
+        }
+        let f = raster::load_fonts(&self.root(id));
+        self.fonts.lock().insert(id.to_string(), f.clone());
+        f
+    }
+
+    /// Count a new stream of a plugin, unless it has as many as it may.
+    pub fn open_stream(&self, id: &str) -> bool {
+        let mut s = self.streams.lock();
+        let n = s.entry(id.to_string()).or_default();
+        if *n >= MAX_STREAMS {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    /// A stream ended: tell the plugin and count it out.
+    pub fn end_stream(&self, id: &str, stream: u64) {
+        if let Some(n) = self.streams.lock().get_mut(id) {
+            *n = n.saturating_sub(1);
+        }
+        self.close_stream(id, stream);
+    }
+
+    /// Let the plugin drop a stream it answered with, counted or not.
+    pub fn close_stream(&self, id: &str, stream: u64) {
+        if let Some(r) = self.running.read().get(id) {
+            r.handle.close_stream(stream);
+        }
+    }
+
+    /// Ask a running plugin for the next picture of a stream.
+    pub fn frame(&self, id: &str, stream: u64) -> Option<tokio::sync::oneshot::Receiver<Value>> {
+        let r = self.running.read().get(id).cloned()?;
+        r.handle.frame(stream)
+    }
+
+    /// The picture last drawn for a stream address, if it is not older than `fresh`.
+    pub fn shared_frame(&self, key: &str, fresh: Duration) -> Option<bytes::Bytes> {
+        let frames = self.frames.lock();
+        frames.get(key).filter(|(at, _)| at.elapsed() < fresh).map(|(_, f)| f.clone())
+    }
+
+    pub fn keep_frame(&self, key: String, frame: bytes::Bytes) {
+        let mut frames = self.frames.lock();
+        if frames.len() > 256 {
+            frames.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+            if frames.len() > 256 {
+                frames.clear();
+            }
+        }
+        frames.insert(key, (std::time::Instant::now(), frame));
+    }
+
     async fn stop(&self, id: &str) {
+        self.fonts.lock().remove(id);
+        self.frames.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         let running = self.running.write().remove(id);
         if let Some(r) = running {
             r.ctx.log("info", "stopped");
@@ -552,15 +641,21 @@ impl Plugins {
     }
 
     /// Install or upgrade a plugin from a zip. It keeps its configuration and stored
-    /// values; it stays on only if it asks for nothing new.
-    pub async fn install(&self, st: &St, data: &[u8]) -> Result<Manifest> {
+    /// values; it stays on only if it asks for nothing new. `expect` is the (id, version)
+    /// the package has to be, when it comes from the market.
+    pub async fn install(&self, st: &St, data: &[u8], expect: Option<(&str, &str)>) -> Result<Manifest> {
         let (manifest, files) = parse_zip(data)?;
+        if let Some((id, version)) = expect
+            && (manifest.id != id || manifest.version != version)
+        {
+            bail!("the package is {} {}, not {id} {version} as the market says", manifest.id, manifest.version);
+        }
         let _one = self.lifecycle.lock().await;
         let id = manifest.id.clone();
         self.stop(&id).await;
         let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
         self.write_files(&id, &files)?;
-        models::plugin_upsert(&st.meta.pool, &id, &manifest.version, false).await?;
+        models::plugin_upsert(&st.meta.pool, &id, &manifest.version).await?;
         let row = models::plugin_get(&st.meta.pool, &id).await?.context("just written")?;
         if row.enabled != 0 {
             // `start` turns it off with the reason when the permissions changed.
@@ -577,7 +672,7 @@ impl Plugins {
         let manifest = self.manifest(id).map_err(|e| format!("{e:#}"))?;
         let row = models::plugin_get(&st.meta.pool, id).await.ok().flatten().ok_or("plugin not found")?;
         let hash = manifest.approval_hash();
-        if row.builtin == 0 && approve != hash {
+        if approve != hash {
             return Err("approval needed".into());
         }
         self.stop(id).await;
@@ -608,9 +703,6 @@ impl Plugins {
     pub async fn delete(&self, st: &St, id: &str) -> Result<()> {
         if !valid_id(id) {
             bail!("invalid plugin id");
-        }
-        if is_builtin(id) {
-            bail!("built-in plugins cannot be deleted, only turned off");
         }
         let _one = self.lifecycle.lock().await;
         self.stop(id).await;
@@ -701,18 +793,22 @@ impl Plugins {
                         let hash = m.approval_hash();
                         json!({
                             "id": row.id, "version": row.version, "manifest": m, "enabled": row.enabled != 0, "running": running.is_some(),
-                            "builtin": row.builtin != 0, "last_error": row.last_error,
-                            "approval_hash": hash, "needs_approval": row.builtin == 0 && hash != row.approved_hash,
+                            "missing": false, "last_error": row.last_error,
+                            "approval_hash": hash, "needs_approval": hash != row.approved_hash,
                             "installed_at": row.installed_at, "updated_at": row.updated_at, "stats": stats,
                         })
                     }
-                    // Files gone or broken: still listed, so it can be removed.
-                    Err(e) => json!({
-                        "id": row.id, "version": row.version, "manifest": Value::Null, "enabled": false, "running": false,
-                        "builtin": row.builtin != 0, "last_error": format!("{e:#}"), "approval_hash": "",
-                        "needs_approval": false, "installed_at": row.installed_at, "updated_at": row.updated_at,
-                        "stats": Value::Null,
-                    }),
+                    // Files gone or broken: still listed, so it can be installed again or removed.
+                    Err(e) => {
+                        let missing = !self.root(&row.id).join(MANIFEST).exists();
+                        json!({
+                            "id": row.id, "version": row.version, "manifest": Value::Null, "enabled": false, "running": false,
+                            "missing": missing,
+                            "last_error": if missing { String::new() } else { format!("{e:#}") },
+                            "approval_hash": "", "needs_approval": false, "installed_at": row.installed_at,
+                            "updated_at": row.updated_at, "stats": Value::Null,
+                        })
+                    }
                 }
             })
             .collect())

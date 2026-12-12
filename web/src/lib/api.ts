@@ -308,12 +308,45 @@ export interface PluginInfo {
   manifest: PluginManifest | null;
   enabled: boolean;
   running: boolean;
-  builtin: boolean;
+  /** Its files are gone (e.g. it used to come with the panel): install it again from the market. */
+  missing: boolean;
   last_error: string;
   /** What enabling the plugin approves; sent back with the request. */
   approval_hash: string;
   needs_approval: boolean;
   stats: { memory: number; dropped_events: number } | null;
+}
+
+/** One plugin of the market's catalog, with what is installed of it. */
+export interface MarketPlugin {
+  id: string;
+  name: LocalText;
+  description: LocalText;
+  author: LocalText;
+  category: string;
+  icon: string;
+  version: string;
+  vespera: string;
+  url: string;
+  download: string;
+  sha256: string;
+  size: number | null;
+  permissions: string[];
+  /** Installed version, if any. */
+  installed: string | null;
+  update: boolean;
+  /** Why this panel cannot run it, when it cannot. */
+  incompatible: string | null;
+}
+
+export interface MarketListing {
+  url: string;
+  default_url: string;
+  updated_at: string | null;
+  fetched_at: number;
+  error: string | null;
+  skipped: number;
+  plugins: MarketPlugin[];
 }
 
 export interface ThemeManifest {
@@ -423,23 +456,6 @@ export interface Mute {
   node_name: string | null;
   /** Unix seconds; `null` until it is lifted by hand. */
   until: number | null;
-  /** Rule kinds; empty for all but the security ones. */
-  kinds: string[];
-  reason: string;
-  created_at: number;
-}
-
-/** One notification on record. */
-export interface AlertEventItem {
-  id: number;
-  ts: number;
-  kind: string;
-  node_id: number | null;
-  node_name: string | null;
-  title: string;
-  body: string;
-  muted: boolean;
-  error: string;
 }
 
 export interface MaintenanceWindow {
@@ -534,6 +550,7 @@ export interface Settings {
   site_description: string;
   panel_url: string;
   install_mirror: string;
+  plugin_market_url: string;
   custom_head: string;
   custom_body: string;
   /** `#rrggbb`, or empty for the theme's own. */
@@ -574,9 +591,6 @@ export interface Settings {
   card_spark: CardSpark;
   agent_auto_update: boolean;
   agent_channel: "beta" | "stable";
-  /** Notifications within the window that get a node called out on the dashboard; 0 never. */
-  noisy_threshold: number;
-  noisy_window_min: number;
   update_check: boolean;
   /** First path segment of the admin UI, without slashes. */
   admin_path: string;

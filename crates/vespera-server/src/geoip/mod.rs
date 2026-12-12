@@ -29,6 +29,8 @@ use crate::state::{Settings, St};
 use online::Provider;
 
 const DBIP_FILE: &str = "dbip-country-lite.mmdb";
+/// DB-IP "IP to ASN Lite": the network an address belongs to, for the visitor's own IP.
+const ASN_FILE: &str = "dbip-asn-lite.mmdb";
 const MAXMIND_FILE: &str = "GeoLite2-Country.mmdb";
 const IPINFO_FILE: &str = "ipinfo_lite.mmdb";
 const CUSTOM_FILE: &str = "custom.mmdb";
@@ -131,6 +133,8 @@ impl Config {
 pub struct GeoIp {
     dir: PathBuf,
     reader: RwLock<Option<Arc<Reader>>>,
+    /// The ASN database, loaded while visitors are shown their network.
+    asn_reader: RwLock<Option<Arc<Reader>>>,
     status: RwLock<GeoStatus>,
     cfg: RwLock<Config>,
     cache: RwLock<HashMap<String, (GeoInfo, i64)>>,
@@ -160,6 +164,15 @@ struct FlatRecord<'a> {
     asn: Option<&'a str>,
     #[serde(borrow, default)]
     as_name: Option<&'a str>,
+}
+
+/// A record of an ASN database (DB-IP ASN Lite, GeoLite2-ASN).
+#[derive(Deserialize)]
+struct AsnRecord<'a> {
+    #[serde(default)]
+    autonomous_system_number: Option<u32>,
+    #[serde(borrow, default)]
+    autonomous_system_organization: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -196,6 +209,7 @@ impl GeoIp {
         Self {
             dir: data_dir.join("geoip"),
             reader: RwLock::new(None),
+            asn_reader: RwLock::new(None),
             status: RwLock::new(GeoStatus::default()),
             cfg: RwLock::new(Config::default()),
             cache: RwLock::new(HashMap::new()),
@@ -233,6 +247,9 @@ impl GeoIp {
                 _ => {}
             }
         }
+        if self.asn_reader.read().is_some() && !v.iter().any(|(name, _)| *name == "DB-IP") {
+            v.push(("DB-IP", "https://db-ip.com"));
+        }
         v
     }
 
@@ -266,11 +283,23 @@ impl GeoIp {
     /// strangers only get a few new lookups a minute out of the service's quota.
     pub fn visitor(&self, ip: &str) -> Option<GeoInfo> {
         let addr = parse_ip(ip).filter(is_public)?;
+        if !self.cfg.read().enabled {
+            return None;
+        }
+        let mut info = self.visitor_place(addr).unwrap_or_default();
+        if info.asn.is_none()
+            && let Some((asn, org)) = self.asn(addr)
+        {
+            info.asn = Some(asn);
+            info.org = info.org.or(org);
+        }
+        Some(info)
+    }
+
+    /// Where a visitor's address is, from the configured source.
+    fn visitor_place(&self, addr: IpAddr) -> Option<GeoInfo> {
         let (online, fallback) = {
             let cfg = self.cfg.read();
-            if !cfg.enabled {
-                return None;
-            }
             (cfg.online(), cfg.fallback)
         };
         if online.is_some() {
@@ -294,6 +323,14 @@ impl GeoIp {
             }
         }
         self.offline(addr)
+    }
+
+    /// The network of an address from the local ASN database: (`AS13335`, organization).
+    fn asn(&self, addr: IpAddr) -> Option<(String, Option<String>)> {
+        let reader = self.asn_reader.read().clone()?;
+        let rec: AsnRecord = reader.lookup(addr).ok()??;
+        let org = rec.autonomous_system_organization.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        Some((format!("AS{}", rec.autonomous_system_number?), org))
     }
 
     /// Make sure an online result for `ip` is cached, waiting up to `timeout`.
@@ -433,27 +470,57 @@ impl GeoIp {
 
     /// Download the current DB-IP country database (falls back to last month's).
     async fn download_dbip(&self, http: &reqwest::Client) -> Result<()> {
+        self.fetch_dbip(http, "country", DBIP_FILE).await?;
+        self.load_file(DBIP_FILE, "dbip")
+    }
+
+    /// Fetch this month's (or else last month's) free DB-IP database of one edition.
+    async fn fetch_dbip(&self, http: &reqwest::Client, edition: &str, file: &str) -> Result<()> {
         let now = Utc::now();
         let prev = now.with_day(1).unwrap_or(now) - chrono::Duration::days(1);
         let mut last_err = anyhow::anyhow!("no download attempted");
         for (y, m) in [(now.year(), now.month()), (prev.year(), prev.month())] {
-            let url = format!("https://download.db-ip.com/free/dbip-country-lite-{y}-{m:02}.mmdb.gz");
+            let url = format!("https://download.db-ip.com/free/dbip-{edition}-lite-{y}-{m:02}.mmdb.gz");
             let attempt = async {
                 let gz =
                     http.get(&url).timeout(Duration::from_secs(180)).send().await?.error_for_status()?.bytes().await?;
                 let mut raw = Vec::with_capacity(gz.len() * 3);
                 flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut raw)?;
-                self.install(DBIP_FILE, raw)
+                self.install(file, raw)
             };
             match attempt.await {
                 Ok(()) => {
                     tracing::info!(%url, "GeoIP database downloaded");
-                    return self.load_file(DBIP_FILE, "dbip");
+                    return Ok(());
                 }
                 Err(e) => last_err = e.context(url),
             }
         }
         Err(last_err)
+    }
+
+    /// Keep the ASN database on hand while visitors are shown their network, and
+    /// let go of it otherwise. A failed download leaves the country lookup working.
+    async fn sync_asn(&self, http: &reqwest::Client, wanted: bool, force: bool) {
+        if !wanted {
+            *self.asn_reader.write() = None;
+            return;
+        }
+        let path = self.dir.join(ASN_FILE);
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok());
+        if (force || age.is_none_or(|a| a > REFRESH_AFTER))
+            && let Err(e) = self.fetch_dbip(http, "asn", ASN_FILE).await
+        {
+            tracing::warn!("ASN database: {e:#}");
+        }
+        match Reader::open_readfile(&path) {
+            Ok(r) => *self.asn_reader.write() = Some(Arc::new(r)),
+            Err(e) if path.is_file() => tracing::warn!("ASN database: {e:#}"),
+            Err(_) => {}
+        }
     }
 
     /// Download a plain mmdb file from the first URL that works.
@@ -598,6 +665,7 @@ pub async fn sync(st: &St, force_download: bool) -> Result<()> {
         s.provider = cfg.provider.clone();
         s.error = None;
     }
+    st.geoip.sync_asn(&st.http, cfg.enabled && st.settings().visitor_info, force_download).await;
     if !cfg.wants_offline() {
         st.geoip.unload();
         refresh_regions(st);

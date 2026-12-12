@@ -5,7 +5,8 @@ import { adminPath } from "../../lib/adminBase";
 import { api, localText } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { usePlugins } from "../../lib/plugins";
-import { Card, Spinner } from "../../components/ui";
+import { copyText } from "../../lib/hooks";
+import { Card, Spinner, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
 /** `plugins/:id/page/:index`: one of a plugin's own pages. */
@@ -20,7 +21,8 @@ export default function PluginPage() {
  * to call the routes of its own plugin.
  */
 function Page({ id, index }: { id: string; index: number }) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
+  const toast = useToast();
   const list = usePlugins();
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(480);
@@ -43,6 +45,7 @@ function Page({ id, index }: { id: string; index: number }) {
           dark: document.documentElement.classList.contains("dark"),
           accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
           plugin: id,
+          origin: window.location.origin,
         },
       });
     const onMessage = async (e: MessageEvent) => {
@@ -52,6 +55,10 @@ function Page({ id, index }: { id: string; index: number }) {
       if (!m || m.vespera !== 1) return;
       if (m.type === "ready") context();
       else if (m.type === "resize" && typeof m.height === "number") setHeight(Math.min(Math.max(120, Math.ceil(m.height)), 20000));
+      else if (m.type === "copy" && typeof m.text === "string") {
+        const ok = await copyText(m.text.slice(0, 20000));
+        toast(ok ? t("Copied") : t("Copy failed"), ok ? undefined : "bad");
+      }
       else if (m.type === "request" && typeof m.path === "string") {
         // Its own routes, nothing else: no way up or out of /api/plugin/<id>/.
         if (!m.path.startsWith("/") || m.path.includes("..") || m.path.includes("\\") || m.path.startsWith("//")) {
@@ -79,7 +86,7 @@ function Page({ id, index }: { id: string; index: number }) {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("vespera-theme", context);
     };
-  }, [id, lang]);
+  }, [id, lang, t, toast]);
 
   if (list.data && (!plugin?.running || !page)) return <Navigate to={adminPath("plugins")} replace />;
   if (!page || !token.data)

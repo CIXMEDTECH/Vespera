@@ -2,16 +2,14 @@ import { adminPath } from "../../lib/adminBase";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, BellOff, BellRing, CalendarClock, Cpu, Database, HardDrive, MemoryStick, RefreshCw, Server } from "lucide-react";
+import { Activity, BellOff, CalendarClock, Cpu, Database, HardDrive, MemoryStick, RefreshCw, Server, X } from "lucide-react";
 import { api, type Mute } from "../../lib/api";
-import { ago, bytes, date, dateTime, levelColor, pct, speed } from "../../lib/format";
+import { ago, bytes, date, dateTime, duration, levelColor, pct, speed } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { TimeChart } from "../../components/Chart";
 import { RegionFlag } from "../../components/RegionFlag";
-import { MuteMenu, useMuteRefresh } from "../../components/MuteMenu";
-import { Badge, Bar, Button, Card, CardHeader, IconButton, Skeleton, cx, errorText, useToast } from "../../components/ui";
-import { muteEnds } from "./notify/Mutes";
-import { RULE_LABEL } from "./notify/shared";
+import { MuteButton } from "../../components/MuteMenu";
+import { Badge, Bar, Card, CardHeader, IconButton, Skeleton, cx, errorText, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
 interface NodeRef {
@@ -43,11 +41,7 @@ interface DashboardData {
   mem_top: Ranked[];
   disk: Ranked[];
   ping: { stable: PingStat[]; unstable: PingStat[]; loss: PingStat[] };
-  alerts: { ts: number; message: string; muted: boolean }[];
-  /** Nodes with many notifications lately, not muted yet. */
-  noisy: { node: NodeRef; count: number; last_ts: number; kinds: { kind: string; count: number }[] }[];
-  noisy_window_min: number;
-  noisy_threshold: number;
+  alerts: { ts: number; message: string; muted: boolean; node_id?: number | null; node_name?: string | null }[];
   mutes: Mute[];
   storage: { meta: number; mon: number; mon_kind: string };
 }
@@ -79,7 +73,6 @@ export default function Dashboard() {
       ) : (
         <div className="space-y-4">
           <Stats d={d} />
-          {(d.noisy.length > 0 || d.mutes.length > 0) && <NoisyCard d={d} />}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <TrafficCard d={d} />
             <Card>
@@ -131,31 +124,7 @@ export default function Dashboard() {
                 })}
               </List>
             </Card>
-            <Card>
-              <CardHeader
-                title={t("Recent alerts")}
-                right={
-                  <Link to={adminPath("audit")} className="text-xs text-muted hover:text-fg">
-                    {t("Audit log")}
-                  </Link>
-                }
-              />
-              <List empty={!d.alerts.length} emptyText={t("No alerts yet")}>
-                {d.alerts.map((a, i) => {
-                  const [title, body] = a.message.split(" | ");
-                  return (
-                    <div key={i} className="px-5 py-2.5">
-                      <div className="flex items-baseline gap-2">
-                        <span className={cx("min-w-0 flex-1 truncate text-sm", a.muted && "text-muted")}>{title}</span>
-                        {a.muted && <Badge>{t("Muted")}</Badge>}
-                        <span className="num shrink-0 text-[11px] text-faint">{dateTime(a.ts).slice(5, 16)}</span>
-                      </div>
-                      {body && <p className="mt-0.5 truncate text-xs text-faint">{body}</p>}
-                    </div>
-                  );
-                })}
-              </List>
-            </Card>
+            <AlertsCard d={d} />
           </div>
         </div>
       )}
@@ -163,68 +132,66 @@ export default function Dashboard() {
   );
 }
 
-/** Nodes that keep notifying, each with a way to mute it, and the ones muted already. */
-function NoisyCard({ d }: { d: DashboardData }) {
+/** The latest notifications. One about a node comes with a small button to mute that node for a while. */
+function AlertsCard({ d }: { d: DashboardData }) {
   const { t } = useI18n();
   const toast = useToast();
-  const refresh = useMuteRefresh();
+  const qc = useQueryClient();
+  const muted = new Map(d.mutes.map((m) => [m.node_id, m]));
+  const left = (m: Mute) => (m.until === null ? t("Until unmuted") : t("{time} left", { time: duration(m.until - d.ts, true) }));
   const unmute = async (id: number) => {
     try {
       await api.del(`/api/admin/mutes/${id}`);
-      refresh();
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
     } catch (e) {
       toast(errorText(e), "bad");
     }
   };
   return (
-    <Card className={d.noisy.length ? "border-warn/40" : undefined}>
+    <Card>
       <CardHeader
-        title={
-          <span className="flex items-center gap-2">
-            {d.noisy.length ? <BellRing className="size-4 text-warn" /> : <BellOff className="size-4 text-muted" />}
-            {d.noisy.length ? t("Nodes notifying a lot") : t("Muted nodes")}
-          </span>
-        }
-        sub={d.noisy.length ? t("{n} or more notifications in the last {min} minutes. Mute silences the kinds listed for the node: they are no longer sent, but still recorded.", { n: d.noisy_threshold, min: d.noisy_window_min }) : undefined}
+        title={t("Recent alerts")}
         right={
-          <Link to={adminPath("notify/mutes")} className="text-xs text-muted hover:text-fg">
-            {t("Manage")}
+          <Link to={adminPath("audit")} className="text-xs text-muted hover:text-fg">
+            {t("Audit log")}
           </Link>
         }
       />
-      <div className="divide-y divide-line">
-        {d.noisy.map((x) => (
-          <div key={x.node.id} className="flex items-center gap-2.5 px-5 py-2.5">
-            <RegionFlag code={x.node.region} />
-            <Link to={`/node/${x.node.uuid}`} className="min-w-0 truncate text-sm hover:underline">
-              {x.node.name}
-            </Link>
-            <span className="flex min-w-0 flex-wrap gap-1">
-              {x.kinds.map((k) => (
-                <Badge key={k.kind} tone="warn">
-                  {t(RULE_LABEL[k.kind as keyof typeof RULE_LABEL] ?? k.kind)} · {k.count}
-                </Badge>
-              ))}
-            </span>
-            <span className="num ml-auto hidden shrink-0 text-[11px] text-faint sm:inline">{t("{time} ago", { time: ago(x.last_ts, d.ts) })}</span>
-            {/* Mutes exactly what is making the noise, SSH alerts included. */}
-            <MuteMenu nodeId={x.node.id} kinds={x.kinds.map((k) => k.kind)} className="ml-auto sm:ml-0" />
-          </div>
-        ))}
-        {d.mutes.map((m) => (
-          <div key={m.node_id} className="flex items-center gap-2.5 px-5 py-2.5">
-            <BellOff className="size-3.5 shrink-0 text-faint" />
-            <span className="min-w-0 truncate text-sm text-muted">{m.node_name ?? `#${m.node_id}`}</span>
-            <Badge tone={m.until === null ? "warn" : "neutral"}>{muteEnds(t, m, d.ts)}</Badge>
-            <span className="hidden min-w-0 truncate text-xs text-faint sm:inline">
-              {m.kinds.length ? m.kinds.map((k) => t(RULE_LABEL[k as keyof typeof RULE_LABEL] ?? k)).join(" · ") : t("Everything but SSH alerts")}
-            </span>
-            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => unmute(m.node_id)}>
-              {t("Unmute")}
-            </Button>
-          </div>
-        ))}
-      </div>
+      {d.mutes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-5 py-2">
+          <BellOff className="size-3.5 shrink-0 text-faint" />
+          {d.mutes.map((m) => (
+            <button
+              key={m.node_id}
+              type="button"
+              onClick={() => unmute(m.node_id)}
+              title={t("Unmute")}
+              className="group inline-flex h-6 items-center gap-1 rounded-full border border-line bg-panel-2 pr-1.5 pl-2 text-[11px] text-muted transition-colors hover:text-fg"
+            >
+              <span className="max-w-28 truncate">{m.node_name ?? `#${m.node_id}`}</span>
+              <span className="num text-faint">{left(m)}</span>
+              <X className="size-3 text-faint group-hover:text-fg" />
+            </button>
+          ))}
+        </div>
+      )}
+      <List empty={!d.alerts.length} emptyText={t("No alerts yet")}>
+        {d.alerts.map((a, i) => {
+          const [title, body] = a.message.split(" | ");
+          const nodeMuted = a.node_id != null && muted.has(a.node_id);
+          return (
+            <div key={i} className="px-5 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className={cx("min-w-0 flex-1 truncate text-sm", a.muted && "text-muted")}>{title}</span>
+                {a.muted && <Badge>{t("Muted")}</Badge>}
+                <span className="num shrink-0 text-[11px] text-faint">{dateTime(a.ts).slice(5, 16)}</span>
+                {a.node_id != null && !nodeMuted && <MuteButton nodeId={a.node_id} name={a.node_name ?? `#${a.node_id}`} className="-mr-1.5" />}
+              </div>
+              {body && <p className="mt-0.5 truncate text-xs text-faint">{body}</p>}
+            </div>
+          );
+        })}
+      </List>
     </Card>
   );
 }

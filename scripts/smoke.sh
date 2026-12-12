@@ -45,21 +45,130 @@ curl -sf -b "$COOKIES" "$BASE/api/admin/ssh/fails?hours=24" >/dev/null || fail "
 curl -sf -b "$COOKIES" "$BASE/api/admin/system" | json "d['db_kind']"
 curl -sf "$BASE/api/public/ping-overview" | json "len(d['nodes'])" | grep -q 1 || fail "ping overview"
 
-# Muting: the node's SSH logins are still recorded, marked as muted; a plain mute leaves them alone.
-events() { curl -sf -b "$COOKIES" "$BASE/api/admin/alert-events?limit=5"; }
-[ "$(events | json "d[0]['muted']")" = False ] || fail "notifications not recorded"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
-mute() { curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "$1" "$BASE/api/admin/mutes/1" >/dev/null; }
-mute '{"duration_s":3600,"kinds":[]}' || fail "mute"
+# Muting a node from the dashboard. SSH logins are the one thing a mute lets through,
+# and they are what the simulated agent sends.
+alerts() { curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "$1"; }
+[ "$(alerts "[a['muted'] for a in d['alerts'] if a.get('node_name') == 'smoke'][0]")" = False ] || fail "notifications not recorded"
+[ "$(alerts "len(d['mutes'])")" = 0 ] || fail "dashboard mutes"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":3600}' "$BASE/api/admin/mutes/1" >/dev/null || fail "mute"
 sleep 2.5
-[ "$(events | json "d[0]['muted']")" = False ] || fail "a plain mute silenced SSH alerts"
-mute '{"duration_s":null,"kinds":["ssh_login"]}' || fail "mute ssh"
-sleep 2.5
-[ "$(events | json "d[0]['muted']")" = True ] || fail "muted notification not marked"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/dashboard" | json "d['mutes'][0]['until']")" = None ] || fail "dashboard lacks the mute"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5,"kinds":[]}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+[ "$(alerts "d['mutes'][0]['node_name'], d['mutes'][0]['until'] is not None")" = "smoke True" ] || fail "dashboard lacks the mute"
+[ "$(alerts "any(a['muted'] for a in d['alerts'])")" = False ] || fail "a mute held back SSH logins"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":5}' "$BASE/api/admin/mutes/1")" = 400 ] || fail "too short a mute accepted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"duration_s":null}' "$BASE/api/admin/mutes/1" >/dev/null || fail "permanent mute"
+[ "$(alerts "d['mutes'][0]['until']")" = None ] || fail "permanent mute has an end"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/mutes/1" >/dev/null || fail "unmute"
-[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/mutes" | json "len(d)")" = 0 ] || fail "mute not lifted"
+[ "$(alerts "len(d['mutes'])")" = 0 ] || fail "mute not lifted"
+
+# Plugin market: the plugins that used to come with the panel are installed from a
+# catalog, here a local one served next to the packages. PLUGINS_DIR holds checkouts
+# of the plugin repositories (Plugin-*); by default, next to this repository.
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+PLUGINS_DIR=${PLUGINS_DIR:-..}
+MARKET_PORT=$((PORT + 1))
+mkdir -p "$WORK/market"
+python3 - "$WORK/market" "http://127.0.0.1:$MARKET_PORT" "$PLUGINS_DIR" <<'PY' || fail "market catalog"
+import hashlib, json, os, sys, zipfile
+out, base, src = sys.argv[1], sys.argv[2], sys.argv[3]
+plugins = []
+for repo in ["Plugin-Traffic-Report", "Plugin-Billing-Calendar", "Plugin-Status-Image"]:
+    root = os.path.join(src, repo)
+    m = json.load(open(os.path.join(root, "vespera-plugin.json")))
+    name = f"{m['id']}-{m['version']}.zip"
+    with zipfile.ZipFile(os.path.join(out, name), "w", zipfile.ZIP_DEFLATED) as z:
+        for d, _, files in os.walk(root):
+            rel = os.path.relpath(d, root)
+            if rel.split(os.sep)[0] in (".git", ".github", "dist", "scripts", "test"):
+                continue
+            for f in files:
+                p = os.path.join(d, f)
+                if f.endswith(".md") or f.startswith(".") or f == "package.json":
+                    continue
+                z.write(p, os.path.relpath(p, root))
+    data = open(os.path.join(out, name), "rb").read()
+    plugins.append({"id": m["id"], "name": m["name"], "version": m["version"], "vespera": m.get("vespera", ""),
+                    "download": f"{base}/{name}", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                    "permissions": sorted(m.get("permissions", []))})
+plugins.append({"id": "tampered", "name": "x", "version": "1.0.0", "download": f"{base}/{plugins[0]['download'].rsplit('/', 1)[1]}", "sha256": "0" * 64})
+plugins.append({"id": "Broken", "version": "x"})
+json.dump({"schema": 1, "updated_at": "2026-11-16T00:00:00Z", "plugins": sorted(plugins, key=lambda p: p["id"])}, open(os.path.join(out, "v1.json"), "w"))
+PY
+(cd "$WORK/market" && python3 -m http.server "$MARKET_PORT" --bind 127.0.0.1 >"$WORK/market.log" 2>&1) &
+for _ in $(seq 1 50); do curl -sf "http://127.0.0.1:$MARKET_PORT/v1.json" >/dev/null && break; sleep 0.1; done
+put_settings_early() {
+  curl -sf -b "$COOKIES" "$BASE/api/admin/settings" | python3 -c "import json,sys; d=json.load(sys.stdin); d.update($1); print(json.dumps(d))" \
+    | curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d @- "$BASE/api/admin/settings" >/dev/null
+}
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/plugins" | json "len(d)")" = 0 ] || fail "plugins come with a fresh panel"
+put_settings_early "plugin_market_url='http://127.0.0.1:$MARKET_PORT/v1.json'"
+MARKET=$(curl -sf -b "$COOKIES" "$BASE/api/admin/plugins/market?refresh=true") || fail "market listing"
+[ "$(echo "$MARKET" | json "sorted(p['id'] for p in d['plugins']), d['skipped'], d['error']")" = "['billing-calendar', 'status-image', 'tampered', 'traffic-report'] 1 None" ] || fail "market listing: $MARKET"
+[ "$(code -b "$COOKIES" -X POST "$BASE/api/admin/plugins/market/tampered/install")" = 400 ] || fail "a package with the wrong digest was installed"
+[ "$(code -b "$COOKIES" -X POST "$BASE/api/admin/plugins/market/nope/install")" = 400 ] || fail "a plugin not in the market was installed"
+[ "$(code "$BASE/api/admin/plugins/market")" = 401 ] || fail "market open to guests"
+for P in status-image billing-calendar traffic-report; do
+  [ "$(curl -sf -b "$COOKIES" -X POST "$BASE/api/admin/plugins/market/$P/install" | json "d['id']")" = "$P" ] || fail "market install $P"
+  [ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/plugins" | json "[p for p in d if p['id']=='$P'][0]['enabled']")" = False ] || fail "$P from the market started on its own"
+  H=$(curl -sf -b "$COOKIES" "$BASE/api/admin/plugins" | json "[p for p in d if p['id']=='$P'][0]['approval_hash']")
+  post /api/admin/plugins/$P/enable "{\"approve\":\"$H\"}" >/dev/null || fail "enable $P"
+done
+[ "$(curl -sf -b "$COOKIES" "$BASE/api/admin/plugins/market" | json "[p['installed'] is not None and not p['update'] for p in d['plugins'] if p['id'] != 'tampered']")" = "[True, True, True]" ] || fail "market does not know what is installed"
+
+# Status images, from the plugin: public pictures of a node, never of a hidden one.
+IMG="$BASE/api/plugin/status-image"
+curl -sf "$IMG/badge/node/$UUID.svg" | grep -q '>online<' || fail "node badge"
+curl -sf "$IMG/badge/node/$UUID.svg?lang=zh&label=box" | grep -q '>box<' || fail "badge label"
+curl -sf "$IMG/badge/node/$UUID.svg?metric=uptime" | grep -q '%<' || fail "uptime badge"
+curl -s -D - -o /dev/null "$IMG/badge/node/$UUID.svg" | grep -qi 'content-type: image/svg+xml' || fail "badge type"
+curl -sf "$IMG/card/$UUID.svg?theme=dark" | grep -q 'smoke' || fail "node card"
+curl -sf "$IMG/board.svg" | grep -q '1 / 1 online' || fail "status board"
+# The same pictures as PNG and JPEG, drawn by the panel, and as a live MJPEG stream.
+magic() { curl -sf -o "$WORK/pic" "$1" && od -An -tx1 -N4 "$WORK/pic" | tr -d ' \n'; }
+[ "$(magic "$IMG/card/$UUID.png")" = 89504e47 ] || fail "PNG card"
+[ "$(magic "$IMG/board.jpg?theme=dark&scale=2" | cut -c1-6)" = ffd8ff ] || fail "JPEG board"
+curl -s -D - -o /dev/null "$IMG/badge/node/$UUID.png" | grep -qi 'content-type: image/png' || fail "PNG type"
+# The plugin's shortest refresh is 2 seconds by default, so 5 seconds bring 3 pictures.
+curl -s --max-time 5 -D "$WORK/mjpeg.h" -o "$WORK/mjpeg" "$IMG/board.mjpeg?interval=1" || true
+grep -qi 'content-type: multipart/x-mixed-replace; boundary=vespera-frame' "$WORK/mjpeg.h" || fail "MJPEG type"
+grep -qi 'content-encoding' "$WORK/mjpeg.h" && fail "MJPEG stream was compressed"
+[ "$(grep -c -a -- '--vespera-frame' "$WORK/mjpeg")" -ge 3 ] || fail "MJPEG stream did not keep going"
+grep -q -a 'Content-Type: image/jpeg' "$WORK/mjpeg" || fail "MJPEG frames"
+[ "$(code "$IMG/badge/node/nope.svg")" = 404 ] || fail "badge for an unknown node"
+[ "$(code "$IMG/targets")" = 401 ] || fail "the plugin's admin route is open"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":true,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "hide node"
+sleep 3.5
+[ "$(code "$IMG/badge/node/$UUID.svg")" = 404 ] || fail "badge for a hidden node"
+curl -sf "$IMG/board.svg" | grep -q 'smoke' && fail "hidden node on the board"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"name":"smoke","hidden":false,"traffic_limit":1073741824}' "$BASE/api/admin/nodes/1" >/dev/null || fail "show node"
+sleep 3.5
+# Status images stay public on a private site.
+put_settings_early "private_site=True"
+curl -sf "$IMG/badge/node/$UUID.svg" | grep -q '>online<' || fail "badge on a private site"
+put_settings_early "private_site=False"
+
+# Billing calendar: a month of dates, and a feed behind a secret address.
+CALP="$BASE/api/plugin/billing-calendar"
+EXP=$(python3 -c "import time; print(int(time.time()) + 5 * 86400)")
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d "{\"name\":\"smoke\",\"traffic_limit\":1073741824,\"price\":5,\"currency\":\"USD\",\"billing_cycle\":30,\"auto_renew\":true,\"expired_at\":$EXP}" "$BASE/api/admin/nodes/1" >/dev/null || fail "bill node"
+[ "$(curl -sf -b "$COOKIES" "$CALP/month" | json "d['upcoming'][0]['name'], d['upcoming'][0]['days'], d['average']")" = "smoke 5 {'USD': 5.07}" ] || fail "calendar month"
+[ "$(code "$CALP/month")" = 401 ] || fail "calendar open to guests"
+[ "$(curl -sf -b "$COOKIES" "$CALP/feed-link" | json "d['path']")" = None ] || fail "calendar feed exists unasked"
+[ "$(code "$CALP/feed/anything.ics")" = 404 ] || fail "calendar feed without an address"
+CAL=$(post /api/plugin/billing-calendar/feed-link '{}' | json "d['path']") || fail "calendar address"
+curl -sf "$BASE$CAL" | grep -q 'SUMMARY:smoke 续费' || fail "calendar feed"
+curl -sf "$BASE$CAL?lang=en" | grep -q 'RRULE:FREQ=DAILY;INTERVAL=30' || fail "calendar feed repeats"
+curl -s -D - -o /dev/null "$BASE$CAL" | grep -qi 'content-type: text/calendar' || fail "calendar type"
+OLD=$CAL; CAL=$(post /api/plugin/billing-calendar/feed-link '{}' | json "d['path']")
+[ "$(code "$BASE$OLD")" = 404 ] || fail "old calendar address still works"
+curl -sf -b "$COOKIES" -X DELETE "$CALP/feed-link" >/dev/null || fail "calendar off"
+[ "$(code "$BASE$CAL")" = 404 ] || fail "calendar still on"
+
+# The accent picked in the admin UI is the site's, for everyone.
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":"#3e63dd"}' "$BASE/api/admin/accent" >/dev/null || fail "accent"
+curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' || fail "accent not on the public page"
+[ "$(code -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":"blue"}' "$BASE/api/admin/accent")" = 400 ] || fail "bad accent accepted"
+curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":""}' "$BASE/api/admin/accent" >/dev/null || fail "accent reset"
+curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' && fail "accent not reset"
 
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
@@ -274,10 +383,9 @@ bad_plugin sneaky 'require("vespera").nodes.list().then(() => { throw 1 }); unde
 printf 'not a zip' > "$WORK/junk.zip"
 [ "$(upload "$WORK/junk.zip")" = 400 ] || fail "junk accepted as a plugin"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/hello" >/dev/null || fail "plugin delete"
-[ "$(get /api/admin/plugins | json "[p['id'] for p in d]")" = "['traffic-report']" ] || fail "plugins left behind"
-# Traffic reports are a built-in plugin: on from the start, configured like any other.
-[ "$(plugin traffic-report "['running']") $(plugin traffic-report "['builtin']")" = "True True" ] || fail "traffic reports are not running"
-[ "$(status -b "$COOKIES" -X DELETE "$BASE/api/admin/plugins/traffic-report")" = 400 ] || fail "built-in plugin deleted"
+[ "$(get /api/admin/plugins | json "sorted(p['id'] for p in d)")" = "['billing-calendar', 'status-image', 'traffic-report']" ] || fail "plugins left behind"
+# Traffic reports, installed from the market and configured like any other plugin.
+[ "$(plugin traffic-report "['running']")" = True ] || fail "traffic reports are not running"
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' \
   -d '{"reports":[{"id":"r1","name":"All","enabled":true,"daily":true,"weekly":false,"monthly":false,"hour":0,"weekday":"1","channels":[],"nodes":{"all_nodes":true,"node_ids":[]},"template":""}]}' \
   "$BASE/api/admin/plugins/traffic-report/config" >/dev/null || fail "report config"
@@ -291,14 +399,9 @@ echo "$PREVIEW" | grep -q 'smoke：' || fail "report lacks the node"
 [ "$(status -b "$COOKIES" -H 'content-type: application/json' -d '{"name":"x","kind":"traffic_report","all_nodes":true,"enabled":true}' "$BASE/api/admin/rules")" = 400 ] || fail "traffic_report is still a rule kind"
 curl -sf "$BASE/api/health" >/dev/null || fail "panel died of a plugin"
 
-# Performance page: a summary, and a CPU profile where the build has the sampler.
+# Performance page: a summary of the panel's own process.
 [ "$(get /api/admin/perf/summary | json "d['hub']['nodes']")" = 1 ] || fail "perf summary"
 [ "$(status "$BASE/api/admin/perf/summary")" = 401 ] || fail "perf summary open to guests"
-if [ "$(get /api/admin/perf/summary | json "d['cpu_profile']['available']")" = True ]; then
-  curl -sf -b "$COOKIES" -X POST -o "$WORK/cpu.pb.gz" "$BASE/api/admin/perf/cpu?seconds=1&format=pprof" || fail "cpu profile"
-  gzip -t "$WORK/cpu.pb.gz" || fail "cpu profile is not gzip"
-fi
-[ "$(status -b "$COOKIES" -X POST "$BASE/api/admin/perf/cpu?seconds=31")" = 400 ] || fail "over-long profile accepted"
 
 # Visitor info: off by default, then the caller's own address, limited per address.
 [ "$(status "$BASE/api/public/visitor")" = 404 ] || fail "visitor info is on by default"

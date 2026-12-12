@@ -30,9 +30,25 @@ const STRIKES: u32 = 3;
 const STACK: usize = 1 << 20;
 
 pub enum Job {
-    Event { name: String, payload: Value },
-    Http { req: Value, reply: oneshot::Sender<Value> },
-    Resolve { id: u64, result: Result<Value, String> },
+    Event {
+        name: String,
+        payload: Value,
+    },
+    Http {
+        req: Value,
+        reply: oneshot::Sender<Value>,
+    },
+    /// The next picture of a stream a route answered with: `{svg}` or `{error}`.
+    Frame {
+        stream: u64,
+        reply: oneshot::Sender<Value>,
+    },
+    /// Nobody watches the stream any more; the plugin can let go of it.
+    CloseStream(u64),
+    Resolve {
+        id: u64,
+        result: Result<Value, String>,
+    },
     Stop,
 }
 
@@ -67,6 +83,16 @@ impl Handle {
             Ok(()) => Some(rx),
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => None,
         }
+    }
+
+    /// Ask for the next picture of a stream; `None` when the plugin is swamped.
+    pub fn frame(&self, stream: u64) -> Option<oneshot::Receiver<Value>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.try_send(Job::Frame { stream, reply }).ok().map(|()| rx)
+    }
+
+    pub fn close_stream(&self, stream: u64) {
+        let _ = self.tx.try_send(Job::CloseStream(stream));
     }
 
     pub fn queued_dropped(&self) -> u64 {
@@ -287,6 +313,18 @@ fn run(
                 req["rid"] = json!(rid);
                 call("__dispatch", "http".into(), req.to_string()).0
             }
+            Ok(Job::Frame { stream, reply }) => {
+                let rid = {
+                    let mut l = local.borrow_mut();
+                    l.http.retain(|_, tx| !tx.is_closed());
+                    l.next_id += 1;
+                    let rid = l.next_id;
+                    l.http.insert(rid, reply);
+                    rid
+                };
+                call("__dispatch", "frame".into(), json!({"rid": rid, "stream": stream}).to_string()).0
+            }
+            Ok(Job::CloseStream(stream)) => call("__dispatch", "close".into(), json!({"stream": stream}).to_string()).0,
             Ok(Job::Resolve { id, result }) => {
                 let mut l = local.borrow_mut();
                 l.ops = l.ops.saturating_sub(1);

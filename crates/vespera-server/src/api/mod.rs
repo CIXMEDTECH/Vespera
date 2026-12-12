@@ -15,6 +15,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{any, delete, get, post, put};
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 use crate::state::St;
 
@@ -88,6 +89,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/maintenance", get(maintenance::list).post(maintenance::create))
         .route("/api/admin/maintenance/{id}", put(maintenance::update).delete(maintenance::delete))
         .route("/api/admin/plugins", get(plugins::list).post(plugins::upload).layer(DefaultBodyLimit::max(16 << 20)))
+        .route("/api/admin/plugins/market", get(plugins::market))
+        .route("/api/admin/plugins/market/{id}/install", post(plugins::market_install))
         .route("/api/admin/plugins/{id}", delete(plugins::delete))
         .route("/api/admin/plugins/{id}/enable", post(plugins::enable))
         .route("/api/admin/plugins/{id}/disable", post(plugins::disable))
@@ -97,10 +100,8 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/plugins/{id}/ui-token", post(plugins::ui_token))
         .route("/api/plugin/{id}/{*rest}", any(plugins::dispatch).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/admin/perf/summary", get(perf::summary))
-        .route("/api/admin/perf/cpu", post(perf::cpu))
-        .route("/api/admin/mutes", get(mutes::list))
+        .route("/api/admin/accent", put(admin::accent_put))
         .route("/api/admin/mutes/{node_id}", put(mutes::set).delete(mutes::delete))
-        .route("/api/admin/alert-events", get(mutes::events))
         .route("/api/admin/channels", get(admin::channels_list).post(admin::channel_create))
         .route("/api/admin/channels/{id}", put(admin::channel_update).delete(admin::channel_delete))
         .route("/api/admin/channels/{id}/test", post(admin::channel_test))
@@ -142,7 +143,11 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/geoip/update", post(admin::geoip_update))
         .route("/api/admin/geoip/test", post(admin::geoip_test))
         .route("/api/admin/geoip/cache", delete(admin::geoip_clear_cache))
-        .layer(CompressionLayer::new());
+        // Live picture streams go out as they come: compressing them would hold frames back.
+        .layer(
+            CompressionLayer::new()
+                .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("multipart/x-mixed-replace"))),
+        );
 
     Router::new()
         .merge(api)

@@ -36,10 +36,14 @@
         post({ type: "request", id, path, method: options.method || (body === undefined ? "GET" : "POST"), body });
       });
     },
-    /** `{ lang, dark, accent, plugin }`, now and whenever the admin changes it. */
+    /** `{ lang, dark, accent, plugin, origin }`, now and whenever the admin changes it. */
     onContext(fn) {
       listeners.push(fn);
       if (context) fn(context);
+    },
+    /** Put text on the clipboard; the admin page does it, since a sandboxed page may not. */
+    copy(text) {
+      post({ type: "copy", text: String(text) });
     },
     /** Tell the frame how tall the page is; done for you as the page changes size. */
     resize(height) {

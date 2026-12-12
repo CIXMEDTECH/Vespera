@@ -14,11 +14,10 @@ const NodeDetail = lazy(() => import("./pages/NodeDetail"));
 const Login = lazy(() => import("./pages/Login"));
 const Admin = lazy(() => import("./pages/admin/AdminLayout"));
 const StatusPage = lazy(() => import("./pages/StatusPage"));
-const LatencyOverview = lazy(() => import("./pages/LatencyOverview"));
 
 // Start the realtime connection in parallel with the first render. Any other
 // first path segment is a public status page, which polls instead.
-if (["", "node", "login", (ADMIN_BASE ?? "/admin").slice(1), "latency"].includes(location.pathname.split("/")[1])) live.start();
+if (["", "node", "login", (ADMIN_BASE ?? "/admin").slice(1)].includes(location.pathname.split("/")[1])) live.start();
 
 const qc = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1, staleTime: 10_000 } },
@@ -46,7 +45,6 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="/node/:uuid" element={<NodeDetail />} />
                     <Route path="/login" element={<Login />} />
                     {ADMIN_BASE && <Route path={`${ADMIN_BASE}/*`} element={<Admin />} />}
-                    <Route path="/latency" element={<LatencyOverview />} />
                     <Route path="/:slug" element={<StatusPage />} />
                   </Routes>
                 </Suspense>

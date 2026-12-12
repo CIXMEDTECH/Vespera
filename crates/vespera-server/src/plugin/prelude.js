@@ -143,7 +143,19 @@
     }
     return null;
   }
+  // Streams a route answered with: id -> the function that draws the next picture.
+  const streams = new Map();
+  let streamSeq = 0;
   function respond(rid, r) {
+    // `{ stream: () => svg, interval }`: a live picture, drawn again and again.
+    if (r && typeof r === "object" && typeof r.stream === "function") {
+      const id = ++streamSeq;
+      streams.set(id, r.stream);
+      const { stream, ...rest } = r;
+      return reply(rid, JSON.stringify(Object.assign({ status: 200 }, rest, { stream: id })));
+    }
+    // `{ image: svg, format }`: one picture, made by the panel.
+    if (r && typeof r === "object" && typeof r.image === "string" && typeof r.status !== "number") r = Object.assign({ status: 200 }, r);
     if (r === undefined || r === null) r = { status: 204 };
     else if (typeof r === "string") r = { status: 200, body: r };
     // Only an object with a numeric `status` describes a response ({status, headers,
@@ -157,6 +169,18 @@
       for (const fn of listeners.get(m.name) || []) guard(`on("${m.name}")`, () => fn(m.payload));
       return;
     }
+    if (kind === "frame") {
+      const draw = streams.get(m.stream);
+      if (!draw) return reply(m.rid, JSON.stringify({ error: "the stream is gone" }));
+      const fail = (e) => reply(m.rid, JSON.stringify({ error: String((e && e.message) || e) }));
+      try {
+        Promise.resolve(draw()).then((svg) => reply(m.rid, JSON.stringify({ svg: String(svg) })), fail);
+      } catch (e) {
+        fail(e);
+      }
+      return;
+    }
+    if (kind === "close") return void streams.delete(m.stream);
     const r = match(m.method, m.path);
     if (!r) return reply(m.rid, JSON.stringify({ status: 404, json: { error: "not found" } }));
     const req = m;
@@ -191,7 +215,13 @@
     },
     time: { now: () => JSON.parse(time()) },
     site: { info: () => call("site.info") },
-    nodes: { list: () => call("nodes.list"), live: (id) => call("nodes.live", { id }) },
+    token: () => call("util.token"),
+    nodes: {
+      list: () => call("nodes.list"),
+      live: (id) => call("nodes.live", { id }),
+      uptime: (days) => call("nodes.uptime", { days }),
+    },
+    status: { pages: () => call("status.pages") },
     traffic: { between: (from, to) => call("traffic.between", { from, to }) },
     notify: { channels: () => call("notify.channels"), send: (message) => call("notify.send", message) },
     http: { fetch: (url, options) => call("http.fetch", Object.assign({ url }, options || {})) },

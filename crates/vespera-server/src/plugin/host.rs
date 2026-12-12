@@ -29,9 +29,12 @@ const OPS: &[(&str, &str)] = &[
     ("storage.delete", ""),
     ("storage.keys", ""),
     ("site.info", ""),
+    ("util.token", ""),
     ("nodes.list", "nodes"),
     ("nodes.live", "nodes"),
     ("traffic.between", "nodes"),
+    ("nodes.uptime", "nodes"),
+    ("status.pages", "nodes"),
     ("notify.channels", "notify"),
     ("notify.send", "notify"),
     ("http.fetch", "http"),
@@ -92,14 +95,28 @@ pub async fn call(st: &St, p: &PluginCtx, op: &str, args: Value) -> OpResult {
         }
         "site.info" => {
             let s = st.settings();
-            Ok(json!({"name": s.site_name, "url": s.panel_url, "version": crate::consts::VERSION}))
+            Ok(json!({
+                "name": s.site_name, "url": s.panel_url, "version": crate::consts::VERSION,
+                // Public routes stay open on a private site: each plugin decides for itself.
+                "private": s.private_site,
+            }))
         }
-        "nodes.list" => Ok(nodes(st, p.allows("nodes:ip"))),
+        // A secret from the system's random source: scripts only have Math.random.
+        "util.token" => Ok(json!(crate::auth::random_token(24))),
+        "nodes.list" => Ok(nodes(st, p.allows("nodes:ip"), p.allows("nodes:billing"))),
+        "nodes.uptime" => uptime(st, &args).await,
+        "status.pages" => Ok(json!(
+            st.status_pages
+                .read()
+                .iter()
+                .map(|s| json!({"slug": s.slug, "title": s.title, "enabled": s.enabled != 0, "node_ids": s.node_ids()}))
+                .collect::<Vec<_>>()
+        )),
         "nodes.live" => {
             let id = args.get("id").and_then(Value::as_i64);
             Ok(st.hub.with(|m| match id {
-                Some(id) => m.get(&id).map(live).unwrap_or(Value::Null),
-                None => Value::Object(m.iter().map(|(id, l)| (id.to_string(), live(l))).collect()),
+                Some(id) => m.get(&id).map(|l| live(st, id, l)).unwrap_or(Value::Null),
+                None => Value::Object(m.iter().map(|(id, l)| (id.to_string(), live(st, *id, l))).collect()),
             }))
         }
         "traffic.between" => {
@@ -122,7 +139,7 @@ pub async fn call(st: &St, p: &PluginCtx, op: &str, args: Value) -> OpResult {
     }
 }
 
-fn nodes(st: &St, with_ip: bool) -> Value {
+fn nodes(st: &St, with_ip: bool, with_billing: bool) -> Value {
     st.hub.with(|m| {
         let mut v: Vec<(i64, i64, Value)> = m
             .iter()
@@ -139,6 +156,13 @@ fn nodes(st: &St, with_ip: bool) -> Value {
                     o["ipv4"] = json!(n.ipv4);
                     o["ipv6"] = json!(n.ipv6);
                 }
+                if with_billing {
+                    o["price"] = json!(n.price);
+                    o["currency"] = json!(n.currency);
+                    // Days between payments; 0 when the node is not billed in cycles.
+                    o["billing_cycle"] = json!(n.billing_cycle);
+                    o["auto_renew"] = json!(n.auto_renew != 0);
+                }
                 (n.weight, *id, o)
             })
             .collect();
@@ -147,8 +171,35 @@ fn nodes(st: &St, with_ip: bool) -> Value {
     })
 }
 
-fn live(l: &crate::hub::Live) -> Value {
-    json!({"online": l.online, "since": l.status_since, "report": l.last.filter(|_| l.online)})
+fn live(st: &St, id: i64, l: &crate::hub::Live) -> Value {
+    json!({
+        "online": l.online, "since": l.status_since, "report": l.last.filter(|_| l.online),
+        "maintenance": st.in_maintenance(id, now()),
+    })
+}
+
+/// Availability in percent of every node over the last `days` (1-90): `{id: percent}`,
+/// `null` for a node not tracked that long ago. Planned maintenance does not count against it.
+async fn uptime(st: &St, args: &Value) -> OpResult {
+    use crate::uptime::{Downtime, percent};
+    let days = args.get("days").and_then(Value::as_i64).unwrap_or(30).clamp(1, 90);
+    let t = now();
+    let from = t - days * 86400;
+    let outages = db(models::outages_since(&st.meta.pool, from).await)?;
+    let nodes: Vec<(i64, i64)> = st.hub.with(|m| m.iter().map(|(id, l)| (*id, l.node.created_at)).collect());
+    Ok(Value::Object(
+        nodes
+            .into_iter()
+            .map(|(id, created_at)| {
+                let periods: Vec<Downtime> = outages
+                    .iter()
+                    .filter(|o| o.node_id == id)
+                    .map(|o| Downtime { start: o.started_at, end: o.ended_at, maintenance: o.maintenance != 0 })
+                    .collect();
+                (id.to_string(), json!(percent(&periods, from, t, st.uptime_since.max(created_at))))
+            })
+            .collect(),
+    ))
 }
 
 /// Send a notification through the panel's channels. It is recorded like any other,
@@ -189,8 +240,7 @@ async fn notify(st: &St, p: &PluginCtx, args: &Value) -> OpResult {
     let event = args.get("event").and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or("plugin");
     let c = Composed {
         from_plugin: true,
-        // Built-in plugins keep plain names, as webhooks knew them before they were plugins.
-        event: if p.builtin { event.to_string() } else { format!("plugin:{}:{event}", p.id) },
+        event: event_name(&p.id, event),
         rule_id: None,
         node_id: args.get("node_id").and_then(Value::as_i64),
         title: title.to_string(),
@@ -200,6 +250,15 @@ async fn notify(st: &St, p: &PluginCtx, args: &Value) -> OpResult {
     let n = channels.len();
     crate::alert::deliver(st, channels, &c).await.map_err(|e| format!("{e:#}"))?;
     Ok(json!({"channels": n}))
+}
+
+/// Notifications that were the panel's own before they moved into a plugin keep their
+/// plain event names, as webhooks know them: (plugin, event).
+const PLAIN_EVENTS: &[(&str, &str)] = &[(crate::plugin::TRAFFIC_REPORT, "traffic_report")];
+
+/// The event a plugin's notification goes out as: `plugin:<id>:<event>`.
+pub fn event_name(plugin: &str, event: &str) -> String {
+    if PLAIN_EVENTS.contains(&(plugin, event)) { event.to_string() } else { format!("plugin:{plugin}:{event}") }
 }
 
 /// Whether `host` is one the manifest lists: an exact name or `*.example.com`.

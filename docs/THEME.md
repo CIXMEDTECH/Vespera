@@ -98,15 +98,30 @@ index.html           必需，入口；所有未命中文件的路径都会回�
 | `GET /logo` | 站点图标；没有上传时返回默认图标 |
 | `WS /api/ws` | 实时数据推送，见下文 |
 
+### 状态图片
+
+内置插件“状态图片”提供可以直接嵌入的图片，不需要登录。每个地址都可以换扩展名：`.svg`（矢量）、`.png`、`.jpg`，或 `.mjpeg`（实时流，嵌入后自己不停刷新）。
+
+| 地址 | 说明 |
+|---|---|
+| `GET /api/plugin/status-image/badge/node/<节点 uuid>.svg` | 节点徽章：在线状态，`?metric=uptime` 为 30 天可用率 |
+| `GET /api/plugin/status-image/badge/page/<slug>.svg` | 状态页徽章：整体状态或平均可用率 |
+| `GET /api/plugin/status-image/card/<节点 uuid>.svg` | 节点卡片：名称、状态和用量 |
+| `GET /api/plugin/status-image/board.svg` | 状态看板：所有可见节点，`?group=` 只显示某个分组 |
+
+通用参数：`lang=zh` 用中文，`theme=dark` 深色（卡片和看板），`label=` 自定义徽章左侧文字；`.png`、`.jpg`、`.mjpeg` 还可以加 `scale=2` 输出两倍大小的高清图；`.mjpeg` 用 `interval=` 指定刷新秒数（不短于插件设置里的最短间隔，默认 2 秒）。
+
+隐藏节点不会出现在任何图片里，私有站点没有图片；插件被停用时这些地址返回 404。GitHub 等会缓存外链图片的网站显示不了实时流，在那里请用 `.svg` 或 `.png`。如果面板在 nginx 之类的反向代理后面，实时流需要关闭代理缓冲（面板已经在响应里带了 `X-Accel-Buffering: no`，nginx 会照办）。
+
 ### 访客信息
 
-站点设置里打开“向访客显示其自己的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
+内置主题设置里打开“在首页显示访问者的 IP 信息”后，`/api/public/info` 的 `visitor_info` 为 `true`，主题可以请求 `GET /api/public/visitor` 拿到当前访客自己的地址：
 
 ```json
 { "ip": "203.0.113.7", "country": "JP", "country_name": "Japan", "region": "Tokyo", "city": "Tokyo", "asn": "AS2497", "org": "IIJ" }
 ```
 
-- 查不到的字段是 `null`。离线数据库通常只有国家；`asn` 和 `org` 需要 IPinfo 数据库或在线 GeoIP 服务，`region` 和 `city` 只有在线服务提供。
+- 查不到的字段是 `null`。`asn` 和 `org` 来自本地的 DB-IP ASN Lite 数据库；`region` 和 `city` 只有在线 GeoIP 服务提供。
 - 状态码：功能关闭时 `404`，私有站点的未登录访客 `401`，同一地址请求过于频繁（每分钟 20 次）时 `429`。
 - 响应带 `Cache-Control: private, no-store`。面板不保存访客地址，主题也不应该把它发往别处。
 - 建议像内置界面一样默认打码（如 `203.0.**.**`），由访客自己点开，并允许收起。

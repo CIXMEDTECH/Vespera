@@ -47,14 +47,8 @@ tar = { version = "0.4", default-features = false }
 webauthn_rp = { version = "0.3", features = ["serde_relaxed"] }
 # The JavaScript engine plugins run in.
 rquickjs = { version = "0.9", default-features = false }
-
-# CPU sampling for the admin's performance page; frame pointers work in static musl builds.
-[target.'cfg(unix)'.dependencies]
-pprof = { version = "0.15", default-features = false, features = ["flamegraph", "prost-codec", "frame-pointer"], optional = true }
-
-[features]
-default = ["profiling"]
-profiling = ["dep:pprof"]
+resvg = { version = "0.50.0", default-features = false, features = ["text"] }
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 p256 = { version = "0.13", features = ["ecdsa"] }

@@ -2,7 +2,6 @@ import {
   Activity,
   ArchiveRestore,
   Bell,
-  BellOff,
   BellRing,
   CalendarClock,
   Database,
@@ -21,6 +20,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  Store,
   SwatchBook,
   UserRound,
   type LucideIcon,
@@ -57,7 +57,6 @@ export const MENU: MenuItem[] = [
       { label: "Channels", to: adminPath("notify/channels"), icon: BellRing },
       { label: "Event rules", to: adminPath("notify/rules"), icon: ListChecks },
       { label: "Maintenance windows", to: adminPath("notify/maintenance"), icon: CalendarClock },
-      { label: "Muted nodes", to: adminPath("notify/mutes"), icon: BellOff },
       { label: "SSH logins", to: adminPath("notify/ssh"), icon: KeyRound },
     ],
   },
@@ -116,7 +115,11 @@ export function useMenu(): MenuItem[] {
     to: adminPath("plugins"),
     icon: Puzzle,
     // `end`: the pages below are entries of their own.
-    children: [{ label: "Installed plugins", to: adminPath("plugins"), icon: Puzzle, end: pages.length > 0 }, ...pages],
+    children: [
+      { label: "Installed plugins", to: adminPath("plugins"), icon: Puzzle, end: true },
+      { label: "Plugin market", to: adminPath("plugins/market"), icon: Store },
+      ...pages,
+    ],
   };
   const at = MENU.findIndex((m) => m.label === "System");
   return [...MENU.slice(0, at), group, ...MENU.slice(at)];

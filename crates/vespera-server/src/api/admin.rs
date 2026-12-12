@@ -720,6 +720,32 @@ pub async fn ssh_fails(State(st): State<St>, _u: AdminUser, Query(q): Query<SshQ
 // settings, sessions, system
 // ---------------------------------------------------------------------------
 
+#[derive(Deserialize)]
+pub struct AccentReq {
+    /// `#rrggbb`, or empty for the theme's own accent.
+    color: String,
+}
+
+/// Set the site's accent for both color modes: the droplet menu of the admin UI.
+pub async fn accent_put(
+    State(st): State<St>,
+    _u: AdminUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<AccentReq>,
+) -> JsonResult {
+    let color = req.color.trim().to_lowercase();
+    if !color.is_empty() && !super::valid_hex_color(&color) {
+        return Err(ApiError::bad_request("colors must look like #rrggbb"));
+    }
+    let mut s = (*st.settings()).clone();
+    s.accent_light = color.clone();
+    s.accent_dark = color;
+    st.save_settings(s).await?;
+    crate::static_files::invalidate_index();
+    models::audit(&st.meta.pool, "settings_changed", "accent", &ip).await;
+    ok()
+}
+
 pub async fn settings_get(State(st): State<St>, _u: AdminUser) -> Json<Settings> {
     Json(st.settings().masked())
 }
@@ -749,7 +775,9 @@ pub async fn settings_put(
             return Err(ApiError::bad_request("a status page already uses this path"));
         }
     }
-    let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s);
+    // Showing visitors their network needs the ASN database.
+    let geoip_changed = crate::geoip::Config::from_settings(&old) != crate::geoip::Config::from_settings(&s)
+        || old.visitor_info != s.visitor_info;
     let channel_changed = old.agent_channel != s.agent_channel;
     let update_check_changed = old.update_check != s.update_check;
     let (session_ttl, session_max) = (s.session_ttl_secs(), s.session_max);
@@ -795,6 +823,16 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
     s.install_mirror = s.install_mirror.trim().to_string();
     if !s.install_mirror.is_empty() && !s.install_mirror.ends_with('/') {
         s.install_mirror.push('/');
+    }
+    s.plugin_market_url = s.plugin_market_url.trim().to_string();
+    if s.plugin_market_url == crate::plugin::market::DEFAULT_URL {
+        s.plugin_market_url.clear();
+    }
+    if !s.plugin_market_url.is_empty()
+        && !s.plugin_market_url.starts_with("https://")
+        && !s.plugin_market_url.starts_with("http://")
+    {
+        return Err(ApiError::bad_request("the plugin market address must start with http:// or https://"));
     }
     s.split_accent();
     for c in [&mut s.accent_light, &mut s.accent_dark, &mut s.bg_color_light, &mut s.bg_color_dark] {
@@ -858,8 +896,6 @@ fn normalize_settings(s: &mut Settings) -> ApiResult<()> {
         h => h.min(365 * 24),
     };
     s.session_max = s.session_max.clamp(0, 100);
-    s.noisy_threshold = s.noisy_threshold.min(10_000);
-    s.noisy_window_min = s.noisy_window_min.clamp(5, 1440);
     s.private_site |= s.strict_private;
     if !crate::state::CARD_CHARTS.contains(&s.card_chart.as_str()) {
         s.card_chart = "ping".into();

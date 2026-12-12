@@ -9,6 +9,7 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
@@ -49,9 +50,10 @@ export function Button({
   );
 }
 
-export function IconButton({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function IconButton({ className, ref, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
+      ref={ref}
       className={cx(
         "ui-icon-btn inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color,transform] duration-150 active:scale-90 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
         className,

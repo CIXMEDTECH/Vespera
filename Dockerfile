@@ -17,7 +17,7 @@ RUN npm run build
 # ---- Rust toolchain --------------------------------------------------------
 FROM --platform=$BUILDPLATFORM rust:1-bookworm AS toolchain
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3-pip llvm \
+ && apt-get install -y --no-install-recommends python3-pip \
  && rm -rf /var/lib/apt/lists/* \
  && pip3 install --break-system-packages --no-cache-dir ziglang==0.13.0 \
  && cargo install --locked cargo-zigbuild cargo-chef \
@@ -38,12 +38,6 @@ RUN case "$TARGETARCH" in \
       arm64) echo aarch64-unknown-linux-musl ;; \
       *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
     esac > /rust-target
-# CPU profiles (admin > Performance) walk frame pointers and need function names. Set
-# before the dependencies are built, so both builds agree and the cache holds. zig's
-# linker strips all or nothing, hence no stripping here and llvm-objcopy below.
-ENV RUSTFLAGS="-C force-frame-pointers=yes" \
-    CFLAGS="-fno-omit-frame-pointer" \
-    CARGO_PROFILE_RELEASE_STRIP=none
 COPY --from=planner /src/recipe.json recipe.json
 # Dependencies only: cached until Cargo.lock changes.
 RUN cargo chef cook --release --zigbuild --target "$(cat /rust-target)" --recipe-path recipe.json
@@ -51,7 +45,7 @@ COPY . .
 COPY --from=web /src/web/dist web/dist
 RUN VESPERA_GIT_SHA="$GIT_SHA" VESPERA_BUILD_TIME="$BUILD_TIME" \
     cargo zigbuild --release --target "$(cat /rust-target)" -p vespera-server \
- && llvm-objcopy --strip-debug "target/$(cat /rust-target)/release/vespera" /vespera
+ && cp "target/$(cat /rust-target)/release/vespera" /vespera
 
 # ---- runtime ---------------------------------------------------------------
 FROM gcr.io/distroless/static-debian12

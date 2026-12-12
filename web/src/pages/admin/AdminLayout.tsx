@@ -7,6 +7,7 @@ import { adminPath } from "../../lib/adminBase";
 import { api, type SetupInfo } from "../../lib/api";
 import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
+import { AccentMenu } from "../../components/AccentMenu";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
 import { IconButton, Spinner, cx } from "../../components/ui";
 import Login from "../Login";
@@ -31,6 +32,7 @@ const GeoIpSettings = lazy(() => import("./settings/GeoIp"));
 const BackupSettings = lazy(() => import("./settings/Backup"));
 const Performance = lazy(() => import("./settings/Performance"));
 const PluginsPage = lazy(() => import("./Plugins"));
+const PluginMarket = lazy(() => import("./PluginMarket"));
 const PluginSettings = lazy(() => import("./PluginSettings"));
 const PluginPage = lazy(() => import("./PluginPage"));
 
@@ -98,6 +100,7 @@ export default function AdminLayout() {
                 <Route path="themes" element={<ThemesPage />} />
                 <Route path="appearance" element={<ThemeGlobal />} />
                 <Route path="plugins" element={<PluginsPage />} />
+                <Route path="plugins/market" element={<PluginMarket />} />
                 <Route path="plugins/:id/settings" element={<PluginSettings />} />
                 <Route path="plugins/:id/page/:index" element={<PluginPage />} />
                 <Route path="themes/:short/settings" element={<ThemeSettings />} />
@@ -129,7 +132,7 @@ function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
   const system = useSystem();
   const s = system.data;
   return (
-    <div className="shrink-0 pb-2">
+    <div className="shrink-0 pb-1">
       <a href="/" title={t("View site")} className="flex h-12 items-center gap-2.5 px-4 transition-opacity hover:opacity-75">
         <Logo />
         <span className="truncate text-sm font-semibold">{site.data?.site_name ?? "Vespera"}</span>
@@ -163,6 +166,7 @@ function SidebarFooter({ username, onLogout }: { username: string; onLogout: () 
       <div className="flex items-center gap-1">
         <span className="truncate px-2 text-xs text-faint">{username}</span>
         <div className="ml-auto flex">
+          <AccentMenu />
           <ThemeLangButtons />
           <IconButton onClick={onLogout} title={t("Logout")}>
             <LogOut className="size-4" />
@@ -180,7 +184,8 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const top = menu.filter((m) => !m.bottom);
   const bottom = menu.filter((m) => m.bottom);
   return (
-    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
+    // The padding leaves room for the ring of the active item, which the scroll box would clip.
+    <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-1 pb-3">
       <div className="space-y-0.5">
         {top.map((m) => (m.children ? <NavGroup key={m.label} item={m} path={loc.pathname} onNavigate={onNavigate} /> : <NavItem key={m.to} item={m} onNavigate={onNavigate} />))}
       </div>
