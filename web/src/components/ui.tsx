@@ -14,8 +14,8 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { AnimatePresence, animate, motion, useReducedMotion } from "motion/react";
-import { Check, Copy, Loader2, X } from "lucide-react";
-import { press } from "../lib/glass";
+import { Check, Copy, Loader2, Search, X } from "lucide-react";
+import { SPRING_PRESS } from "../lib/glass";
 import { copyText } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 
@@ -35,7 +35,7 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" | "lg"; loading?: boolean }) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-[color,background-color,border-color,transform,filter] duration-150 active:scale-[0.97] select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent whitespace-nowrap";
+    "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-[color,background-color,border-color,filter] duration-150 select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent whitespace-nowrap";
   const sizes = { sm: "h-8 px-3 text-xs", md: "h-10 px-4 text-sm", lg: "h-12 px-5 text-base" };
   const variants: Record<Variant, string> = {
     primary: "bg-accent text-accent-fg hover:brightness-105 active:brightness-95",
@@ -56,7 +56,7 @@ export function IconButton({ className, ref, ...rest }: ButtonHTMLAttributes<HTM
     <button
       ref={ref}
       className={cx(
-        "ui-icon-btn inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color,transform] duration-150 active:scale-90 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
+        "ui-icon-btn inline-flex size-8 items-center justify-center rounded-md text-muted transition-[color,background-color] duration-150 hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
         className,
       )}
       {...rest}
@@ -69,6 +69,44 @@ const field =
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cx(field, "h-10", className)} {...rest} />;
+}
+
+export function SearchInput({
+  value,
+  onChange,
+  onClear,
+  className,
+  ...rest
+}: InputHTMLAttributes<HTMLInputElement> & { onClear?: () => void }) {
+  const hasValue = typeof value === "string" ? value.length > 0 : Boolean(value);
+  return (
+    <div className={cx("ui-search-wrap ui-field flex h-10 items-center gap-2 rounded-full border border-line bg-panel px-3.5 text-sm", className)}>
+      <Search className="ui-search-icon size-4 shrink-0 text-faint transition-colors duration-150" />
+      <input
+        type="search"
+        value={value}
+        onChange={onChange}
+        className="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-faint focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        {...rest}
+      />
+      <AnimatePresence initial={false}>
+        {hasValue && onClear && (
+          <motion.button
+            type="button"
+            onClick={onClear}
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            transition={SPRING_PRESS}
+            aria-label="Clear"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-fg/10 text-muted transition-colors hover:bg-fg/15 hover:text-fg"
+          >
+            <X className="size-3" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -84,13 +122,32 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
 }
 
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
+  const reduced = useReducedMotion();
+  const [pressed, setPressed] = useState(false);
+  const [traveling, setTraveling] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const flip = () => {
+    setTraveling(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setTraveling(false), 320);
+    onChange(!checked);
+  };
+
+  const lens = !reduced && (pressed || traveling);
   return (
     <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm select-none">
       <button
         type="button"
         role="switch"
         aria-checked={checked}
-        onClick={() => onChange(!checked)}
+        onPointerDown={() => setPressed(true)}
+        onPointerUp={() => setPressed(false)}
+        onPointerCancel={() => setPressed(false)}
+        onPointerLeave={() => setPressed(false)}
+        onClick={flip}
         className={cx(
           "ui-switch relative h-8 w-14 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent",
           checked ? "bg-accent" : "bg-line",
@@ -98,9 +155,13 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       >
         <motion.span
           initial={false}
-          animate={{ x: checked ? 24 : 0 }}
-          transition={press}
-          className="absolute top-0.5 left-0.5 size-7 rounded-full bg-white shadow"
+          animate={{
+            x: checked ? 24 : 0,
+            scaleX: lens ? 1.18 : 1,
+            scaleY: lens ? 1.1 : 1,
+          }}
+          transition={SPRING_PRESS}
+          className={cx("ui-switch-knob absolute top-0.5 left-0.5 size-7 rounded-full bg-white shadow", lens && "lg-lens-active")}
         />
       </button>
       {label && <span className="text-fg">{label}</span>}
@@ -108,9 +169,106 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
+export function Slider({
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  onChange,
+  left,
+  right,
+  label,
+  className,
+}: {
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (v: number) => void;
+  left?: ReactNode;
+  right?: ReactNode;
+  label?: string;
+  className?: string;
+}) {
+  const reduced = useReducedMotion();
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const clampStep = (raw: number) => {
+    const clamped = Math.min(max, Math.max(min, raw));
+    const stepped = Math.round((clamped - min) / step) * step + min;
+    return Number(stepped.toFixed(6));
+  };
+
+  const updateFromClientX = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const usable = rect.width - 34;
+    if (usable <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - (rect.left + 17)) / usable));
+    onChange(clampStep(min + ratio * (max - min)));
+  };
+
+  const pctVal = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
+
+  return (
+    <div className={cx("ui-slider flex h-10 items-center gap-3 select-none", className)}>
+      {left && <div className="shrink-0 text-muted">{left}</div>}
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDragging(true);
+          updateFromClientX(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (dragging) updateFromClientX(e.clientX);
+        }}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            onChange(clampStep(value + step));
+          } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            onChange(clampStep(value - step));
+          }
+        }}
+        className="ui-slider-track relative flex h-2 flex-1 touch-none items-center rounded-full bg-line focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+      >
+        <div
+          className="ui-slider-fill h-full rounded-full bg-accent"
+          style={{ width: pctVal <= 0 ? 0 : `calc(${pctVal}% + ${17 - pctVal * 0.34}px)` }}
+        />
+        <motion.span
+          initial={false}
+          animate={{
+            scale: !reduced && dragging ? 1.24 : 1,
+          }}
+          transition={SPRING_PRESS}
+          style={{ left: `calc(${pctVal}% + ${17 - pctVal * 0.34}px)` }}
+          className={cx(
+            "ui-slider-thumb pointer-events-none absolute top-1/2 -ml-[17px] -mt-3 h-6 w-[34px] rounded-full bg-white shadow",
+            !reduced && dragging && "lg-lens-active",
+          )}
+        />
+      </div>
+      {right && <div className="shrink-0 text-muted">{right}</div>}
+    </div>
+  );
+}
+
 export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted select-none hover:text-fg">
+    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted select-none hover:text-fg">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-3.5 cursor-pointer accent-[var(--accent)]" />
       {label}
     </label>
@@ -153,7 +311,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
     info: "bg-info/10 text-info border-info/20",
   };
   return (
-    <span className={cx("ui-badge", `ui-badge-${tone}`, "inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>
+    <span className={cx("ui-badge", `ui-badge-${tone}`, "inline-flex h-5 items-center gap-1 rounded border px-2 text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>
       {children}
     </span>
   );
@@ -298,7 +456,7 @@ function ModalBody({ onClose, title, children, footer, wide }: ModalProps) {
           </IconButton>
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+        {footer && <div className="flex justify-end gap-2.5 border-t border-line px-5 py-3">{footer}</div>}
       </motion.div>
     </div>
   );
@@ -316,27 +474,43 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   const id = useId();
+  const reduced = useReducedMotion();
+  const [traveling, setTraveling] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const pick = (v: T) => {
+    if (v !== value) {
+      setTraveling(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setTraveling(false), 320);
+      onChange(v);
+    }
+  };
+
+  const lens = !reduced && traveling;
   return (
-    <div className={cx("ui-tabs inline-flex rounded-lg border border-line bg-panel p-0.5", className)}>
+    <div className={cx("ui-tabs inline-flex items-center rounded-lg border border-line bg-panel p-0.5", className)}>
       {items.map((it) => (
         <button
           key={it.value}
           type="button"
           aria-pressed={value === it.value}
-          onClick={() => onChange(it.value)}
+          onClick={() => pick(it.value)}
           className={cx(
-            "ui-tab relative h-8 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+            "ui-tab relative inline-flex h-8 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
             value === it.value ? "ui-tab-on text-fg" : "text-muted hover:text-fg",
           )}
         >
           {value === it.value && (
             <motion.span
               layoutId={`tab-${id}`}
-              className="ui-tab-mark absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line"
-              transition={press}
+              animate={{ scaleX: lens ? 1.07 : 1, scaleY: lens ? 1.12 : 1 }}
+              className={cx("ui-tab-mark absolute inset-0 rounded-md bg-panel-2 shadow-sm ring-1 ring-line", lens && "lg-lens-active")}
+              transition={SPRING_PRESS}
             />
           )}
-          <span className="relative">{it.label}</span>
+          <span className="relative inline-flex items-center gap-1.5">{it.label}</span>
         </button>
       ))}
     </div>
@@ -402,9 +576,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               initial={{ opacity: 0, x: 24, scale: 0.96 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: 24, transition: { duration: 0.15 } }}
-              transition={{ type: "spring", stiffness: 500, damping: 36 }}
+              transition={SPRING_PRESS}
               className={cx(
-                "pointer-events-auto inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm shadow-lg",
+                "ui-toast pointer-events-auto inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm shadow-lg",
                 it.tone === "ok" ? "border-line bg-panel text-fg" : "border-bad/30 bg-panel text-bad",
               )}
             >
@@ -563,7 +737,7 @@ export function ColorSwatches({
           if (t === "" || /^#[0-9a-f]{6}$/.test(t)) onChange(t);
         }}
         onBlur={() => setText(value)}
-        className={cx(field, "h-7 w-24! px-2 font-mono text-xs", invalid && "border-bad focus:border-bad focus:ring-bad/20")}
+        className={cx(field, "h-8 w-24! px-2.5 font-mono text-xs", invalid && "border-bad focus:border-bad focus:ring-bad/20")}
       />
     </div>
   );

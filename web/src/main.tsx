@@ -8,6 +8,7 @@ import { I18nProvider } from "./lib/i18n";
 import { ADMIN_BASE } from "./lib/adminBase";
 import { live } from "./lib/live";
 import { ConfirmProvider, Spinner, ToastProvider } from "./components/ui";
+import { LiquidGlassFilter } from "./lib/glass";
 import Home from "./pages/Home";
 
 const NodeDetail = lazy(() => import("./pages/NodeDetail"));
@@ -34,6 +35,7 @@ function Fallback() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
+      <LiquidGlassFilter />
       <QueryClientProvider client={qc}>
         <I18nProvider>
           <ToastProvider>

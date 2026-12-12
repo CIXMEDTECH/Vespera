@@ -57,4 +57,5 @@ export function applyThemeColors(s: Colors) {
   el.textContent =
     `:root:not(.dark){${modeVars("light", s.accent_light, s.bg_color_light)}}` +
     `:root.dark{${modeVars("dark", s.accent_dark, s.bg_color_dark)}}`;
+  window.dispatchEvent(new Event("vespera-theme"));
 }

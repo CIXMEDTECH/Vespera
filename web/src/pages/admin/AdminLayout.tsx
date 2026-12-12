@@ -6,6 +6,7 @@ import { ChevronRight, LogOut, Menu, X } from "lucide-react";
 import { adminPath } from "../../lib/adminBase";
 import { api, type SetupInfo } from "../../lib/api";
 import { buildLabel, useMe, useSignOut, useSite, useSystem } from "../../lib/hooks";
+import { SPRING_PRESS } from "../../lib/glass";
 import { useI18n } from "../../lib/i18n";
 import { AccentMenu } from "../../components/AccentMenu";
 import { Logo, ThemeLangButtons } from "../../components/TopBar";
@@ -219,7 +220,7 @@ function NavItem({ item, nested, onNavigate }: { item: MenuItem; nested?: boolea
             <motion.span
               layoutId="admin-nav"
               className="absolute inset-0 rounded-md bg-panel-2 ring-1 ring-line"
-              transition={{ type: "spring", stiffness: 500, damping: 40 }}
+              transition={SPRING_PRESS}
             />
           )}
           {!nested && <item.icon className="relative size-4" />}
@@ -292,7 +293,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
   }, [open]);
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-panel/90 px-3 backdrop-blur lg:hidden">
+      <header className="mobile-topbar sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-panel/90 px-3 backdrop-blur lg:hidden">
         <IconButton onClick={() => setOpen(true)} title={t("Menu")}>
           <Menu className="size-5" />
         </IconButton>
@@ -300,7 +301,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
           <Logo className="size-6" />
         </a>
         <span className="min-w-0 truncate text-sm font-semibold">{current ? (current.raw ? current.label : t(current.label)) : (site.data?.site_name ?? "Vespera")}</span>
-        <div className="ml-auto flex items-center">
+        <div className="ml-auto flex items-center gap-2">
           <ThemeLangButtons />
         </div>
       </header>
@@ -319,7 +320,7 @@ function MobileBar({ username, onLogout }: { username: string; onLogout: () => v
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={{ type: "spring", stiffness: 420, damping: 40 }}
-              className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-panel shadow-2xl"
+              className="mobile-drawer absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-panel shadow-2xl"
             >
               <div className="flex items-center pr-2">
                 <div className="min-w-0 flex-1">

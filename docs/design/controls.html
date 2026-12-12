@@ -1,80 +1,653 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Vespera · Liquid Glass</title>
+<title>Vespera · Liquid Glass Controls</title>
 <style>
-* { box-sizing:border-box }
-body { margin:0; background:#efeff4; display:grid; place-items:center; height:100dvh; color:#1d1d1f; font:500 15px -apple-system,BlinkMacSystemFont,Arial,sans-serif }
-main { width:720px; height:720px; position:absolute; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:repeat(3,1fr) }
-section { background:white; display:flex; align-items:center; justify-content:center; gap:14px }
-section:nth-child(2),section:nth-child(3),section:nth-child(6){ background:#efeff4 }
-div,i { border-radius:99px; position:relative }
-div { display:flex; align-items:center; justify-content:center }
-i,.glass { background:linear-gradient(165deg,#fff,#ffffffbd 60%,#f7faffbf); box-shadow:0 2px 5px #1e30411a,0 6px 14px #0e254815,inset 0 0 0 1px #fff,inset 0 -2px 3px #7691ac2e,0 0 0 .5px #192a4314 }
-i { position:absolute; left:0; backdrop-filter:blur(2px) saturate(1.5) }
-#toggle,#tabs,#track { background:#dedee5; box-shadow:inset 0 1px 3px #15244512 }
-#toggle { width:58px; height:32px }
-#toggle i { width:28px; height:28px; left:3px }
-#tabs { width:264px; height:40px; font-size:14px; background:#e2e2e9 }
-#tabs i { width:84px; height:34px; left:3px }
-#tabs span { flex:1; text-align:center; z-index:1 }
-#track { width:185px; height:8px; justify-content:start }
-#track b { border-radius:99px; background:#3291ff; height:100% }
-#track i { height:25px; width:36px; left:-18px }
-#next,#start { height:48px; font-size:17px; font-weight:600; letter-spacing:-.35px }
-#next { width:164px }
-#start { width:194px; background:linear-gradient(#55a9ff,#3291ff 48%,#1678ed); color:white; gap:16px; box-shadow:0 5px 13px #157eff36,inset 0 1px 2px #ffffffc9,inset 0 -1px 2px #013f9b61 }
-#start svg { margin-right:-7px }
-#search { height:40px; gap:9px; padding:0 14px; color:#74747e; justify-content:start; font-weight:400 }
-svg { fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; width:21px;height:21px }
-</style>
-<main>
-<section><div id="toggle"><i></i></div></section>
-<section><div id="tabs"><i></i><span>Day</span><span>Week</span><span>Month</span></div></section>
-<section>
-<svg viewBox="0 0 24 24"><path d="M5 9h4l6-5v16l-6-5H5Z" fill="currentColor"/></svg>
-<div id="track"><b></b><i></i></div>
-<svg viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2Z" fill="currentColor"/><path d="M16 8q3 4 0 8M19 5q6 7 0 14"/></svg>
-</section>
-<section><div id="next" class="glass">Continue</div></section>
-<section><div id="start">Get Started<svg viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></div></section>
-<section><div id="search" class="glass"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search</div></section>
-</main>
-<script>
-const $ = s => document.querySelector(s);
-function fit(){ $('main').style.transform = 'scale('+Math.min(innerWidth,innerHeight)/720+')' }
-onresize=fit; fit();
-// Closed-form step response, sampled at exact frame times for export.
-function step(t,w=16,z=.6){
-  if(t<=0) return 0;
-  const a=Math.sqrt(1-z*z), b=w*a*t;
-  return 1-Math.exp(-z*w*t)*(Math.cos(b)+z/a*Math.sin(b));
-}
-function draw(t){
-  const pulse=(a,b,w,z)=>step(t-a,w,z)-step(t-b,w,z);
-  function lens(sel,x,k){
-    const el=$(sel);
-    el.style.transform='translateX('+x+'px) scale('+(1+k*.19)+','+(1+k*.13)+')';
-    el.style.backgroundColor='rgba(255,255,255,'+Math.max(0,1-k)+')';
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    background: #efeff4;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
   }
-  const on=pulse(.55,4.56);
-  $('#toggle').style.backgroundColor='color-mix(in srgb,#3291ff '+Math.min(100,Math.max(0,100*on))+'%,#dedee5)';
-  lens('#toggle i',24*on,pulse(.45,.83)+pulse(4.46,4.84));
-  lens('#tabs i',87*pulse(.83,4.36),pulse(.74,1.1)+pulse(4.3,4.69));
-  const slide=u=>.5-.5*Math.cos(Math.PI*Math.min(1,Math.max(0,u)));
-  const x=46+96*(slide((t-1)/1.32)-slide((t-3.62)/1.32));
-  $('#track b').style.width=x+'px';
-  lens('#track i',x,pulse(.87,2.31)+pulse(3.5,4.93));
-  const down=pulse(1.58,2.15);
-  $('#next').style.transform='scale('+(1-.09*down)+')';
-  $('#next').style.filter='brightness('+(1-.07*down)+')';
-  $('#start').style.transform='scale('+(1+.064*pulse(2.02,3.83,17,.42))+','+(1+.11*pulse(2.02,3.83,12,.34))+')';
-  const focus=pulse(2.4,4.17);
-  $('#search').style.width=190+78*focus+'px';
-  $('#search').style.outline='2px solid rgba(50,145,255,'+Math.max(0,focus*.8)+')';
-  $('#search svg').style.color='color-mix(in srgb,#3291ff '+Math.min(100,Math.max(0,100*focus))+'%,#74747e)';
-}
-draw(0);
-if (!location.search && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-  requestAnimationFrame(function loop(t){draw(t%6000/1000); requestAnimationFrame(loop)});
+  canvas {
+    display: block;
+    width: min(100vw, 100vh);
+    height: min(100vw, 100vh);
+  }
+  html.export canvas {
+    width: 720px;
+    height: 720px;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv" width="2160" height="2160"></canvas>
+<script>
+(() => {
+  const isExport = location.search.includes("export");
+  if (isExport) document.documentElement.classList.add("export");
+
+  const W = 2160;
+  const H = 2160;
+  const S = 3; // 3x scale relative to 720x720 CSS design space (360x240 per cell)
+  const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Arial, sans-serif';
+
+  const cv = document.getElementById("cv");
+  const gl = cv.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
+
+  const bgCv = document.createElement("canvas");
+  bgCv.width = W;
+  bgCv.height = H;
+  const bg = bgCv.getContext("2d");
+
+  const fgCv = document.createElement("canvas");
+  fgCv.width = W;
+  fgCv.height = H;
+  const fg = fgCv.getContext("2d");
+
+  if (!gl) {
+    throw new Error("WebGL2 context unavailable");
+  }
+
+  // -------------------------------------------------------------------------
+  // WebGL2 Optical Liquid Glass Shader
+  // -------------------------------------------------------------------------
+  const vsSrc = `#version 300 es
+  in vec2 aPos;
+  out vec2 vUv;
+  void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }`;
+
+  const fsSrc = `#version 300 es
+  precision highp float;
+
+  in vec2 vUv;
+  out vec4 outColor;
+
+  uniform sampler2D uBg;
+  uniform sampler2D uFg;
+  uniform vec2 uRes;
+
+  // Up to 6 glass lenses (one per grid cell).
+  // rect: (cx, cy, halfW, halfH) in pixels (y down from top)
+  // params: (cornerRadius, refractPx, frostedOpacity, isTinted)
+  // rim: (bevelWidth, shadowBlur, sheenX, pressDepth)
+  uniform vec4 uRect[6];
+  uniform vec4 uParams[6];
+  uniform vec4 uRim[6];
+  uniform vec4 uTint[6];
+
+  float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+  }
+
+  vec2 gradRoundedBox(vec2 p, vec2 b, float r) {
+    float e = 1.25;
+    float dx = sdRoundedBox(p + vec2(e, 0.0), b, r) - sdRoundedBox(p - vec2(e, 0.0), b, r);
+    float dy = sdRoundedBox(p + vec2(0.0, e), b, r) - sdRoundedBox(p - vec2(0.0, e), b, r);
+    vec2 g = vec2(dx, dy);
+    float len = length(g);
+    return len > 1e-5 ? g / len : vec2(0.0);
+  }
+
+  vec3 sampleBlur(sampler2D tex, vec2 uv, float radiusPx) {
+    if (radiusPx <= 0.25) return texture(tex, uv).rgb;
+    vec2 px = radiusPx / uRes;
+    vec3 sum = texture(tex, uv).rgb * 0.28;
+    sum += texture(tex, uv + vec2( px.x,  0.0)).rgb * 0.12;
+    sum += texture(tex, uv + vec2(-px.x,  0.0)).rgb * 0.12;
+    sum += texture(tex, uv + vec2( 0.0,  px.y)).rgb * 0.12;
+    sum += texture(tex, uv + vec2( 0.0, -px.y)).rgb * 0.12;
+    sum += texture(tex, uv + vec2( px.x,  px.y) * 0.7).rgb * 0.06;
+    sum += texture(tex, uv + vec2(-px.x,  px.y) * 0.7).rgb * 0.06;
+    sum += texture(tex, uv + vec2( px.x, -px.y) * 0.7).rgb * 0.06;
+    sum += texture(tex, uv + vec2(-px.x, -px.y) * 0.7).rgb * 0.06;
+    return sum;
+  }
+
+  void main() {
+    // Canvas textures are uploaded with UNPACK_FLIP_Y_WEBGL = true so uv.y=1 is top.
+    // Work in top-down pixel coordinates to match Canvas2D layout.
+    vec2 pxPos = vec2(vUv.x * uRes.x, (1.0 - vUv.y) * uRes.y);
+    vec2 texUv = vec2(vUv.x, vUv.y);
+    vec3 col = texture(uBg, texUv).rgb;
+
+    for (int i = 0; i < 6; i++) {
+      vec4 rect = uRect[i];
+      vec4 par = uParams[i];
+      vec4 rim = uRim[i];
+      vec4 tint = uTint[i];
+
+      vec2 p = pxPos - rect.xy;
+      vec2 halfSz = rect.zw;
+      float r = min(par.x, min(halfSz.x, halfSz.y));
+      float d = sdRoundedBox(p, halfSz, r);
+
+      // Soft ambient + caustic shadow around the lens (smooth Gaussian falloff, zero cutoff halo)
+      if (d > -2.0 && d < 72.0) {
+        float sigma = max(14.0, rim.y * 0.55);
+        float dMain = max(sdRoundedBox(p - vec2(0.0, 7.0 + 4.0 * (1.0 - rim.w)), halfSz, r), 0.0);
+        float sh = exp(-(dMain * dMain) / (2.0 * sigma * sigma)) * 0.115 * (1.0 - 0.42 * rim.w);
+        float dTight = max(sdRoundedBox(p - vec2(0.0, 2.5), halfSz, r), 0.0);
+        float tight = exp(-(dTight * dTight) / (2.0 * 6.5 * 6.5)) * 0.085;
+        float outsideMask = smoothstep(-1.5, 1.5, d);
+        if (par.w > 0.5) {
+          // Tinted primary blue caustic glow
+          col = mix(col, tint.rgb * 0.88, (sh * 1.7 + tight * 0.55) * outsideMask);
+        } else {
+          col *= 1.0 - (sh + tight) * outsideMask;
+        }
+      }
+
+      if (d < 1.5) {
+        float alpha = smoothstep(1.4, -1.4, d);
+        float bevel = max(6.0, rim.x);
+        float depth = clamp(-d / bevel, 0.0, 1.0);
+        // Smooth convex dome profile (Snell surface normal slope concentrated near bevel)
+        float slope = sqrt(max(0.0, 1.0 - depth * depth));
+        vec2 g = gradRoundedBox(p, halfSz, r);
+
+        // Chromatic Snell refraction into underlying background
+        float refractAmt = par.y * pow(slope, 1.55);
+        vec2 dispUv = vec2(-g.x * refractAmt / uRes.x, g.y * refractAmt / uRes.y);
+        float blurR = mix(2.2, 0.5, 1.0 - par.z);
+        vec3 refr;
+        refr.r = sampleBlur(uBg, clamp(texUv + dispUv * 1.018, 0.001, 0.999), blurR).r;
+        refr.g = sampleBlur(uBg, clamp(texUv + dispUv * 1.000, 0.001, 0.999), blurR).g;
+        refr.b = sampleBlur(uBg, clamp(texUv + dispUv * 0.982, 0.001, 0.999), blurR).b;
+
+        // Subtle magnification near center of clear lenses
+        vec2 centerPull = vec2(p.x / uRes.x, -p.y / uRes.y) * (0.025 * (1.0 - par.z));
+        if (par.z < 0.75) {
+          vec3 mag = sampleBlur(uBg, clamp(texUv + dispUv - centerPull, 0.001, 0.999), 0.6);
+          refr = mix(mag, refr, slope * 0.75 + 0.25);
+        }
+
+        // Fresnel edge & top-light specular grazing reflection
+        vec3 N = normalize(vec3(g * slope * 0.88, sqrt(max(0.04, 1.0 - 0.77 * slope * slope))));
+        vec3 L1 = normalize(vec3(-0.35, -0.78, 0.52));
+        vec3 L2 = normalize(vec3(0.28, 0.85, 0.45));
+        float fresnel = pow(1.0 - N.z, 2.2);
+        float topSpec = pow(max(0.0, dot(N, L1)), 12.0);
+        float botBounce = pow(max(0.0, dot(N, L2)), 7.0);
+
+        vec3 glass;
+        if (par.w > 0.5) {
+          // Tinted #3291FF Liquid Glass Dome (Get Started)
+          float vert = clamp((p.y / max(halfSz.y, 1.0)) * 0.5 + 0.5, 0.0, 1.0);
+          vec3 topBlue = mix(tint.rgb, vec3(0.45, 0.74, 1.0), 0.36);
+          vec3 midBlue = tint.rgb;
+          vec3 botBlue = mix(tint.rgb, vec3(0.03, 0.28, 0.72), 0.38);
+          vec3 body = vert < 0.48
+            ? mix(topBlue, midBlue, vert / 0.48)
+            : mix(midBlue, botBlue, (vert - 0.48) / 0.52);
+
+          glass = mix(refr, body, 0.88);
+          // Meniscus top specular + hover light sweep
+          float sweep = exp(-pow((p.x / max(halfSz.x, 1.0) - rim.z) * 1.8, 2.0)) * 0.14 * (1.0 - vert * 0.6);
+          float topRim = smoothstep(0.32, 0.0, vert) * 0.26 * (1.0 - 0.3 * rim.w);
+          glass += vec3(1.0) * (topSpec * 0.38 + fresnel * 0.34 + topRim + sweep);
+          glass += vec3(0.35, 0.75, 1.0) * botBounce * 0.22;
+          glass *= 1.0 - 0.06 * rim.w;
+        } else {
+          // Clear / Milky Optical Liquid Glass
+          float vert = clamp((p.y / max(halfSz.y, 1.0)) * 0.5 + 0.5, 0.0, 1.0);
+          vec3 milky = mix(vec3(1.0), vec3(0.955, 0.972, 1.0), vert);
+          glass = mix(refr, milky, par.z);
+
+          // Crisp optical edge + Fresnel ring + internal bounce
+          float edgeRing = smoothstep(bevel * 0.42, 0.0, -d) * 0.48;
+          float subtleDarkEdge = smoothstep(3.0, 0.0, -d) * 0.065;
+          glass = mix(glass, glass * 0.91, subtleDarkEdge);
+          glass += vec3(1.0) * (fresnel * 0.55 + topSpec * 0.45 + edgeRing * (0.45 + 0.35 * (1.0 - par.z)));
+          glass += vec3(0.82, 0.90, 1.0) * botBounce * 0.20;
+
+          // Subtle press darkening on Continue
+          glass *= 1.0 - 0.055 * rim.w;
+        }
+
+        col = mix(col, clamp(glass, 0.0, 1.0), alpha);
+      }
+    }
+
+    // Crisp foreground glyphs (button labels, search icon + text)
+    vec4 fgPx = texture(uFg, texUv);
+    col = mix(col, fgPx.rgb, fgPx.a);
+
+    outColor = vec4(col, 1.0);
+  }`;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(sh));
+    }
+    return sh;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(prog));
+  }
+  gl.useProgram(prog);
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  function makeTex(unit) {
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+  const texBg = makeTex(0);
+  const texFg = makeTex(1);
+  gl.uniform1i(gl.getUniformLocation(prog, "uBg"), 0);
+  gl.uniform1i(gl.getUniformLocation(prog, "uFg"), 1);
+  gl.uniform2f(gl.getUniformLocation(prog, "uRes"), W, H);
+
+  const uRectLoc = gl.getUniformLocation(prog, "uRect");
+  const uParamsLoc = gl.getUniformLocation(prog, "uParams");
+  const uRimLoc = gl.getUniformLocation(prog, "uRim");
+  const uTintLoc = gl.getUniformLocation(prog, "uTint");
+
+  // -------------------------------------------------------------------------
+  // Exact Damped Spring Physics (unit mass m = 1)
+  // -------------------------------------------------------------------------
+  function springStep(t, w = 16, z = 0.6) {
+    if (t <= 0) return 0;
+    const a = Math.sqrt(1 - z * z);
+    const b = w * a * t;
+    return 1 - Math.exp(-z * w * t) * (Math.cos(b) + (z / a) * Math.sin(b));
+  }
+  function pulse(t, a, b, w = 16, z = 0.6) {
+    return springStep(t - a, w, z) - springStep(t - b, w, z);
+  }
+  function smoothstep01(u) {
+    const x = Math.min(1, Math.max(0, u));
+    return 0.5 - 0.5 * Math.cos(Math.PI * x);
+  }
+  function mixColor(c1, c2, t) {
+    const u = Math.min(1, Math.max(0, t));
+    const r = Math.round(c1[0] + (c2[0] - c1[0]) * u);
+    const g = Math.round(c1[1] + (c2[1] - c1[1]) * u);
+    const b = Math.round(c1[2] + (c2[2] - c1[2]) * u);
+    return `rgb(${r},${g},${b})`;
+  }
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, rr);
+  }
+
+  // -------------------------------------------------------------------------
+  // Frame Renderer (t in [0, 6) seconds, 60 fps = 360 frames)
+  // -------------------------------------------------------------------------
+  function draw(t) {
+    // 1. Background checkerboard (strictly 1080x720 alternating #FFFFFF and #EFEFF4)
+    const cells = [
+      [0, 0, "#ffffff"],
+      [1080, 0, "#efeff4"],
+      [0, 720, "#efeff4"],
+      [1080, 720, "#ffffff"],
+      [0, 1440, "#ffffff"],
+      [1080, 1440, "#efeff4"],
+    ];
+    for (const [cx, cy, color] of cells) {
+      bg.fillStyle = color;
+      bg.fillRect(cx, cy, 1080, 720);
+    }
+    fg.clearRect(0, 0, W, H);
+
+    // =========================================================================
+    // Cell (0,0): Switch (32px tall -> 96px @3x, width 58px -> 174px)
+    // =========================================================================
+    const swOn = pulse(t, 0.35, 4.25, 16, 0.6);
+    const swLens = Math.max(0, pulse(t, 0.28, 0.72, 16, 0.6) + pulse(t, 4.18, 4.62, 16, 0.6));
+    const swCx = 540;
+    const swCy = 360;
+    const swW = 58 * S; // 174
+    const swH = 32 * S; // 96
+    const swX = swCx - swW / 2;
+    const swY = swCy - swH / 2;
+
+    bg.save();
+    roundRectPath(bg, swX, swY, swW, swH, swH / 2);
+    bg.fillStyle = mixColor([220, 220, 227], [50, 145, 255], swOn);
+    bg.fill();
+    // Recessed inner shadow
+    bg.clip();
+    bg.strokeStyle = "rgba(18, 30, 56, 0.14)";
+    bg.lineWidth = 5;
+    roundRectPath(bg, swX, swY + 2, swW, swH, swH / 2);
+    bg.stroke();
+    bg.restore();
+
+    const knobR = 14 * S; // 42px radius -> 84px diameter (28px @1x)
+    const knobTravel = swW - 12 - knobR * 2; // 78px travel
+    const knobCx = swX + 6 + knobR + knobTravel * swOn;
+    const knobHalfW = knobR * (1 + 0.25 * swLens);
+    const knobHalfH = knobR * (1 + 0.16 * swLens);
+
+    // =========================================================================
+    // Cell (0,1): Segmented Tabs (40px outer -> 120px, 32px inner -> 96px, gap >= 8px -> 24px)
+    // =========================================================================
+    const tabMove = pulse(t, 0.70, 4.10, 16, 0.6);
+    const tabLens = Math.max(0, pulse(t, 0.62, 1.15, 16, 0.6) + pulse(t, 4.02, 4.55, 16, 0.6));
+    const tabsCx = 1620;
+    const tabsCy = 360;
+    const tabsW = 264 * S; // 792
+    const tabsH = 40 * S; // 120
+    const tabsX = tabsCx - tabsW / 2;
+    const tabsY = tabsCy - tabsH / 2;
+
+    bg.save();
+    roundRectPath(bg, tabsX, tabsY, tabsW, tabsH, tabsH / 2);
+    bg.fillStyle = "#e2e2ea";
+    bg.fill();
+    bg.clip();
+    bg.strokeStyle = "rgba(18, 30, 56, 0.10)";
+    bg.lineWidth = 4;
+    roundRectPath(bg, tabsX, tabsY + 2, tabsW, tabsH, tabsH / 2);
+    bg.stroke();
+    bg.restore();
+
+    // Three segment centers separated by 8px+ gap
+    const pad = 4 * S; // 12px
+    const segGap = 8 * S; // 24px
+    const segW = (tabsW - pad * 2 - segGap * 2) / 3; // 240px (80px @1x)
+    const segH = 32 * S; // 96px (32px @1x)
+    const labels = ["Day", "Week", "Month"];
+    // Draw text in bg during lens travel for authentic refraction, and crisp in fg when settled
+    const textFgBlend = Math.max(0, 1 - tabLens * 1.15);
+    bg.save();
+    bg.font = `500 ${14 * S}px ${FONT}`;
+    bg.fillStyle = "#1d1d1f";
+    bg.textAlign = "center";
+    bg.textBaseline = "middle";
+    for (let i = 0; i < 3; i++) {
+      const lx = tabsX + pad + i * (segW + segGap) + segW / 2;
+      bg.fillText(labels[i], lx, tabsCy + 1.5);
+    }
+    bg.restore();
+
+    if (textFgBlend > 0.01) {
+      fg.save();
+      fg.font = `500 ${14 * S}px ${FONT}`;
+      fg.fillStyle = `rgba(29, 29, 31, ${textFgBlend})`;
+      fg.textAlign = "center";
+      fg.textBaseline = "middle";
+      for (let i = 0; i < 3; i++) {
+        const lx = tabsX + pad + i * (segW + segGap) + segW / 2;
+        fg.fillText(labels[i], lx, tabsCy + 1.5);
+      }
+      fg.restore();
+    }
+
+    const pillStartCx = tabsX + pad + segW / 2;
+    const pillCx = pillStartCx + (segW + segGap) * tabMove;
+    const pillHalfW = (segW / 2) * (1 + 0.09 * tabLens);
+    const pillHalfH = (segH / 2) * (1 + 0.15 * tabLens);
+
+    // =========================================================================
+    // Cell (1,0): Volume Slider (40px row height -> 120px, gap >= 8px -> 36px)
+    // =========================================================================
+    const slProgress = 0.28 + 0.50 * (smoothstep01((t - 1.05) / 1.30) - smoothstep01((t - 3.40) / 1.25));
+    const slLens = Math.max(0, pulse(t, 0.96, 2.38, 16, 0.6) + pulse(t, 3.30, 4.70, 16, 0.6));
+    const slCx = 540;
+    const slCy = 1080;
+    const trackW = 184 * S; // 552
+    const trackH = 8 * S; // 24
+    const trackX = slCx - trackW / 2;
+    const trackY = slCy - trackH / 2;
+
+    // Speaker icons with >= 12px (36px) spacing
+    function drawSpeaker(ctx, cx, cy, withWaves) {
+      ctx.save();
+      ctx.translate(cx - 12 * S, cy - 12 * S);
+      ctx.scale(S, S);
+      ctx.fillStyle = "#1d1d1f";
+      ctx.strokeStyle = "#1d1d1f";
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      if (withWaves) {
+        ctx.moveTo(2, 9); ctx.lineTo(6, 9); ctx.lineTo(12, 4); ctx.lineTo(12, 20); ctx.lineTo(6, 15); ctx.lineTo(2, 15);
+      } else {
+        ctx.moveTo(6, 9); ctx.lineTo(10, 9); ctx.lineTo(16, 4); ctx.lineTo(16, 20); ctx.lineTo(10, 15); ctx.lineTo(6, 15);
+      }
+      ctx.closePath();
+      ctx.fill();
+      if (withWaves) {
+        ctx.beginPath();
+        ctx.moveTo(16, 8); ctx.quadraticCurveTo(19, 12, 16, 16);
+        ctx.moveTo(19, 5); ctx.quadraticCurveTo(25, 12, 19, 19);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    drawSpeaker(bg, trackX - 30 * S, slCy, false);
+    drawSpeaker(bg, trackX + trackW + 30 * S, slCy, true);
+
+    bg.save();
+    roundRectPath(bg, trackX, trackY, trackW, trackH, trackH / 2);
+    bg.fillStyle = "#dcdce4";
+    bg.fill();
+    bg.clip();
+    bg.fillStyle = "#3291ff";
+    bg.fillRect(trackX, trackY, trackW * slProgress, trackH);
+    bg.restore();
+
+    const thumbCx = trackX + trackW * slProgress;
+    const thumbHalfW = (17 * S) * (1 + 0.22 * slLens);
+    const thumbHalfH = (11.5 * S) * (1 + 0.20 * slLens);
+
+    // =========================================================================
+    // Cell (1,1): Continue Button (48px tall -> 144px)
+    // =========================================================================
+    const contDown = Math.max(0, pulse(t, 1.48, 2.08, 16, 0.6));
+    const contScale = 1 - 0.075 * contDown;
+    const contCx = 1620;
+    const contCy = 1080;
+    const contHalfW = (84 * S) * contScale;
+    const contHalfH = (24 * S) * contScale; // 48px @1x
+
+    fg.save();
+    fg.font = `600 ${17 * S * contScale}px ${FONT}`;
+    fg.fillStyle = `rgba(29, 29, 31, ${1 - 0.1 * contDown})`;
+    fg.textAlign = "center";
+    fg.textBaseline = "middle";
+    fg.fillText("Continue", contCx, contCy + 1);
+    fg.restore();
+
+    // =========================================================================
+    // Cell (2,0): Get Started Primary Button (48px tall -> 144px, X w=17 z=0.42, Y w=12 z=0.34)
+    // =========================================================================
+    const hx = pulse(t, 1.92, 3.62, 17, 0.42);
+    const hy = pulse(t, 1.92, 3.62, 12, 0.34);
+    const gsScaleX = 1 + 0.068 * hx;
+    const gsScaleY = 1 + 0.112 * hy;
+    const gsCx = 540;
+    const gsCy = 1800;
+    const gsHalfW = (100 * S) * gsScaleX;
+    const gsHalfH = (24 * S) * gsScaleY; // 48px @1x
+    const gsSheen = -1.2 + 2.4 * smoothstep01((t - 1.92) / 1.7);
+
+    fg.save();
+    const gsFontScale = 1 + 0.055 * (hx * 0.55 + hy * 0.45);
+    fg.font = `600 ${17 * S * gsFontScale}px ${FONT}`;
+    fg.fillStyle = "#ffffff";
+    fg.textBaseline = "middle";
+    const labelText = "Get Started";
+    const textW = fg.measureText(labelText).width;
+    const gap = 9 * S * gsScaleX; // >= 8px
+    const arrowW = 18 * S * gsFontScale;
+    const totalW = textW + gap + arrowW;
+    const startTextX = gsCx - totalW / 2;
+    fg.textAlign = "left";
+    fg.fillText(labelText, startTextX, gsCy + 1);
+
+    // Arrow icon ->
+    fg.strokeStyle = "#ffffff";
+    fg.lineWidth = 2.1 * S * gsFontScale;
+    fg.lineCap = "round";
+    fg.lineJoin = "round";
+    const ax = startTextX + textW + gap;
+    const ay = gsCy;
+    const aw = arrowW;
+    const ah = 6 * S * gsFontScale;
+    fg.beginPath();
+    fg.moveTo(ax, ay);
+    fg.lineTo(ax + aw, ay);
+    fg.moveTo(ax + aw - ah, ay - ah);
+    fg.lineTo(ax + aw, ay);
+    fg.lineTo(ax + aw - ah, ay + ah);
+    fg.stroke();
+    fg.restore();
+
+    // =========================================================================
+    // Cell (2,1): Search Bar (40px tall -> 120px, gap >= 8px -> 27px)
+    // =========================================================================
+    const srFocus = Math.max(0, pulse(t, 2.32, 4.18, 16, 0.6));
+    const srCx = 1620;
+    const srCy = 1800;
+    const srW = (182 + 76 * srFocus) * S;
+    const srH = 40 * S; // 120px (40px @1x)
+    const srX = srCx - srW / 2;
+    const srY = srCy - srH / 2;
+
+    // Crisp blue focus ring in fg around the glass capsule
+    if (srFocus > 0.01) {
+      fg.save();
+      roundRectPath(fg, srX - 1.2 * S, srY - 1.2 * S, srW + 2.4 * S, srH + 2.4 * S, (srH + 2.4 * S) / 2);
+      fg.strokeStyle = `rgba(50, 145, 255, ${0.88 * srFocus})`;
+      fg.lineWidth = 2.4 * S;
+      fg.stroke();
+      fg.restore();
+    }
+
+    // Foreground search icon + Search placeholder
+    fg.save();
+    const iconSize = 18 * S;
+    const iconX = srX + 15 * S;
+    const iconY = srCy;
+    fg.strokeStyle = mixColor([114, 114, 124], [50, 145, 255], srFocus);
+    fg.lineWidth = 2.0 * S;
+    fg.lineCap = "round";
+    fg.beginPath();
+    fg.arc(iconX + iconSize * 0.42, iconY - iconSize * 0.04, iconSize * 0.34, 0, Math.PI * 2);
+    fg.moveTo(iconX + iconSize * 0.68, iconY + iconSize * 0.22);
+    fg.lineTo(iconX + iconSize * 0.94, iconY + iconSize * 0.48);
+    fg.stroke();
+
+    fg.font = `400 ${15 * S}px ${FONT}`;
+    fg.fillStyle = mixColor([114, 114, 124], [29, 29, 31], srFocus * 0.35);
+    fg.textAlign = "left";
+    fg.textBaseline = "middle";
+    fg.fillText("Search", iconX + iconSize + 9 * S, srCy + 1);
+    fg.restore();
+
+    // =========================================================================
+    // Upload Textures & Draw 6 WebGL2 Optical Lenses
+    // =========================================================================
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texBg);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bgCv);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, texFg);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fgCv);
+
+    const rects = new Float32Array([
+      // 0: Switch knob
+      knobCx, swCy, knobHalfW, knobHalfH,
+      // 1: Segmented Tabs lens
+      pillCx, tabsCy, pillHalfW, pillHalfH,
+      // 2: Slider thumb
+      thumbCx, slCy, thumbHalfW, thumbHalfH,
+      // 3: Continue button
+      contCx, contCy, contHalfW, contHalfH,
+      // 4: Get Started primary button
+      gsCx, gsCy, gsHalfW, gsHalfH,
+      // 5: Search capsule
+      srCx, srCy, srW / 2, srH / 2,
+    ]);
+
+    const params = new Float32Array([
+      // (radius, refractPx, frostedOpacity, isTinted)
+      knobHalfH, 14 + 14 * swLens, Math.max(0.14, 0.96 - 0.82 * swLens), 0.0,
+      pillHalfH, 12 + 12 * tabLens, Math.max(0.20, 0.94 - 0.74 * tabLens), 0.0,
+      thumbHalfH, 14 + 14 * slLens, Math.max(0.14, 0.95 - 0.81 * slLens), 0.0,
+      contHalfH, 20 + 10 * contDown, 0.80 - 0.12 * contDown, 0.0,
+      gsHalfH, 20 + 10 * (hx + hy) * 0.5, 0.88, 1.0,
+      srH / 2, 16 + 8 * srFocus, 0.86 - 0.06 * srFocus, 0.0,
+    ]);
+
+    const rims = new Float32Array([
+      // (bevelWidth, shadowBlur, sheenX, pressDepth)
+      26 + 12 * swLens, 24, 0.0, 0.0,
+      26 + 14 * tabLens, 22, 0.0, 0.0,
+      24 + 14 * slLens, 22, 0.0, 0.0,
+      36, 36, 0.0, contDown,
+      36, 40, gsSheen, 0.0,
+      28, 26, 0.0, 0.0,
+    ]);
+
+    const tints = new Float32Array([
+      1, 1, 1, 1,
+      1, 1, 1, 1,
+      1, 1, 1, 1,
+      1, 1, 1, 1,
+      50 / 255, 145 / 255, 255 / 255, 1,
+      1, 1, 1, 1,
+    ]);
+
+    gl.uniform4fv(uRectLoc, rects);
+    gl.uniform4fv(uParamsLoc, params);
+    gl.uniform4fv(uRimLoc, rims);
+    gl.uniform4fv(uTintLoc, tints);
+
+    gl.viewport(0, 0, W, H);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  window.draw = draw;
+  draw(0);
+
+  if (!isExport && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    let start = null;
+    function loop(now) {
+      if (start === null) start = now;
+      draw(((now - start) % 6000) / 1000);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  }
+})();
 </script>
+</body>
+</html>

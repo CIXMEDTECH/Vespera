@@ -6,14 +6,10 @@ import { useMe, useNow, useSite, useTheme } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { live as liveStore, useConnection } from "../lib/live";
 import { IconButton, cx } from "./ui";
+import { Logo } from "./Logo";
 import { SkinLayer } from "./SiteBackground";
 
-export function Logo({ className }: { className?: string }) {
-  const site = useSite();
-  const v = site.data?.logo_version ?? 0;
-  if (v > 0) return <img src={`/logo?v=${v}`} alt="" className={cx("size-7 rounded-lg object-contain", className)} />;
-  return <img src="/favicon.svg" alt="" className={cx("size-8", className)} />;
-}
+export { Logo };
 
 /** Small attribution / version footer for public pages. */
 export function SiteFooter() {
@@ -115,7 +111,7 @@ function ConnectingBar() {
     <AnimatePresence>
       {show && (
         <motion.div
-          className="absolute inset-x-0 -bottom-px h-0.5 overflow-hidden"
+          className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.4 } }}
@@ -139,8 +135,8 @@ export const TopBar = memo(function TopBar() {
     <>
       <SkinLayer />
       <header className="topbar sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
-        <ConnectingBar />
-        <div className="mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="topbar-inner relative mx-auto flex h-14 max-w-[88rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <ConnectingBar />
           <Link to="/" aria-label={site.data?.site_name ?? "Vespera"} className="flex min-w-0 items-center gap-2.5">
             <Logo />
             <span className="topbar-title truncate text-[15px] font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</span>
@@ -152,7 +148,7 @@ export const TopBar = memo(function TopBar() {
               // A full page load: only pages under the admin path are told where it is.
               <a
                 href={me.data.admin_path}
-                className="topbar-btn ml-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-xs font-medium hover:bg-panel-2"
+                className="topbar-btn inline-flex h-8 items-center gap-2 rounded-md border border-line bg-panel px-3 text-xs font-medium hover:bg-panel-2"
               >
                 <LayoutDashboard className="size-3.5" />
                 {t("Admin")}
@@ -160,7 +156,7 @@ export const TopBar = memo(function TopBar() {
             ) : (
               <Link
                 to="/login"
-                className="topbar-btn ml-1 inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
+                className="topbar-btn inline-flex h-8 items-center gap-2 rounded-md px-3 text-xs font-medium text-muted hover:bg-panel-2 hover:text-fg"
               >
                 <LogIn className="size-3.5" />
                 {t("Login")}

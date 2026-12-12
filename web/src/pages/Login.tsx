@@ -53,7 +53,7 @@ export default function Login() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <div className="flex justify-end gap-1 p-3">
+      <div className="flex justify-end gap-2 p-3">
         <ThemeLangButtons />
       </div>
       <div className="flex flex-1 items-center justify-center px-4 pb-24">
@@ -63,7 +63,7 @@ export default function Login() {
             <h1 className="mt-4 text-2xl font-semibold tracking-tight">{site.data?.site_name ?? "Vespera"}</h1>
             <p className="mt-1 text-sm text-muted">{t("Sign in to manage your servers")}</p>
           </div>
-          <div className="ui-card space-y-4 rounded-xl border border-line bg-panel p-6">
+          <div className="ui-card login-glass space-y-4 rounded-xl border border-line bg-panel p-6 sm:p-7">
             {!needTotp ? (
               <>
                 <Field label={t("Username")}>
@@ -87,15 +87,17 @@ export default function Login() {
               </Field>
             )}
             {error && <p className="text-xs text-bad">{error}</p>}
-            <Button size="lg" variant="primary" className="w-full" loading={busy} type="submit">
-              {t("Sign in")}
-            </Button>
-            {!needTotp && passkeySupported() && (
-              <Button type="button" className="w-full" disabled={busy} onClick={passkey}>
-                <KeyRound className="size-4" />
-                {t("Sign in with a passkey")}
+            <div className="space-y-2.5 pt-0.5">
+              <Button size="lg" variant="primary" className="w-full" loading={busy} type="submit">
+                {t("Sign in")}
               </Button>
-            )}
+              {!needTotp && passkeySupported() && (
+                <Button size="lg" type="button" className="w-full" disabled={busy} onClick={passkey}>
+                  <KeyRound className="size-4" />
+                  {t("Sign in with a passkey")}
+                </Button>
+              )}
+            </div>
           </div>
         </form>
       </div>

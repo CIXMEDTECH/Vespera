@@ -78,7 +78,10 @@ export default function NodeDetail() {
     <div className="min-h-screen">
       <TopBar />
       <PageIn className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
-        <Link to="/" className="back-link inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
+        <Link
+          to="/"
+          className="back-link ui-btn ui-btn-secondary inline-flex h-8 items-center gap-2 rounded-full border border-line bg-panel px-3 text-xs font-medium text-muted hover:text-fg"
+        >
           <ArrowLeft className="size-3.5" />
           {t("Back")}
         </Link>

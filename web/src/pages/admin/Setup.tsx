@@ -83,14 +83,14 @@ export default function Setup({ info }: { info: SetupInfo }) {
       <header className="flex h-14 items-center gap-2.5 px-4 sm:px-6">
         <Logo />
         <span className="text-sm font-semibold">Vespera</span>
-        <div className="ml-auto flex">
+        <div className="ml-auto flex gap-2">
           <ThemeLangButtons />
         </div>
       </header>
       <main className="flex flex-1 items-start justify-center px-4 pt-4 pb-16 sm:items-center sm:pt-0">
         <div className="w-full max-w-2xl">
           <Stepper step={step} />
-          <motion.div layout className="relative mt-6 overflow-hidden rounded-2xl border border-line bg-panel shadow-sm">
+          <motion.div layout className="setup-glass relative mt-6 overflow-hidden rounded-2xl border border-line bg-panel shadow-sm">
             <AnimatePresence mode="popLayout" initial={false} custom={dir}>
               <motion.div
                 key={finished ? "finished" : step}
@@ -190,7 +190,7 @@ export default function Setup({ info }: { info: SetupInfo }) {
               </motion.div>
             </AnimatePresence>
             {!finished && (
-              <div className="flex items-center gap-2 border-t border-line bg-panel-2/60 px-6 py-3.5 sm:px-8">
+              <div className="flex items-center gap-2.5 border-t border-line bg-panel-2/60 px-6 py-3.5 sm:px-8">
                 {step > 0 && (
                   <Button variant="ghost" onClick={() => go(step - 1)}>
                     <ArrowLeft className="size-4" />

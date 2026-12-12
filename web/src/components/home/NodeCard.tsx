@@ -244,14 +244,14 @@ export const NodeCard = memo(function NodeCard({
             </div>
           )}
         </div>
-        <div className="relative z-10 flex shrink-0 items-center gap-1">
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
           {onChart && (
             <button
               type="button"
               onClick={() => onChart(node)}
               title={t(CARD_CHART_LABELS[chart])}
               aria-label={t(CARD_CHART_LABELS[chart])}
-              className="inline-flex size-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-panel-2 hover:text-fg"
+              className="ui-icon-btn inline-flex size-8 items-center justify-center rounded-full text-faint transition-colors hover:bg-panel-2 hover:text-fg"
             >
               <TrendingUp className="size-4" />
             </button>

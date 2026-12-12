@@ -1,15 +1,71 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg-top { stop-color: #82c6ff; }
+    .bg-mid { stop-color: #3291ff; }
+    .bg-bot { stop-color: #1649b8; }
+    .rim { stroke: rgba(255,255,255,0.5); }
+    .dome { stop-color: rgba(255,255,255,0.32); }
+    .hz { stroke: rgba(255,255,255,0.62); }
+    .hz-glow { stop-color: #8fd2ff; }
+    .wl-top { stop-color: rgba(255,255,255,0.95); }
+    .wl-bot { stop-color: rgba(190,232,255,0.72); }
+    .wr-top { stop-color: #ffffff; }
+    .wr-bot { stop-color: rgba(235,246,255,0.9); }
+    .w-edge { stroke: rgba(255,255,255,0.72); }
+    .star { fill: #ffffff; }
+    .star-glow { stop-color: rgba(255,255,255,0.65); }
+    @media (prefers-color-scheme: dark) {
+      .bg-top { stop-color: #1f2d47; }
+      .bg-mid { stop-color: #101726; }
+      .bg-bot { stop-color: #070a11; }
+      .rim { stroke: rgba(94,174,255,0.48); }
+      .dome { stop-color: rgba(100,175,255,0.16); }
+      .hz { stroke: #7cc0ff; }
+      .hz-glow { stop-color: #3291ff; }
+      .wl-top { stop-color: #a6d5ff; }
+      .wl-bot { stop-color: #2c68b8; }
+      .wr-top { stop-color: #e6f3ff; }
+      .wr-bot { stop-color: #3c86e8; }
+      .w-edge { stroke: rgba(125,194,255,0.65); }
+      .star { fill: #eff7ff; }
+      .star-glow { stop-color: #3291ff; }
+    }
+  </style>
   <defs>
-    <linearGradient id="sky" x2=".35" y2="1">
-      <stop stop-color="#65dfff"/><stop offset=".51" stop-color="#3291ff"/><stop offset="1" stop-color="#1746cd"/>
+    <linearGradient id="bg" x1=".15" y1="0" x2=".85" y2="1">
+      <stop offset="0" class="bg-top"/>
+      <stop offset=".48" class="bg-mid"/>
+      <stop offset="1" class="bg-bot"/>
     </linearGradient>
-    <linearGradient id="fold" x2="1" y2=".8">
-      <stop stop-color="white"/><stop offset="1" stop-color="#85dbff"/>
+    <linearGradient id="dome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" class="dome"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="hz-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" class="hz-glow" stop-opacity=".42"/>
+      <stop offset="1" class="hz-glow" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="star-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" class="star-glow" stop-opacity=".68"/>
+      <stop offset=".55" class="star-glow" stop-opacity=".18"/>
+      <stop offset="1" class="star-glow" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wl" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" class="wl-top"/>
+      <stop offset="1" class="wl-bot"/>
+    </linearGradient>
+    <linearGradient id="wr" x1=".8" y1="0" x2=".2" y2="1">
+      <stop offset="0" class="wr-top"/>
+      <stop offset="1" class="wr-bot"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="17" fill="url(#sky)"/>
-  <rect x="1" y="1" width="62" height="62" rx="16" fill="none" stroke="white" stroke-opacity=".3"/>
-  <path d="M9 17h8q5 0 8 6l12 23-2 3q-4 6-8 0Z" fill="url(#fold)"/>
-  <path d="M27 49 41 20q2-5 8-5h7L37 49q-5 8-10 0Z" fill="white"/>
-  <path d="m32 9 1.9 5.2L39 16l-5.1 1.8L32 23l-1.9-5.2L25 16l5.1-1.8Z" fill="white"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <path d="M2 18C2 9.16 9.16 2 18 2h28c8.84 0 16 7.16 16 16v7Q32 34 2 25Z" fill="url(#dome)"/>
+  <ellipse cx="32" cy="48.5" rx="22" ry="7" fill="url(#hz-glow)"/>
+  <path d="M10.5 47.5Q32 40 53.5 47.5" fill="none" class="hz" stroke-width="1.8" stroke-linecap="round" opacity=".78"/>
+  <path d="M14.5 18.5h6.1q1.8 0 2.6 1.7l10.6 24.4q.6 1.4-.7 2.5-1.1.9-2.3.1-1.3-.8-2.1-2.4L13.6 21.2q-1-2.7.9-2.7Z" fill="url(#wl)" class="w-edge" stroke-width=".6"/>
+  <path d="M49.5 18.5h-6.1q-1.8 0-2.6 1.7L30.2 44.6q-.6 1.4.7 2.5 1.1.9 2.3.1 1.3-.8 2.1-2.4l15.1-23.6q1-2.7-.9-2.7Z" fill="url(#wr)" class="w-edge" stroke-width=".6"/>
+  <circle cx="32" cy="16.5" r="12" fill="url(#star-glow)"/>
+  <path d="M32 7.5c.7 6 2.5 8.3 8.5 9-6 .7-7.8 3-8.5 9-.7-6-2.5-8.3-8.5-9 6-.7 7.8-3 8.5-9Z" class="star"/>
+  <rect x="2.6" y="2.6" width="58.8" height="58.8" rx="15.4" fill="none" class="rim" stroke-width="1.2"/>
 </svg>

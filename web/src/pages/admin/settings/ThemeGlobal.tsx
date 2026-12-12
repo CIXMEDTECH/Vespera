@@ -6,7 +6,7 @@ import { useSite } from "../../../lib/hooks";
 import { useI18n } from "../../../lib/i18n";
 import { Logo } from "../../../components/TopBar";
 import { ACCENT_PRESETS, BG_PRESETS, DEFAULT_ACCENT, applyThemeColors, bgFits } from "../../../lib/themeColors";
-import { Button, ColorSwatches, Field, Input, Select, Textarea, errorText, useToast } from "../../../components/ui";
+import { Button, ColorSwatches, Field, Input, Select, Slider, Textarea, errorText, useToast } from "../../../components/ui";
 import { Section, SettingsForm } from "./SettingsForm";
 
 /** Global theme settings: branding, colors, fonts, background and custom code shared by every theme. */
@@ -110,10 +110,26 @@ export default function ThemeGlobal() {
               <Input value={d.bg_dark} placeholder="https://…" onChange={(e) => set("bg_dark", e.target.value)} />
             </Field>
             <Field label={t("Blur (px)")}>
-              <Input type="number" min={0} max={40} value={d.bg_blur} onChange={(e) => set("bg_blur", Number(e.target.value))} />
+              <Slider
+                min={0}
+                max={40}
+                step={1}
+                value={d.bg_blur}
+                label={t("Blur (px)")}
+                onChange={(v) => set("bg_blur", v)}
+                right={<span className="num w-11 text-right font-mono text-xs text-muted">{d.bg_blur} px</span>}
+              />
             </Field>
             <Field label={t("Dimming (%)")}>
-              <Input type="number" min={0} max={90} value={d.bg_overlay} onChange={(e) => set("bg_overlay", Number(e.target.value))} />
+              <Slider
+                min={0}
+                max={90}
+                step={1}
+                value={d.bg_overlay}
+                label={t("Dimming (%)")}
+                onChange={(v) => set("bg_overlay", v)}
+                right={<span className="num w-11 text-right font-mono text-xs text-muted">{d.bg_overlay}%</span>}
+              />
             </Field>
           </Section>
 

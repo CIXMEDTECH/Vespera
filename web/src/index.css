@@ -50,6 +50,21 @@
   --info: #3b6fe0;
   --chart-grid: rgba(20, 23, 28, 0.06);
   --chart-axis: #8a909c;
+  /* Brand Logo (light mode: luminous accent glass prism with white V wings & evening star) */
+  --logo-bg-top: color-mix(in oklab, var(--accent) 52%, #ffffff);
+  --logo-bg-mid: var(--accent);
+  --logo-bg-bot: color-mix(in oklab, var(--accent) 68%, #071226);
+  --logo-rim: rgb(255 255 255 / 0.5);
+  --logo-dome: rgb(255 255 255 / 0.3);
+  --logo-horizon: rgb(255 255 255 / 0.62);
+  --logo-horizon-glow: color-mix(in oklab, var(--accent) 30%, #ffffff);
+  --logo-wing-l-top: rgb(255 255 255 / 0.94);
+  --logo-wing-l-bot: color-mix(in oklab, var(--accent) 22%, rgb(255 255 255 / 0.72));
+  --logo-wing-r-top: #ffffff;
+  --logo-wing-r-bot: color-mix(in oklab, var(--accent) 8%, rgb(255 255 255 / 0.9));
+  --logo-wing-edge: rgb(255 255 255 / 0.72);
+  --logo-star: #ffffff;
+  --logo-star-glow: rgb(255 255 255 / 0.6);
   color-scheme: light;
 }
 
@@ -69,7 +84,29 @@
   --info: #6b95f5;
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: #6f7684;
+  /* Brand Logo (dark mode: obsidian night-sky glass illuminated by accent star & V wings) */
+  --logo-bg-top: color-mix(in oklab, var(--accent) 24%, #1a2132);
+  --logo-bg-mid: color-mix(in oklab, var(--accent) 13%, #0e131e);
+  --logo-bg-bot: color-mix(in oklab, var(--accent) 7%, #06080d);
+  --logo-rim: color-mix(in oklab, var(--accent) 52%, rgb(255 255 255 / 0.18));
+  --logo-dome: color-mix(in oklab, var(--accent) 16%, rgb(255 255 255 / 0.08));
+  --logo-horizon: color-mix(in oklab, var(--accent) 82%, #ffffff);
+  --logo-horizon-glow: var(--accent);
+  --logo-wing-l-top: color-mix(in oklab, var(--accent) 56%, #ffffff);
+  --logo-wing-l-bot: color-mix(in oklab, var(--accent) 78%, #152036);
+  --logo-wing-r-top: color-mix(in oklab, var(--accent) 28%, #ffffff);
+  --logo-wing-r-bot: color-mix(in oklab, var(--accent) 68%, #223250);
+  --logo-wing-edge: color-mix(in oklab, var(--accent) 65%, rgb(255 255 255 / 0.45));
+  --logo-star: color-mix(in oklab, var(--accent) 18%, #ffffff);
+  --logo-star-glow: var(--accent);
   color-scheme: dark;
+}
+
+.vespera-logo-glyph {
+  filter: drop-shadow(0 1px 1.5px rgb(7 18 38 / 0.22));
+}
+.dark .vespera-logo-glyph {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent));
 }
 
 html,

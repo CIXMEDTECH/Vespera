@@ -1,7 +1,7 @@
 import { VisitorBadge } from "../components/VisitorBadge";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { LayoutGrid, List, Megaphone, Search, Server } from "lucide-react";
+import { LayoutGrid, List, Megaphone, Server } from "lucide-react";
 import type { PublicNode } from "../lib/api";
 import { useNow, usePublicNodes, useSite } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
@@ -12,7 +12,7 @@ import { Clock, SummaryGrid, SummaryPicker, useHomeCards } from "../components/h
 import { NodeCard, nodeTraffic } from "../components/home/NodeCard";
 import { NodeTable } from "../components/home/NodeTable";
 
-import { Card, Empty, Input, Select, Skeleton, Tabs } from "../components/ui";
+import { Card, Empty, SearchInput, Select, Skeleton, Tabs } from "../components/ui";
 
 const NodeChartDialog = lazy(() => import("../components/home/NodeChartDialog").then(m => ({ default: m.NodeChartDialog })));
 const NodeGlobe = lazy(() => import("../components/home/NodeGlobe"));
@@ -109,7 +109,7 @@ export default function Home() {
             <h1 className="page-title truncate text-xl font-semibold tracking-tight sm:text-2xl">{skin ? site.data?.site_name ?? "Vespera" : t("Overview")}</h1>
             {description && <p className="page-desc mt-1 max-w-2xl text-sm text-muted">{description}</p>}
           </div>
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2.5">
             {cards.includes("time") && <Clock />}
             <SummaryPicker cards={cards} onToggle={toggleCard} />
           </div>
@@ -139,26 +139,30 @@ export default function Home() {
           </div>
         )}
 
-        <div className="node-tools mt-5 flex flex-wrap items-center gap-2">
+        <div className="node-tools mt-5 flex flex-wrap items-center gap-2.5">
           <Tabs
             value={group}
             onChange={setGroup}
             items={[{ value: "__all", label: `${t("All")} ${list.length}` }, ...groups.map((g) => ({ value: g, label: g }))]}
             className="max-w-full overflow-x-auto"
           />
-          <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
-            <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <Input type="search" aria-label={t("Search nodes")} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search nodes")} className="h-8 pl-8 text-xs" />
-            </div>
-            <div className="w-28 shrink-0">
+          <div className="ml-auto flex w-full items-center gap-2.5 sm:w-auto">
+            <SearchInput
+              aria-label={t("Search nodes")}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onClear={() => setQ("")}
+              placeholder={t("Search nodes")}
+              className="min-w-0 flex-1 sm:w-56 sm:flex-none"
+            />
+            <div className="w-32 shrink-0">
               <Select
                 value={sort}
                 onChange={(e) => {
                   setSort(e.target.value as Sort);
                   writePref("vespera-sort", e.target.value);
                 }}
-                className="h-8 text-xs"
+                className="h-10 text-xs"
                 aria-label={t("Sort")}
               >
                 <option value="default">{t("Default order")}</option>

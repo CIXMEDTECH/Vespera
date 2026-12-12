@@ -90,7 +90,7 @@ export default function StatusPage() {
   return (
     <div className="flex min-h-screen flex-col">
       <SkinLayer />
-      <div className="flex justify-end gap-1 p-3">
+      <div className="flex justify-end gap-2 p-3">
         <ThemeLangButtons />
       </div>
       {!d ? (
