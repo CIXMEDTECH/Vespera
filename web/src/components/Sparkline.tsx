@@ -4,9 +4,12 @@ import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from "react
  * Inline trend line.
  *
  * - Monotone cubic curve (smooth, never overshoots the data), drawn in real pixels.
- * - When a new sample arrives, the line glides left over one sample interval instead of jumping.
+ * - Scrolls continuously: a playhead trails the newest sample and moves at the measured
+ *   sample rate. A late or early sample only changes its speed a little, so the line
+ *   never stops and restarts.
+ * - Point spacing comes from `capacity`, so a buffer that is still filling grows in from
+ *   the right instead of squeezing the whole line on every sample.
  * - The vertical scale eases toward its new range with a critically damped spring.
- * - Soft gradient fill, faded left edge, and a head dot marking the latest value.
  * - Honours prefers-reduced-motion and stops animating off-screen.
  * Per-frame work writes straight to the DOM, so React does not re-render every frame.
  */
@@ -17,6 +20,12 @@ const PAD_R = 3.5; // room for the head dot
 const TOP = 4; // peaks stop short of the top edge
 const BOTTOM = 1.5;
 const SPRING = 11; // scale spring stiffness (rad/s), critically damped
+/** Samples the playhead trails the newest one by; leaves room for a late sample. */
+const LAG = 1.5;
+/** How strongly the playhead is pulled back to where it should be (1/s). */
+const GAIN = 3;
+/** Time constant (s) of the speed filter; speed changes are spread over about this long. */
+const EASE = 0.18;
 
 const reducedQuery = typeof window !== "undefined" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
@@ -81,17 +90,17 @@ function curveY(p: Pt[], m: number[], x: number): number {
 type State = {
   w: number;
   h: number;
+  cap: number;
   values: number[];
-  max: number; // displayed max (spring)
-  vel: number;
-  target: number;
-  offset: number; // px the line is shifted right; decays to 0
-  from: number;
-  start: number;
-  dur: number;
-  lastAt: number;
-  lastLen: number;
   lastRef: number[] | null;
+  seq: number; // samples seen so far; the newest one has index seq - 1
+  pos: number; // sample index drawn at the right edge (fractional)
+  vel: number; // playhead speed, samples per second
+  iv: number; // estimated seconds between samples
+  lastAt: number; // arrival of the newest sample (ms)
+  max: number; // displayed max (spring)
+  mvel: number;
+  target: number;
   last: number;
   visible: boolean;
   running: boolean;
@@ -106,55 +115,80 @@ type State = {
 };
 
 function draw(s: State) {
-  const { values: v, w, h } = s;
+  const v = s.values;
+  const n = v.length;
   const line = s.el.line.current;
-  if (!w || v.length < 2 || !line) return;
-  const plotW = w - PAD_R;
+  if (!s.w || n < 2 || !line) return;
+  const plotW = s.w - PAD_R;
   s.el.clip.current?.setAttribute("width", String(r2(plotW)));
-  const step = plotW / (v.length - 1);
+  const step = plotW / Math.max(s.cap - 1 - LAG, 1);
   const m = s.max || s.target;
-  const y = (val: number) => h - BOTTOM - (Math.min(Math.max(val, 0), m) / m) * (h - TOP - BOTTOM);
-  const pts = v.map((val, i) => ({ x: i * step + s.offset, y: y(val) }));
+  const span = s.h - TOP - BOTTOM;
+  const first = s.seq - n;
+  const pts: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const val = Math.min(Math.max(v[i], 0), m);
+    pts.push({ x: plotW - (s.pos - first - i) * step, y: s.h - BOTTOM - (val / m) * span });
+  }
   const tan = tangents(pts);
   const d = curvePath(pts, tan);
   line.setAttribute("d", d);
-  s.el.fill.current?.setAttribute("d", `${d}L${r2(pts[pts.length - 1].x)},${h}L${r2(pts[0].x)},${h}Z`);
-  const hy = String(r2(curveY(pts, tan, plotW)));
+  s.el.fill.current?.setAttribute("d", `${d}L${r2(pts[n - 1].x)},${s.h}L${r2(pts[0].x)},${s.h}Z`);
   const hx = String(r2(plotW));
+  const hy = String(r2(curveY(pts, tan, plotW)));
   for (const c of [s.el.dot.current, s.el.halo.current]) {
     c?.setAttribute("cx", hx);
     c?.setAttribute("cy", hy);
   }
 }
 
+/**
+ * Where the playhead should be now, and how fast that point moves (samples/s).
+ * It ramps one sample per interval after each arrival, then waits if the next one is late,
+ * so on-time samples give a perfectly even scroll.
+ */
+function goal(s: State, now: number): [number, number] {
+  const t = (now - s.lastAt) / 1000 / s.iv;
+  const base = s.seq - 1 - LAG;
+  return t < 1 ? [base + Math.max(t, 0), 1 / s.iv] : [base + 1, 0];
+}
+
 function advance(s: State, now: number): boolean {
   const dt = Math.min((now - (s.last || now)) / 1000, 0.05);
   s.last = now;
-  const snap = !!reducedQuery?.matches || !s.visible;
+  const reduced = !!reducedQuery?.matches;
   let active = false;
-  // horizontal glide
-  if (s.offset !== 0) {
-    if (snap) s.offset = 0;
-    else {
-      const t = Math.min((now - s.start) / s.dur, 1);
-      s.offset = s.from * (1 - t);
-      if (t < 1) active = true;
-      else s.offset = 0;
+  // horizontal scroll
+  if (reduced) {
+    s.pos = s.seq - 1; // newest sample at the edge, no scrolling
+    s.vel = 0;
+  } else {
+    const [g, ff] = goal(s, now);
+    const err = g - s.pos;
+    if (!s.visible || Math.abs(err) > 4) {
+      // Off-screen, or far behind after a stall: jump to where it should be.
+      s.pos = g;
+      s.vel = ff;
+    } else {
+      const want = Math.max(ff + GAIN * err, 0);
+      s.vel += (want - s.vel) * (1 - Math.exp(-dt / EASE));
+      s.pos = Math.min(s.pos + s.vel * dt, s.seq - 1);
     }
+    active = s.visible && (ff > 0 || Math.abs(g - s.pos) > 1e-3 || s.vel > 1e-3);
   }
   // vertical scale spring
   const diff = s.max - s.target;
   const eps = s.target * 1e-3;
-  if (snap || s.max === 0) {
+  if (reduced || !s.visible || s.max === 0) {
     s.max = s.target;
-    s.vel = 0;
-  } else if (Math.abs(diff) > eps || Math.abs(s.vel) > eps) {
-    s.vel += (-2 * SPRING * s.vel - SPRING * SPRING * diff) * dt;
-    s.max += s.vel * dt;
+    s.mvel = 0;
+  } else if (Math.abs(diff) > eps || Math.abs(s.mvel) > eps) {
+    s.mvel += (-2 * SPRING * s.mvel - SPRING * SPRING * diff) * dt;
+    s.max += s.mvel * dt;
     active = true;
   } else {
     s.max = s.target;
-    s.vel = 0;
+    s.mvel = 0;
   }
   draw(s);
   if (!active) {
@@ -175,11 +209,14 @@ export function Sparkline({
   color = "var(--accent)",
   height = 28,
   max,
+  capacity = 60,
 }: {
   values: number[];
   color?: string;
   height?: number;
   max?: number;
+  /** Samples the full width holds: the length of a full history buffer. */
+  capacity?: number;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const wrap = useRef<HTMLDivElement>(null);
@@ -194,17 +231,17 @@ export function Sparkline({
     const s: State = {
       w: 0,
       h: height,
+      cap: capacity,
       values,
-      max: 0,
-      vel: 0,
-      target: 1,
-      offset: 0,
-      from: 0,
-      start: 0,
-      dur: 1000,
-      lastAt: 0,
-      lastLen: values.length,
       lastRef: null,
+      seq: 0,
+      pos: 0,
+      vel: 0,
+      iv: 1,
+      lastAt: 0,
+      max: 0,
+      mvel: 0,
+      target: 1,
       last: 0,
       visible: true,
       running: false,
@@ -218,28 +255,39 @@ export function Sparkline({
   // Headroom above the peak so a flat line doesn't hug the top.
   const targetMax = Math.max(max ?? Math.max(...values, 0) * 1.15, 1e-9);
 
-  // New samples: start the glide and ease the scale.
+  // New samples: count them, learn the sample rate, keep the playhead going.
   useLayoutEffect(() => {
     const now = performance.now();
-    const changed = values !== st.lastRef;
-    // A full buffer that got a new sample: everything moved one step left.
-    if (changed && st.lastRef && values.length === st.lastLen && values.length >= 2 && st.w > 0) {
-      const step = (st.w - PAD_R) / (values.length - 1);
-      const interval = st.lastAt ? now - st.lastAt : 1000;
-      st.from = Math.min(st.offset + step, step * 2); // don't pile up after a stall
-      st.offset = st.from;
-      st.start = now;
-      st.dur = Math.min(Math.max(interval, 300), 1600);
+    const prev = st.lastRef;
+    if (values !== prev) {
+      const n = values.length;
+      // Exactly one sample appended (the buffer grew by one, or dropped its oldest).
+      const oneMore =
+        !!prev && prev.length > 0 && n >= 2 && (n === prev.length || n === prev.length + 1) && values[n - 2] === prev[prev.length - 1];
+      if (oneMore) {
+        st.seq += 1;
+        if (st.lastAt) {
+          // An outage only nudges the estimate.
+          const gap = Math.min(Math.max((now - st.lastAt) / 1000, 0.1), st.iv * 3);
+          st.iv += (gap - st.iv) * 0.25;
+        }
+        st.lastAt = now;
+      } else {
+        // First data, a reset, or a different series: start over at the resting position.
+        st.seq = n;
+        st.lastAt = now;
+        st.pos = n - 1 - LAG;
+        st.vel = 1 / st.iv;
+      }
+      st.values = values;
+      st.lastRef = values;
     }
-    if (changed) st.lastAt = now;
-    st.values = values;
-    st.lastRef = values;
-    st.lastLen = values.length;
+    st.cap = Math.max(capacity, 3);
     st.target = targetMax;
     st.h = height;
     draw(st);
     kick(st);
-  }, [st, values, targetMax, height]);
+  }, [st, values, targetMax, height, capacity]);
 
   // Width and visibility.
   useEffect(() => {
@@ -252,10 +300,7 @@ export function Sparkline({
     ro.observe(el);
     const io = new IntersectionObserver(([e]) => {
       st.visible = e.isIntersecting;
-      if (st.visible) {
-        draw(st);
-        kick(st);
-      }
+      if (st.visible) kick(st);
     });
     io.observe(el);
     return () => {
@@ -272,12 +317,13 @@ export function Sparkline({
         <svg width="100%" height={height} className="block overflow-hidden" aria-hidden>
           <defs>
             <linearGradient id={`sf-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" style={{ stopColor: color, stopOpacity: 0.22 }} />
+              <stop offset="0%" style={{ stopColor: color, stopOpacity: 0.26 }} />
+              <stop offset="60%" style={{ stopColor: color, stopOpacity: 0.08 }} />
               <stop offset="100%" style={{ stopColor: color, stopOpacity: 0 }} />
             </linearGradient>
             <linearGradient id={`sm-${uid}`} x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="#fff" stopOpacity={0} />
-              <stop offset="12%" stopColor="#fff" stopOpacity={1} />
+              <stop offset="14%" stopColor="#fff" stopOpacity={1} />
               <stop offset="100%" stopColor="#fff" stopOpacity={1} />
             </linearGradient>
             <mask id={`mk-${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height={height}>
@@ -291,7 +337,7 @@ export function Sparkline({
             <path ref={fill} fill={`url(#sf-${uid})`} stroke="none" />
             <path ref={line} fill="none" style={{ stroke: color }} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
           </g>
-          <circle ref={halo} r={3.5} style={{ fill: color }} opacity={0.18} />
+          <circle ref={halo} r={3.5} style={{ fill: color }} opacity={0.2} />
           <circle ref={dot} r={1.75} style={{ fill: color }} />
         </svg>
       )}

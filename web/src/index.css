@@ -48,6 +48,13 @@
   --warn: #d48a0b;
   --bad: #dc3d43;
   --info: #3b6fe0;
+  /* Trend lines on node cards: one hue per metric. CPU follows the accent. */
+  --spark-cpu: var(--accent);
+  --spark-mem: #7c5cf0;
+  --spark-disk: #b7790a;
+  --spark-load: #0f9b8e;
+  --spark-rx: #0f9b8e;
+  --spark-tx: #7c5cf0;
   --chart-grid: rgba(20, 23, 28, 0.06);
   --chart-axis: #8a909c;
   /* Brand Logo (light mode: luminous accent glass prism with white V wings & evening star) */
@@ -82,6 +89,11 @@
   --warn: #f0a92e;
   --bad: #f0575d;
   --info: #6b95f5;
+  --spark-mem: #a48bff;
+  --spark-disk: #f2b33d;
+  --spark-load: #34d3bf;
+  --spark-rx: #34d3bf;
+  --spark-tx: #a48bff;
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: #6f7684;
   /* Brand Logo (dark mode: obsidian night-sky glass illuminated by accent star & V wings) */

@@ -59,9 +59,9 @@ function Trend({ history, kind }: { history?: History; kind: CardSpark }) {
         {label}
         <div className="relative -mx-1">
           <div className="absolute inset-0">
-            <Sparkline values={h.tx} color="var(--info)" height={24} max={max} />
+            <Sparkline values={h.tx} color="var(--spark-tx)" height={24} max={max} />
           </div>
-          <Sparkline values={h.rx} color="var(--ok)" height={24} max={max} />
+          <Sparkline values={h.rx} color="var(--spark-rx)" height={24} max={max} />
         </div>
       </>
     );
@@ -71,7 +71,7 @@ function Trend({ history, kind }: { history?: History; kind: CardSpark }) {
     <>
       {label}
       <div className="-mx-1">
-        <Sparkline values={values} color="var(--accent)" height={24} max={kind === "load" ? undefined : 100} />
+        <Sparkline values={values} color={`var(--spark-${kind})`} height={24} max={kind === "load" ? undefined : 100} />
       </div>
     </>
   );
