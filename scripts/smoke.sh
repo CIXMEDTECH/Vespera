@@ -170,6 +170,18 @@ curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' || fail "accent not on the pub
 curl -sf -b "$COOKIES" -X PUT -H 'content-type: application/json' -d '{"color":""}' "$BASE/api/admin/accent" >/dev/null || fail "accent reset"
 curl -sf "$BASE/" | grep -q -- '--accent:#3e63dd' && fail "accent not reset"
 
+# On-demand node reports stay private, including on a public panel.
+REPORT="/api/admin/nodes/$UUID/report"
+[ "$(code "$BASE$REPORT")" = 401 ] || fail "node report open to guests"
+[ "$(code -b "$COOKIES" "$BASE$REPORT?range=1y")" = 400 ] || fail "invalid report range accepted"
+[ "$(code -b "$COOKIES" "$BASE/api/admin/nodes/missing/report")" = 404 ] || fail "unknown report node"
+for pair in 24h:1 7d:7 30d:30; do
+  BODY=$(curl -sf -b "$COOKIES" "$BASE$REPORT?range=${pair%:*}") || fail "node report: $pair"
+  [ "$(echo "$BODY" | json "d['to'] - d['from']")" = "$((${pair#*:} * 86400))" ] || fail "report window: $pair"
+  [ "$(echo "$BODY" | json "d['node']['name'], d['node']['current'] is not None, d['ssh']['logins'] > 0, d['probes'][0]['name']")" = 'smoke True True t' ] || fail "report snapshot: $pair"
+  if echo "$BODY" | grep -Eq '"(token|ipv4|ipv6|username|ip|key_fp|target|body|remark)":|127\.0\.0\.1'; then fail "private fields in report"; fi
+done
+
 # One-off latency test: the simulated agent does not announce it.
 result() { grep '"type":"result"' | head -1 | sed 's/^data: *//'; }
 T=$(post /api/admin/ping-tasks/test '{"kind":"tcp","target":"127.0.0.1:1","all_nodes":true}' | result | json "d['status']")
@@ -229,6 +241,7 @@ curl -sf -b "$COOKIES" "$BASE/api/public/nodes" >/dev/null || fail "admin blocke
 SHARE=$(post /api/admin/share '{"hours":1}' | json "d['path']") || fail "share link"
 GUEST="$WORK/guest"
 [ "$(curl -s -c "$GUEST" -o /dev/null -w '%{http_code}' "$BASE$SHARE")" = 302 ] || fail "share link redirect"
+[ "$(curl -s -b "$GUEST" -o /dev/null -w '%{http_code}' "$BASE$REPORT")" = 401 ] || fail "node report open to shared access"
 curl -sf -b "$GUEST" "$BASE/api/public/nodes" >/dev/null || fail "share cookie not accepted"
 curl -sf -b "$COOKIES" -X DELETE "$BASE/api/admin/share" >/dev/null || fail "share revoke"
 [ "$(curl -s -b "$GUEST" -o /dev/null -w '%{http_code}' "$BASE/api/public/nodes")" = 401 ] || fail "revoked share still works"

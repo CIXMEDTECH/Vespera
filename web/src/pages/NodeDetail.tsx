@@ -4,6 +4,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { bytes, date, duration, pct, speed, trafficUsed } from "../lib/format";
 import { osLabel } from "../lib/os";
 import { OsLogo } from "../components/OsLogo";
+import { NodeReportLink } from "../components/NodeReportLink";
 import { useNow, usePublicNodes } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { nodeStatus, useLive } from "../lib/live";
@@ -78,13 +79,16 @@ export default function NodeDetail() {
     <div className="min-h-screen">
       <TopBar />
       <PageIn className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
-        <Link
-          to="/"
-          className="back-link ui-btn ui-btn-secondary inline-flex h-8 items-center gap-2 rounded-full border border-line bg-panel px-3 text-xs font-medium text-muted hover:text-fg"
-        >
-          <ArrowLeft className="size-3.5" />
-          {t("Back")}
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            to="/"
+            className="back-link ui-btn ui-btn-secondary inline-flex h-8 items-center gap-2 rounded-full border border-line bg-panel px-3 text-xs font-medium text-muted hover:text-fg"
+          >
+            <ArrowLeft className="size-3.5" />
+            {t("Back")}
+          </Link>
+          <NodeReportLink uuid={uuid} />
+        </div>
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <StatusDot state={status} />
           <RegionFlag code={node.region} size="md" withCode fallback />

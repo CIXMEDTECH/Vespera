@@ -7,6 +7,7 @@ import { MetricChart, MetricRangeTabs, useSeries, type MetricKind, type MetricRa
 import { PingChart, PingLegend, PingRangeTabs, PingViewOptions, usePing, usePingRange, usePingView } from "../PingChart";
 import { PingTestButton, PingTestPanel } from "../PingTestResults";
 import { Empty, Modal, Skeleton, Tabs } from "../ui";
+import { NodeReportLink } from "../NodeReportLink";
 import { CARD_CHART_LABELS } from "./NodeCard";
 
 function PingPanel({ uuid }: { uuid: string }) {
@@ -60,6 +61,7 @@ export function NodeChartDialog({ uuid, name, initial = "ping", onClose }: { uui
           <Tabs value={kind} onChange={setKind} items={CARD_CHARTS.map((c) => ({ value: c, label: t(CARD_CHART_LABELS[c]) }))} />
         </div>
         {kind === "ping" ? <PingPanel uuid={uuid} /> : <MetricPanel key={kind} uuid={uuid} kind={kind} />}
+        <NodeReportLink uuid={uuid} />
       </div>
     </Modal>
   );

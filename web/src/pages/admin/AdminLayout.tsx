@@ -17,6 +17,7 @@ import Setup from "./Setup";
 import { matches, useMenu, type MenuItem } from "./menu";
 
 const Nodes = lazy(() => import("./Nodes"));
+const NodeReport = lazy(() => import("./NodeReport"));
 const PingTasks = lazy(() => import("./PingTasks"));
 const Notify = lazy(() => import("./notify"));
 const StatusPages = lazy(() => import("./StatusPages"));
@@ -92,6 +93,7 @@ export default function AdminLayout() {
               <Routes location={loc}>
                 <Route index element={<Dashboard />} />
                 <Route path="nodes" element={<Nodes />} />
+                <Route path="nodes/:uuid/report" element={<NodeReport />} />
                 <Route path="ping" element={<PingTasks />} />
                 <Route path="status-pages" element={<StatusPages />} />
                 <Route path="ssh" element={<Navigate to={adminPath("notify/ssh")} replace />} />

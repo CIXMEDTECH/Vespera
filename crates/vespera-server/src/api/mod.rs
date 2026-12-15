@@ -8,6 +8,7 @@ mod perf;
 mod ping_test;
 mod plugins;
 pub mod public;
+mod report;
 pub mod status;
 mod ws;
 
@@ -78,6 +79,7 @@ pub fn router(st: St) -> Router {
         .route("/api/admin/nodes/{id}", put(admin::node_update).delete(admin::node_delete))
         .route("/api/admin/nodes/{id}/token", post(admin::node_reset_token))
         .route("/api/admin/nodes/{id}/install", get(admin::node_install))
+        .route("/api/admin/nodes/{id}/report", get(report::generate))
         .route("/api/admin/nodes/{id}/traffic", get(admin::node_traffic))
         .route("/api/admin/nodes/{id}/traffic/reset", post(admin::node_traffic_reset))
         .route("/api/admin/nodes/{id}/traffic/calibrate", post(admin::node_traffic_calibrate))

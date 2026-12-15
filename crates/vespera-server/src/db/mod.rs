@@ -14,6 +14,7 @@ pub mod compact;
 pub mod migrate;
 pub use migrate::store_id;
 pub mod models;
+pub mod report;
 pub mod storage;
 pub mod transfer;
 pub mod writer;

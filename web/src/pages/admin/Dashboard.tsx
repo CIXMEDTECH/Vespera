@@ -1,15 +1,16 @@
 import { adminPath } from "../../lib/adminBase";
-import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, BellOff, CalendarClock, Cpu, Database, HardDrive, MemoryStick, RefreshCw, Server, X } from "lucide-react";
+import { Activity, BellOff, CalendarClock, Cpu, Database, FileChartColumn, HardDrive, MemoryStick, RefreshCw, Server, X } from "lucide-react";
 import { api, type Mute } from "../../lib/api";
 import { ago, bytes, date, dateTime, duration, levelColor, pct, speed } from "../../lib/format";
+import { usePublicNodes } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { TimeChart } from "../../components/Chart";
 import { RegionFlag } from "../../components/RegionFlag";
 import { MuteButton } from "../../components/MuteMenu";
-import { Badge, Bar, Card, CardHeader, IconButton, Skeleton, cx, errorText, useToast } from "../../components/ui";
+import { Badge, Bar, Button, Card, CardHeader, Field, IconButton, Modal, Select, Skeleton, Tabs, cx, errorText, useToast } from "../../components/ui";
 import { PageHeader } from "./AdminLayout";
 
 interface NodeRef {
@@ -50,6 +51,7 @@ interface DashboardData {
 export default function Dashboard() {
   const { t } = useI18n();
   const qc = useQueryClient();
+  const [picking, setPicking] = useState(false);
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<DashboardData>("/api/admin/dashboard"), refetchInterval: 30_000 });
   const d = q.data;
 
@@ -59,11 +61,17 @@ export default function Dashboard() {
         title={t("Dashboard")}
         sub={d ? t("Updated {time}", { time: dateTime(d.ts).slice(11, 16) }) : undefined}
         right={
-          <IconButton title={t("Refresh")} onClick={() => qc.invalidateQueries({ queryKey: ["dashboard"] })}>
-            <RefreshCw className={cx("size-4", q.isFetching && "animate-spin")} />
-          </IconButton>
+          <>
+            <Button size="sm" onClick={() => setPicking(true)} disabled={!d?.nodes}>
+              <FileChartColumn className="size-4" />{t("Generate report")}
+            </Button>
+            <IconButton title={t("Refresh")} onClick={() => qc.invalidateQueries({ queryKey: ["dashboard"] })}>
+              <RefreshCw className={cx("size-4", q.isFetching && "animate-spin")} />
+            </IconButton>
+          </>
         }
       />
+      {picking && <ReportPicker close={() => setPicking(false)} />}
       {!d ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 8 }, (_, i) => (
@@ -129,6 +137,35 @@ export default function Dashboard() {
         </div>
       )}
     </>
+  );
+}
+
+function ReportPicker({ close }: { close: () => void }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const nodes = usePublicNodes();
+  const [uuid, setUuid] = useState("");
+  const [range, setRange] = useState("7d");
+  const selected = nodes.data?.find((n) => n.uuid === uuid) ?? nodes.data?.[0];
+  return (
+    <Modal open onClose={close} title={t("Server audit report")} footer={
+      <>
+        <Button onClick={close}>{t("Cancel")}</Button>
+        <Button variant="primary" disabled={!selected} onClick={() => selected && navigate(adminPath(`nodes/${selected.uuid}/report?range=${range}`))}>
+          {t("Generate report")}
+        </Button>
+      </>
+    }>
+      <div className="space-y-4">
+        <Field label={t("Node")}>
+          <Select autoFocus value={selected?.uuid ?? ""} onChange={(e) => setUuid(e.target.value)} disabled={!selected}>
+            {nodes.data?.map((node) => <option key={node.uuid} value={node.uuid}>{[node.group, node.name].filter(Boolean).join(" / ")}</option>)}
+          </Select>
+        </Field>
+        {nodes.error && <p role="alert" className="text-sm text-bad">{errorText(nodes.error)}</p>}
+        <Tabs value={range} onChange={setRange} items={["24h", "7d", "30d"].map((r) => ({ value: r, label: r }))} />
+      </div>
+    </Modal>
   );
 }
 

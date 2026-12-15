@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
+import { useNavigate } from "react-router";
+import { adminPath } from "../../lib/adminBase";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ArrowUpCircle, Check, GripVertical, Loader2, Pencil, Plus, RotateCcw, Terminal, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpCircle, Check, FileChartColumn, GripVertical, Loader2, Pencil, Plus, RotateCcw, Terminal, Trash2 } from "lucide-react";
 import { api, type AdminNode, type AgentReleaseInfo, type TrafficReset } from "../../lib/api";
 import { bytes, date, duration, trafficUsed } from "../../lib/format";
 import { osLabel } from "../../lib/os";
@@ -43,6 +45,7 @@ export default function Nodes() {
   const toast = useToast();
   const confirm = useConfirm();
   const nodes = useAdminNodes(15_000);
+  const navigate = useNavigate();
   const lv = useLive();
   const now = useNow(10_000);
   const [editing, setEditing] = useState<AdminNode | "new" | null>(null);
@@ -229,6 +232,13 @@ export default function Nodes() {
                     <td className="num hidden px-3 text-xs md:table-cell">{n.expired_at ? date(n.expired_at) : <span className="text-faint">–</span>}</td>
                     <td className="sticky right-0 bg-panel px-4">
                       <div className="flex justify-end gap-0.5">
+                        <IconButton
+                          title={t("Generate report")}
+                          aria-label={t("Generate report for {name}", { name: n.name })}
+                          onClick={() => navigate(adminPath(`nodes/${n.uuid}/report`))}
+                        >
+                          <FileChartColumn className="size-4" />
+                        </IconButton>
                         <IconButton title={t("Install agent")} onClick={() => setInstalling(n)}>
                           <Terminal className="size-4" />
                         </IconButton>
