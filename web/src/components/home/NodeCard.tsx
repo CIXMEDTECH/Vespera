@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { ArrowDown, ArrowUp, Clock3, Cpu, Loader2, TrendingUp } from "lucide-react";
 import { CARD_BARS, CARD_METRICS_DEFAULT, CARD_ROWS, type CardChart, type CardMetric, type CardSpark, type PublicNode } from "../../lib/api";
@@ -7,6 +7,7 @@ import { useNow } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { History, LiveNode, NodeStatus } from "../../lib/live";
 import { osInfo } from "../../lib/os";
+import { loadScale, NET_SCALE, type SparkScale } from "../../lib/sparkScale";
 import { Sparkline } from "../Sparkline";
 import { OsLogo } from "../OsLogo";
 import { RegionFlag } from "../RegionFlag";
@@ -47,31 +48,45 @@ export const CARD_CHART_LABELS: Record<CardChart, string> = {
   disk: "Disk",
 };
 
-/** Recent values of the chosen metric, from the live feed. */
-function Trend({ history, kind }: { history?: History; kind: CardSpark }) {
+const NO_HISTORY: History = { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
+
+/** A trend line on a fixed scale. Taller than a plain one: the scale spans far more than one node uses. */
+function ScaledLine({ values, scale, color, mark }: { values: number[]; scale: SparkScale; color: string; mark?: boolean }) {
+  const heights = useMemo(() => values.map((v) => scale.at(v)), [values, scale]);
+  return <Sparkline values={heights} color={color} height={36} max={1} mark={mark ? scale.at(scale.mark) : undefined} />;
+}
+
+/** Recent values of the chosen metric, from the live feed. Every card uses the same scale. */
+function Trend({ history, kind, cores }: { history?: History; kind: CardSpark; cores: number }) {
   const { t } = useI18n();
-  const h = history ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
-  const label = <div className="mb-1 text-[10px] leading-none text-faint">{t(CARD_SPARK_LABELS[kind])}</div>;
-  if (kind === "net") {
-    const max = Math.max(...h.rx, ...h.tx, 1);
-    return (
-      <>
-        {label}
-        <div className="relative -mx-1">
-          <div className="absolute inset-0">
-            <Sparkline values={h.tx} color="var(--spark-tx)" height={24} max={max} />
-          </div>
-          <Sparkline values={h.rx} color="var(--spark-rx)" height={24} max={max} />
-        </div>
-      </>
-    );
-  }
-  const values = { cpu: h.cpu, mem: h.mem, disk: h.disk, load: h.load }[kind];
+  const h = history ?? NO_HISTORY;
+  const load = useMemo(() => loadScale(cores), [cores]);
+  // Percentages need no legend; the other scales say what their reference line stands for.
+  const mark = kind === "net" ? speed(NET_SCALE.mark) : kind === "load" ? t("{n} cores", { n: load.mark }) : undefined;
   return (
     <>
-      {label}
-      <div className="-mx-1">
-        <Sparkline values={values} color={`var(--spark-${kind})`} height={24} max={kind === "load" ? undefined : 100} />
+      <div className="mb-1 flex items-center justify-between gap-2 text-[10px] leading-none text-faint">
+        <span>{t(CARD_SPARK_LABELS[kind])}</span>
+        {mark && (
+          <span className="num inline-flex items-center gap-1">
+            <span className="w-3 border-t border-dashed border-current opacity-70" aria-hidden />
+            {mark}
+          </span>
+        )}
+      </div>
+      <div className="relative -mx-1">
+        {kind === "net" ? (
+          <>
+            <div className="absolute inset-0">
+              <ScaledLine values={h.tx} scale={NET_SCALE} color="var(--spark-tx)" />
+            </div>
+            <ScaledLine values={h.rx} scale={NET_SCALE} color="var(--spark-rx)" mark />
+          </>
+        ) : kind === "load" ? (
+          <ScaledLine values={h.load} scale={load} color="var(--spark-load)" mark />
+        ) : (
+          <Sparkline values={h[kind]} color={`var(--spark-${kind})`} height={24} max={100} />
+        )}
       </div>
     </>
   );
@@ -285,7 +300,7 @@ export const NodeCard = memo(function NodeCard({
           )}
           {show.has("spark") && (
             <div className="mt-3">
-              <Trend history={history} kind={spark} />
+              <Trend history={history} kind={spark} cores={node.cpu_cores} />
             </div>
           )}
           {rows.length > 0 && (

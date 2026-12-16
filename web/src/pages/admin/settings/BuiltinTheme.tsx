@@ -78,7 +78,7 @@ export default function BuiltinThemeSettings() {
               <MetricGroup title={t("Usage bars")} items={CARD_BARS} d={d} set={set} />
               <div className="space-y-2.5">
                 <MetricGroup title={t("Details")} items={CARD_ROWS} d={d} set={set} />
-                <Field label={t("Trend line")} hint={t("Recent live values, drawn under the usage bars.")}>
+                <Field label={t("Trend line")} hint={t("Recent live values, drawn under the usage bars. All cards share one scale, so heights can be compared between servers.")}>
                   <Select
                     value={d.card_metrics.includes("spark") ? d.card_spark : "off"}
                     onChange={(e) => {

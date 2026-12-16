@@ -209,12 +209,15 @@ export function Sparkline({
   color = "var(--accent)",
   height = 28,
   max,
+  mark,
   capacity = 60,
 }: {
   values: number[];
   color?: string;
   height?: number;
   max?: number;
+  /** Where to draw a dashed reference line, as a share of the full height (0 to 1). */
+  mark?: number;
   /** Samples the full width holds: the length of a full history buffer. */
   capacity?: number;
 }) {
@@ -251,6 +254,9 @@ export function Sparkline({
     ref.current = s;
   }
   const st = ref.current;
+
+  // On a half pixel, so the one pixel line stays crisp.
+  const markY = mark === undefined ? undefined : Math.floor(height - BOTTOM - mark * (height - TOP - BOTTOM)) + 0.5;
 
   // Headroom above the peak so a flat line doesn't hug the top.
   const targetMax = Math.max(max ?? Math.max(...values, 0) * 1.15, 1e-9);
@@ -334,6 +340,9 @@ export function Sparkline({
             </clipPath>
           </defs>
           <g mask={`url(#mk-${uid})`} clipPath={`url(#cp-${uid})`}>
+            {markY !== undefined && (
+              <line x1="0" x2="100%" y1={markY} y2={markY} style={{ stroke: "var(--chart-axis)" }} strokeOpacity={0.45} strokeDasharray="2 3" />
+            )}
             <path ref={fill} fill={`url(#sf-${uid})`} stroke="none" />
             <path ref={line} fill="none" style={{ stroke: color }} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
           </g>

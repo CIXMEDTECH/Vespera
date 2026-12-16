@@ -917,7 +917,7 @@ const zh: Record<string, string> = {
   "Other": "其他",
   "Off": "关闭",
   "Trend line": "趋势折线",
-  "Recent live values, drawn under the usage bars.": "显示最近的实时数值，位于用量条下方。",
+  "Recent live values, drawn under the usage bars. All cards share one scale, so heights can be compared between servers.": "显示最近的实时数值，位于用量条下方。所有卡片共用同一刻度，曲线高低可以在服务器之间直接比较。",
   "Order saved": "排序已保存",
   "Image": "镜像",
   "PostgreSQL 17 is the mature stable release. Data from one major version cannot be opened by another without an upgrade.": "PostgreSQL 17 是成熟的稳定版。不同大版本之间的数据目录不能直接互用，换大版本需要先升级数据。",
