@@ -15,3 +15,8 @@ pub const SESSION_COOKIE_MAX_AGE_SECS: i64 = 366 * 86400;
 pub fn install_script_url() -> String {
     format!("https://raw.githubusercontent.com/{AGENT_REPO}/main/scripts/install.sh")
 }
+
+/// Raw URL of the Windows (PowerShell) install script.
+pub fn install_ps1_url() -> String {
+    format!("https://raw.githubusercontent.com/{AGENT_REPO}/main/scripts/install.ps1")
+}

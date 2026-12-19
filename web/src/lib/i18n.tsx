@@ -169,6 +169,9 @@ const zh: Record<string, string> = {
   Install: "安装",
   "Install agent": "安装 Agent",
   "Run this on the server as root:": "在服务器上以 root 执行：",
+  "Run this in PowerShell opened with Run as administrator:": "在以管理员身份运行的 PowerShell 中执行：",
+  "Windows 10 / Server 2016 or newer; the agent runs as the vespera-agent service. Logs:": "需要 Windows 10 / Server 2016 或更新版本，Agent 以 vespera-agent 服务运行。日志：",
+  "SSH login monitoring and load average are not available on Windows.": "Windows 上不支持 SSH 登录监控，也没有负载（load average）数据。",
   Copy: "复制",
   Copied: "已复制",
   "Use download mirror": "使用下载加速",
@@ -618,6 +621,7 @@ const zh: Record<string, string> = {
   "Run on the server as root to remove the agent completely: service, binary, configuration, state and logs.": "在服务器上以 root 运行，彻底移除 Agent：服务、程序、配置、状态和日志。",
   "Without downloading the script": "不下载脚本",
   "Using the install script": "使用安装脚本",
+  "Run in an elevated PowerShell to remove the agent completely: service, program, configuration, state and logs.": "在以管理员身份运行的 PowerShell 中执行，彻底移除 Agent：服务、程序、配置、状态和日志。",
   // beta.4.1
   "Node cards": "节点卡片",
   "What each card on the home page shows. A traffic quota bar is added for nodes with a limit.": "首页每张节点卡片显示的内容。设置了流量限额的节点会额外显示一条流量进度条。",

@@ -79,6 +79,7 @@ const TABLE: [RegExp, string, OsMark][] = [
   [/netbsd/, "NetBSD", mark(siNetbsd)],
   [/android/, "Android", mark(siAndroid)],
   [/mac ?os|darwin|os x/, "macOS", mark(siApple)],
+  [/windows server/, "Windows Server", WINDOWS],
   [/windows/, "Windows", WINDOWS],
   [/amazon/, "Amazon Linux", mark(siLinux)],
   [/oracle/, "Oracle Linux", mark(siLinux)],

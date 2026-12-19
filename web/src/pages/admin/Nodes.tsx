@@ -596,9 +596,11 @@ function TrafficTools({ node }: { node: AdminNode }) {
 
 interface InstallInfo {
   command: string;
+  windows_command: string;
   endpoint: string;
   token: string;
   script_url: string;
+  windows_script_url: string;
   mirror_available: boolean;
 }
 
@@ -607,6 +609,14 @@ const UNINSTALL_SYSTEMD =
   "sudo systemctl disable --now vespera-agent; sudo rm -f /etc/systemd/system/vespera-agent.service && sudo systemctl daemon-reload && sudo rm -rf /opt/vespera-agent /var/lib/vespera-agent /etc/vespera-agent.env";
 const UNINSTALL_OPENRC =
   "sudo rc-service vespera-agent stop; sudo rc-update del vespera-agent default; sudo rm -f /etc/init.d/vespera-agent && sudo rm -rf /opt/vespera-agent /var/lib/vespera-agent /etc/vespera-agent.env /var/log/vespera-agent.log";
+/** The same on Windows, in an elevated PowerShell. */
+const UNINSTALL_WINDOWS =
+  'Stop-Service vespera-agent -Force -ErrorAction SilentlyContinue; sc.exe delete vespera-agent; Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:ProgramFiles\\Vespera Agent", "$env:ProgramData\\vespera-agent"';
+
+/** Windows PowerShell 5.1 on older systems does not offer TLS 1.2 (3072), which GitHub requires. */
+const PS_TLS12 = "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; ";
+
+type Platform = "linux" | "windows";
 
 function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void }) {
   const { t } = useI18n();
@@ -618,6 +628,9 @@ function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void
   const [insecure, setInsecure] = useState(false);
   const [reportInterval, setReportInterval] = useState(1);
   const [tab, setTab] = useState<"install" | "uninstall">("install");
+  // Start on the platform the agent last reported, Linux for a node never seen.
+  const [platform, setPlatform] = useState<Platform>(/windows/i.test(node.os) ? "windows" : "linux");
+  const windows = platform === "windows";
   const params = new URLSearchParams({
     mirror: String(mirror),
     disable_ssh: String(disableSsh),
@@ -640,34 +653,58 @@ function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void
   };
   return (
     <Modal open wide onClose={onClose} title={`${t("Install agent")} · ${node.name}`} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        items={[
-          { value: "install", label: t("Install") },
-          { value: "uninstall", label: t("Uninstall") },
-        ]}
-        className="mb-4"
-      />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: "install", label: t("Install") },
+            { value: "uninstall", label: t("Uninstall") },
+          ]}
+        />
+        <Tabs
+          value={platform}
+          onChange={setPlatform}
+          items={[
+            { value: "linux", label: <><OsLogo os="Linux" className="size-3.5" />Linux</> },
+            { value: "windows", label: <><OsLogo os="Windows" className="size-3.5" />Windows</> },
+          ]}
+        />
+      </div>
       {tab === "uninstall" ? (
-        <div className="space-y-4">
-          <p className="text-xs text-muted">
-            {t("Run on the server as root to remove the agent completely: service, binary, configuration, state and logs.")}
-          </p>
-          <CommandBlock label={`${t("Without downloading the script")} · systemd`} command={UNINSTALL_SYSTEMD} />
-          <CommandBlock label={`${t("Without downloading the script")} · OpenRC`} command={UNINSTALL_OPENRC} />
-          {q.data && (
-            <CommandBlock
-              label={t("Using the install script")}
-              command={`curl -fsSL '${q.data.script_url}' | sudo bash -s -- --uninstall`}
-            />
-          )}
-        </div>
+        windows ? (
+          <div className="space-y-4">
+            <p className="text-xs text-muted">
+              {t("Run in an elevated PowerShell to remove the agent completely: service, program, configuration, state and logs.")}
+            </p>
+            <CommandBlock label={t("Without downloading the script")} command={UNINSTALL_WINDOWS} />
+            {q.data && (
+              <CommandBlock
+                label={t("Using the install script")}
+                command={`${PS_TLS12}& ([scriptblock]::Create((irm '${q.data.windows_script_url}'))) -Uninstall`}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-xs text-muted">
+              {t("Run on the server as root to remove the agent completely: service, binary, configuration, state and logs.")}
+            </p>
+            <CommandBlock label={`${t("Without downloading the script")} · systemd`} command={UNINSTALL_SYSTEMD} />
+            <CommandBlock label={`${t("Without downloading the script")} · OpenRC`} command={UNINSTALL_OPENRC} />
+            {q.data && (
+              <CommandBlock
+                label={t("Using the install script")}
+                command={`curl -fsSL '${q.data.script_url}' | sudo bash -s -- --uninstall`}
+              />
+            )}
+          </div>
+        )
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-x-5 gap-y-2.5">
             {q.data?.mirror_available && <Switch checked={mirror} onChange={setMirror} label={t("Use download mirror")} />}
-            <Switch checked={disableSsh} onChange={setDisableSsh} label={t("Disable SSH monitoring")} />
+            {!windows && <Switch checked={disableSsh} onChange={setDisableSsh} label={t("Disable SSH monitoring")} />}
             <Switch checked={insecure} onChange={setInsecure} label={t("Skip TLS verification")} />
             <label className="flex items-center gap-2 text-sm">
               {t("Report interval (s)")}
@@ -676,11 +713,21 @@ function InstallDialog({ node, onClose }: { node: AdminNode; onClose: () => void
           </div>
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs text-muted">{t("Run this on the server as root:")}</span>
-              {q.data && <CopyButton text={q.data.command} />}
+              <span className="text-xs text-muted">
+                {windows ? t("Run this in PowerShell opened with Run as administrator:") : t("Run this on the server as root:")}
+              </span>
+              {q.data && <CopyButton text={windows ? q.data.windows_command : q.data.command} />}
             </div>
-            {q.data ? <Code>{q.data.command}</Code> : <Spinner />}
+            {q.data ? <Code>{windows ? q.data.windows_command : q.data.command}</Code> : <Spinner />}
           </div>
+          {windows && (
+            <p className="text-xs text-muted">
+              {t("Windows 10 / Server 2016 or newer; the agent runs as the vespera-agent service. Logs:")}{" "}
+              <code className="font-mono text-fg">{"C:\\ProgramData\\vespera-agent\\agent.log"}</code>
+              {". "}
+              {t("SSH login monitoring and load average are not available on Windows.")}
+            </p>
+          )}
           {q.data && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs">
               <span className="text-muted">Token</span>

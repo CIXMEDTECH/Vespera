@@ -256,6 +256,18 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+/// A PowerShell single-quoted string: nothing inside is expanded, `'` doubles.
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// A NIC pattern for the agent command line of the Windows service, which
+/// install.ps1 writes unquoted: spaces (adapter names like "Ethernet 2")
+/// become `?`, which the agent's glob matches against any one character.
+fn windows_nic_pattern(s: &str) -> String {
+    s.trim().chars().filter(|c| *c != '"').map(|c| if c.is_whitespace() { '?' } else { c }).collect()
+}
+
 pub async fn node_install(
     State(st): State<St>,
     _u: AdminUser,
@@ -295,11 +307,49 @@ pub async fn node_install(
         args.push(shell_quote(q.nic_exclude.trim()));
     }
     let command = format!("curl -fsSL {} | sudo bash -s -- {}", shell_quote(&script_url), args.join(" "));
+
+    // Windows: install.ps1 in an elevated PowerShell. Agent flags travel as one
+    // -AgentArgs string; --disable-ssh is left out, there is no SSH monitoring
+    // on Windows.
+    let ps1 = consts::install_ps1_url();
+    let windows_script_url = if use_mirror { format!("{mirror}{ps1}") } else { ps1 };
+    let mut agent_args: Vec<String> = Vec::new();
+    if q.insecure {
+        agent_args.push("--insecure".into());
+    }
+    if let Some(i) = q.interval.filter(|i| *i > 0.0 && (*i - 1.0).abs() > f64::EPSILON) {
+        agent_args.push(format!("--interval {i}"));
+    }
+    if !q.nic_include.trim().is_empty() {
+        agent_args.push(format!("--nic-include {}", windows_nic_pattern(&q.nic_include)));
+    }
+    if !q.nic_exclude.trim().is_empty() {
+        agent_args.push(format!("--nic-exclude {}", windows_nic_pattern(&q.nic_exclude)));
+    }
+    let mut ps_args = vec!["-Endpoint".to_string(), ps_quote(&endpoint), "-Token".into(), ps_quote(&node.token)];
+    if use_mirror {
+        ps_args.push("-Mirror".into());
+        ps_args.push(ps_quote(&mirror));
+    }
+    if !agent_args.is_empty() {
+        ps_args.push("-AgentArgs".into());
+        ps_args.push(ps_quote(&agent_args.join(" ")));
+    }
+    // Windows PowerShell 5.1 on older systems does not offer TLS 1.2 by default,
+    // which GitHub requires; 3072 is Tls12.
+    let windows_command = format!(
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+         & ([scriptblock]::Create((irm {}))) {}",
+        ps_quote(&windows_script_url),
+        ps_args.join(" ")
+    );
     Ok(Json(json!({
         "command": command,
+        "windows_command": windows_command,
         "endpoint": endpoint,
         "token": node.token,
         "script_url": script_url,
+        "windows_script_url": windows_script_url,
         "mirror_available": !mirror.is_empty(),
     })))
 }
@@ -1406,12 +1456,16 @@ pub async fn logo_delete(State(st): State<St>, _u: AdminUser) -> JsonResult {
 
 #[cfg(test)]
 mod tests {
-    use super::shell_quote;
+    use super::{ps_quote, shell_quote, windows_nic_pattern};
 
     #[test]
     fn quoting() {
         assert_eq!(shell_quote("https://a.b:1/x"), "https://a.b:1/x");
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(ps_quote("https://a.b/x"), "'https://a.b/x'");
+        assert_eq!(ps_quote("it's $x"), "'it''s $x'");
+        assert_eq!(windows_nic_pattern(" Ethernet 2 "), "Ethernet?2");
+        assert_eq!(windows_nic_pattern("vEthernet*,\"Wi-Fi\""), "vEthernet*,Wi-Fi");
     }
 }
