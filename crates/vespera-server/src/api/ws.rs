@@ -1,4 +1,4 @@
-//! Browser realtime feed: one full snapshot on connect, then the shared
+//! Browser realtime feed: one full snapshot with recent samples on connect, then the shared
 //! per-second delta frames from the hub.
 
 use std::time::Duration;
@@ -38,7 +38,7 @@ async fn run(st: St, socket: WebSocket, session: Option<String>) {
     let pick = |f: &crate::hub::Frame| if admin { f.admin.clone() } else { f.public.clone() };
     let mut check = tokio::time::interval(SESSION_CHECK);
 
-    if sink.send(Message::Text(pick(&st.hub.full_frame()))).await.is_err() {
+    if sink.send(Message::Text(pick(&st.hub.first_frame()))).await.is_err() {
         return;
     }
     loop {

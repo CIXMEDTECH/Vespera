@@ -28,6 +28,8 @@ export interface LiveNode {
   cycle_tx?: number;
   /** When the current traffic period started (unix seconds). */
   period_at?: number;
+  /** Recent samples up to and including `r`; only in the first frame of a connection. */
+  history?: History;
 }
 
 interface Frame {
@@ -75,10 +77,18 @@ export interface LiveState {
 }
 
 const HISTORY = 60;
-function append(values: number[], next: number) {
-  const copy = values.slice(1 - HISTORY);
-  copy.push(next);
-  return copy;
+const NO_HISTORY: History = { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
+
+/** `h` followed by newer samples, cut to the length of a trend line. */
+function extend(h: History, next: History): History {
+  const join = (k: keyof History) => [...h[k], ...next[k]].slice(-HISTORY);
+  return { cpu: join("cpu"), mem: join("mem"), disk: join("disk"), load: join("load"), rx: join("rx"), tx: join("tx") };
+}
+
+/** A report as a history of one sample. */
+function sample(r: LiveReport): History {
+  const pct = (v: number, total: number) => (total > 0 ? (v / total) * 100 : 0);
+  return { cpu: [r.cpu], mem: [pct(r.mem, r.mem_total)], disk: [pct(r.disk, r.disk_total)], load: [r.load[0] ?? 0], rx: [r.rx], tx: [r.tx] };
 }
 
 /** After a panel restart, agents get this long to reconnect before showing as offline. */
@@ -188,18 +198,13 @@ class LiveStore {
       if (f.type !== "live") return;
       const nodes = f.full ? f.nodes : { ...this.state.nodes, ...f.nodes };
       const history = { ...this.state.history };
+      // The panel keeps samples in memory: after it restarted, its few new ones continue the
+      // line drawn so far. Otherwise its samples also cover what was missed while disconnected.
+      const restarted = f.started !== undefined && this.state.started !== 0 && f.started !== this.state.started;
       for (const [uuid, n] of Object.entries(f.nodes)) {
         if (!n.r) continue;
-        const h = history[uuid] ?? { cpu: [], mem: [], disk: [], load: [], rx: [], tx: [] };
-        const pct = (v: number, total: number) => (total > 0 ? (v / total) * 100 : 0);
-        history[uuid] = {
-          cpu: append(h.cpu, n.r.cpu),
-          mem: append(h.mem, pct(n.r.mem, n.r.mem_total)),
-          disk: append(h.disk, pct(n.r.disk, n.r.disk_total)),
-          load: append(h.load, n.r.load[0] ?? 0),
-          rx: append(h.rx, n.r.rx),
-          tx: append(h.tx, n.r.tx),
-        };
+        const h = history[uuid] ?? NO_HISTORY;
+        history[uuid] = n.history ? extend(restarted ? h : NO_HISTORY, n.history) : extend(h, sample(n.r));
       }
       const metaChanged = this.state.meta !== 0 && f.meta !== this.state.meta;
       this.set({

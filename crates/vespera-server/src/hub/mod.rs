@@ -20,6 +20,8 @@ use crate::db::writer::{Baseline, MetricRow, TrafficDelta};
 
 /// How long raw samples are kept in memory.
 pub const RING_SECS: i64 = 600;
+/// How many recent samples a browser gets on connect: the length of a trend line.
+const HISTORY_POINTS: usize = 60;
 /// How many per-minute averages are kept in memory (for long alert windows).
 pub const MINUTES_KEPT: usize = 1440;
 /// How long latency probes are kept in memory, per node and task.
@@ -314,12 +316,54 @@ struct LiveReport {
     uptime: u64,
 }
 
+/// Recent samples of a node, oldest first, so trend lines are complete right away.
+#[derive(Serialize)]
+struct LiveHistory {
+    cpu: Vec<f32>,
+    /// Memory and disk use in percent.
+    mem: Vec<f32>,
+    disk: Vec<f32>,
+    load: Vec<f32>,
+    rx: Vec<u64>,
+    tx: Vec<u64>,
+}
+
+impl LiveHistory {
+    fn of(l: &Live, r: &Report) -> Self {
+        // At most one sample per second, the rate of the live frames that continue the line.
+        let mut s: Vec<&Sample> = Vec::with_capacity(HISTORY_POINTS);
+        for x in l.ring.iter().rev() {
+            if s.last().is_some_and(|newer| newer.ts == x.ts) {
+                continue;
+            }
+            s.push(x);
+            if s.len() == HISTORY_POINTS {
+                break;
+            }
+        }
+        s.reverse();
+        let tenth = |v: f32| (v * 10.0).round() / 10.0;
+        let pct = |v: u64, total: u64| if total > 0 { tenth((v as f64 / total as f64 * 100.0) as f32) } else { 0.0 };
+        Self {
+            cpu: s.iter().map(|x| tenth(x.cpu)).collect(),
+            mem: s.iter().map(|x| pct(x.mem, r.mem_total)).collect(),
+            disk: s.iter().map(|x| pct(x.disk, r.disk_total)).collect(),
+            load: s.iter().map(|x| (x.load1 * 100.0).round() / 100.0).collect(),
+            rx: s.iter().map(|x| x.net_rx).collect(),
+            tx: s.iter().map(|x| x.net_tx).collect(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct LiveNode {
     online: bool,
     since: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     r: Option<LiveReport>,
+    /// Recent samples, ending with `r`; only in the first frame of a connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history: Option<LiveHistory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cycle_rx: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -342,12 +386,14 @@ struct LiveFrame<'a> {
     nodes: &'a HashMap<&'a str, LiveNode>,
 }
 
-fn live_node(l: &Live, traffic: bool) -> LiveNode {
+fn live_node(l: &Live, traffic: bool, history: bool) -> LiveNode {
     let (cycle_rx, cycle_tx) = l.cycle_traffic();
+    let last = l.last.filter(|_| l.online);
     LiveNode {
         online: l.online,
         since: l.status_since,
-        r: l.last.filter(|_| l.online).map(|r| LiveReport {
+        history: last.filter(|_| history).map(|r| LiveHistory::of(l, &r)),
+        r: last.map(|r| LiveReport {
             cpu: (r.cpu * 10.0).round() / 10.0,
             mem: r.mem_used,
             mem_total: r.mem_total,
@@ -712,7 +758,7 @@ impl Hub {
         self.nodes.read().get(&id).map(|l| l.ring.iter().copied().collect()).unwrap_or_default()
     }
 
-    fn frame(&self, full: bool) -> Frame {
+    fn frame(&self, full: bool, history: bool) -> Frame {
         let ts = chrono::Utc::now().timestamp_millis();
         let meta = self.meta_seq.load(Ordering::Relaxed);
         let public_traffic = self.public_traffic.load(Ordering::Relaxed);
@@ -725,10 +771,10 @@ impl Hub {
             for l in live {
                 let uuid = l.node.uuid.as_str();
                 if l.node.hidden == 0 {
-                    visible.insert(uuid, live_node(l, public_traffic));
+                    visible.insert(uuid, live_node(l, public_traffic, history));
                 }
                 if !public_traffic || l.node.hidden != 0 {
-                    admin.insert(uuid, live_node(l, true));
+                    admin.insert(uuid, live_node(l, true, history));
                 }
             }
             let enc = |nodes: &HashMap<&str, LiveNode>| {
@@ -755,8 +801,14 @@ impl Hub {
         build(&mut nodes.values_mut().filter_map(|l| std::mem::take(&mut l.dirty).then_some(&*l)))
     }
 
+    /// Every node's current state, to resync a browser that fell behind.
     pub fn full_frame(&self) -> Frame {
-        self.frame(true)
+        self.frame(true, false)
+    }
+
+    /// The first frame of a connection: the current state plus each node's recent samples.
+    pub fn first_frame(&self) -> Frame {
+        self.frame(true, true)
     }
 
     /// Called once per second: publish changes to every browser connection.
@@ -764,7 +816,7 @@ impl Hub {
         if self.frames.receiver_count() == 0 {
             return;
         }
-        let f = self.frame(false);
+        let f = self.frame(false, false);
         let _ = self.frames.send(Arc::new(f));
     }
 }
@@ -784,7 +836,7 @@ mod tests {
         for show in [true, false] {
             hub.set_public_traffic(show);
             hub.nodes.write().values_mut().for_each(|l| l.dirty = true);
-            for frame in [hub.full_frame(), hub.frame(false)] {
+            for frame in [hub.first_frame(), hub.full_frame(), hub.frame(false, false)] {
                 let public: serde_json::Value = serde_json::from_str(&frame.public).unwrap();
                 let admin: serde_json::Value = serde_json::from_str(&frame.admin).unwrap();
                 assert!(public["nodes"].get("b").is_none());
@@ -793,6 +845,42 @@ mod tests {
                 assert_eq!(public["nodes"]["a"]["cycle_rx"].is_number(), show);
             }
         }
+    }
+
+    #[test]
+    fn first_frame_carries_recent_samples() {
+        let hub = Hub::new(vec![Node { id: 1, uuid: "a".into(), ..Default::default() }]);
+        let node = |f: Frame| serde_json::from_str::<serde_json::Value>(&f.public).unwrap()["nodes"]["a"].clone();
+        let (tx, _rx) = mpsc::channel(1);
+        let (conn, _) = hub.attach(1, tx);
+        assert!(node(hub.first_frame()).get("history").is_none(), "nothing reported yet");
+
+        hub.ingest(1, Report { cpu: 7.0, mem_used: GB, mem_total: 4 * GB, net_rx: 99, ..Default::default() });
+        {
+            // Two reports per second for 100 seconds, then the report above.
+            let mut nodes = hub.nodes.write();
+            let ring = &mut nodes.get_mut(&1).unwrap().ring;
+            let last = ring.pop_back().unwrap();
+            for i in 0..200i64 {
+                ring.push_back(Sample { ts: last.ts - 100 + i / 2, net_rx: i as u64, ..last });
+            }
+            ring.push_back(last);
+        }
+        let h = node(hub.first_frame())["history"].clone();
+        for k in ["cpu", "mem", "disk", "load", "rx", "tx"] {
+            assert_eq!(h[k].as_array().unwrap().len(), HISTORY_POINTS, "{k}");
+        }
+        let rx: Vec<u64> = h["rx"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        assert_eq!(rx[HISTORY_POINTS - 3..], [197, 199, 99], "oldest first, the newest sample of each second");
+        assert_eq!(
+            (h["cpu"][0].as_f64(), h["mem"][0].as_f64(), h["disk"][0].as_f64()),
+            (Some(7.0), Some(25.0), Some(0.0))
+        );
+
+        assert!(node(hub.full_frame()).get("history").is_none(), "only on connect");
+        assert!(node(hub.frame(false, false)).get("history").is_none(), "only on connect");
+        hub.detach(1, conn);
+        assert!(node(hub.first_frame()).get("history").is_none(), "offline nodes draw no line");
     }
 
     #[test]
